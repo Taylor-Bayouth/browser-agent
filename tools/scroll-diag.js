@@ -36,6 +36,8 @@ async function scrollerTop(client) {
       return b?{top:Math.round(b.scrollTop),tag:b.tagName.toLowerCase(),h:b.scrollHeight,ch:b.clientHeight}:null; })()` });
   return result.value;
 }
+// Move the inner scroller by `px` directly (no input event at all).
+async function nudgeScroller(client, px){ await client.Runtime.evaluate({ expression:`(() => { let b=null; for (const el of document.querySelectorAll('*')){const cs=getComputedStyle(el); if((cs.overflowY==='auto'||cs.overflowY==='scroll')&&el.scrollHeight>el.clientHeight+50&&el.clientHeight>200){if(!b||el.scrollHeight>b.scrollHeight)b=el;}} if(b)b.scrollTop+=${Number(px)}; })()` }); }
 async function resetScroller(client){ await client.Runtime.evaluate({ expression:`(() => { let b=null; for (const el of document.querySelectorAll('*')){const cs=getComputedStyle(el); if((cs.overflowY==='auto'||cs.overflowY==='scroll')&&el.scrollHeight>el.clientHeight+50&&el.clientHeight>200){if(!b||el.scrollHeight>b.scrollHeight)b=el;}} if(b)b.scrollTop=0; })()` }); }
 
 async function main() {
@@ -84,12 +86,13 @@ async function main() {
     console.log(`    ${mode.padEnd(18)} scrollTop ${before} -> ${after}   ${after-before>0?'✓ SCROLLS':'❌ no movement'}`);
   }
 
-  // control: CDP wheel (bypasses OS) — proves the element is scrollable
+  // control: move the scroller directly, with no input event — proves the
+  // element is scrollable at all, so a failure above is an input problem.
   await resetScroller(client); await sleep(300);
   const cb = (await scrollerTop(client))?.top;
-  await client.Input.dispatchMouseEvent({ type:'mouseWheel', x: vw/2, y: vh/2, deltaX:0, deltaY:534 });
+  await nudgeScroller(client, 534);
   await sleep(500);
-  console.log(`[5] CONTROL (CDP wheel, no OS): scrollTop ${cb} -> ${(await scrollerTop(client))?.top}`);
+  console.log(`[5] CONTROL (direct scrollTop, no input): scrollTop ${cb} -> ${(await scrollerTop(client))?.top}`);
 
   rc.kill(); await client.close(); process.exit(0);
 }

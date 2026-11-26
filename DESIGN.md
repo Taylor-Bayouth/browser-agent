@@ -20,7 +20,7 @@ This document captures the architecture, contracts, and conventions for the broa
 ```
 ┌──────────┐   ┌──────────┐   ┌──────────┐   ┌──────────┐   ┌──────────┐   ┌──────────┐
 │ Connect  │──▶│ Extract  │──▶│  Reduce  │──▶│   Plan   │──▶│ Validate │──▶│ Execute  │
-│  (CDP)   │   │ (input)  │   │ (prompt) │   │  (LLM)   │   │ (refs)   │   │  (CDP)   │
+│  (CDP)   │   │ (input)  │   │ (prompt) │   │  (LLM)   │   │ (refs)   │   │ (driver) │
 └──────────┘   └──────────┘   └──────────┘   └──────────┘   └──────────┘   └──────────┘
                     ▲                                                            │
                     └────────── settle() + Observe (re-snapshot) ────────────────┘
@@ -33,7 +33,7 @@ This document captures the architecture, contracts, and conventions for the broa
 | Reduce | `Brief`, history | `LLMView` | `lib/reduce.js` | exists |
 | Plan | `LLMView`, goal, tools | `Completion` (→ `Action[]`) | `lib/model.js` + `lib/providers/*` | exists |
 | Validate | `Action[]`, `Brief.lookup` | checked `Action[]` or errors | `lib/validate.js` | exists |
-| Execute | `Action[]`, `Session` | `Observation[]` | `lib/execute.js` + `lib/executors/*` | exists |
+| Execute | `Action[]`, `Session` | `Observation[]` | `lib/execute.js` + `lib/executors/os.js` (the input driver) | exists |
 | Loop | task, session | `Run` | `lib/loop.js` | exists |
 
 `lib/actions.js` (registry) and `lib/prompt.js` (system prompt + vocab generation) are shared modules used by multiple stages.
@@ -236,10 +236,10 @@ Rules:
 | `focus` | Focus the element | Useful before `type` on inputs that need explicit focus. |
 | `type` | Type the literal string into the element | Focuses first, then dispatches per-character input. Replaces the field's existing value by default (focus → select-all → type); pass `clear:false` to append. Clearing is gated to text-input roles, so a stray `clear` on a non-text element can't trigger a page-wide select-all. |
 | `press` | Send a single key (Enter, Tab, Escape, ArrowDown, …) | Top-level — does not target a ref. Useful for form submission. |
-| `selectText` | Highlight a node's full text | Targets `@e` or `@t`. Click-drag from the node's top-left to bottom-right corner (selects whole node, not a sub-phrase). |
+| `select_text` | Read back a node's full text | Targets `@e` or `@t`. Sends no input and runs no page JS: a node with an accessible name returns it directly; a nameless container is read via `DOM.getOuterHTML` and tag-stripped. |
 | `scroll` | Scroll the page | `direction: "up"|"down"`, optional `amount` in CSS pixels (default: one viewport). |
 | `navigate` | Load a new URL | Causes a full re-snapshot; refs from prior briefs are invalidated. |
-| `take_screenshot` | Capture the viewport and have a vision model describe it | Top-level, `changesPage:false`, `idempotentRead`. For visual content the text listing can't convey (image CAPTCHAs, charts, canvas) or screenshot inspection tasks. Optional `hint` focuses the description. Backend-agnostic (CDP `Page.captureScreenshot`). The image bytes are stripped after vision; use `save_image` when the visual itself belongs in report assets. See `lib/vision.js` + `vision` config. |
+| `take_screenshot` | Capture the viewport and have a vision model describe it | Top-level, `changesPage:false`, `idempotentRead`. For visual content the text listing can't convey (image CAPTCHAs, charts, canvas) or screenshot inspection tasks. Optional `hint` focuses the description. Not an input action (CDP `Page.captureScreenshot`). The image bytes are stripped after vision; use `save_image` when the visual itself belongs in report assets. See `lib/vision.js` + `vision` config. |
 | `get_files` | List downloadable file links (PDFs, docs, archives) | Top-level, `changesPage:false`, `idempotentRead`. Scans `<a href>`/`<embed>`/`<object>`/`<iframe>` whose target looks like a file (extension or `download` attr), using DevTools DOM reads only — no page JS. |
 | `save_text` | Save model-authored text to the run | Top-level, `changesPage:false`. Loop-level (special-cased in `execute.js`, no backend, no extra LLM call). Cleaned `content` is stored in `runs/<id>/saved-manifest.json`; only the model's `summary` re-enters the event log. |
 | `save_file` | Download the bytes at a URL and save them | Top-level, `changesPage:false`. URL typically from `get_files` or a visible link. Download is no-page-JS: `data:` decode → `Page.getResourceContent` (cached, exact, no CSP) → `Network.loadNetworkResource` (cold, CSP-limited). Image → vision summary; else metadata. Bytes → `assets/`; summary re-enters the event log. See `lib/savefile.js`. |
@@ -260,39 +260,57 @@ If `report.enabled` is `false`, the report model is unavailable, or it returns n
 
 ---
 
-## Executor backends
+## Executor (the input driver)
 
-`lib/execute.js` is a thin dispatcher. The actual input mechanics live in pluggable backends under `lib/executors/`:
+`lib/execute.js` is a thin dispatcher. The input mechanics live in one place, `lib/executors/os.js`:
 
-| Backend | Module | Mechanism | Use case |
-|---|---|---|---|
-| `cdp` | `lib/executors/cdp.js` | `Input.dispatchMouseEvent` / `Input.insertText` via CDP | CI, headless tests, dev iteration |
-| `os`  | `lib/executors/os.js`  | OS-level input via the `browser-input` helper — `CGEventPost` (macOS) / XTEST (Linux X11) | Production / stealth runs (macOS, Linux X11) |
+| Module | Mechanism | Runs on |
+|---|---|---|
+| `lib/executors/os.js` | OS-level input via the `browser-input` helper — `CGEventPost` (macOS) / XTEST (Linux X11) | macOS, Linux (X11 / Xwayland) |
 
-Backends are selected per Run via the `executor` option on `loop.run()` (or via the `BROWSER_AGENT_EXECUTOR` env var). The default is `os`; tests and CI can opt into `cdp` for deterministic synthetic input.
+**There is one input path and nothing to select.** Every mouse and keyboard action — `click`, `type`, `press`, `scroll` — goes through the driver. The project used to carry a second, synthetic backend (`cdp`: `Input.dispatchMouseEvent` / `Input.insertText` over DevTools) for CI and headless iteration. It was removed, together with the `executor.backend` key, the `--executor` flag and the `BROWSER_AGENT_EXECUTOR` env var. A leftover request for anything other than `os` is rejected with an explicit error (`assertDriverOnly` in `lib/config.js`) rather than ignored, so someone who asked for synthetic input never gets real cursor movement instead.
 
-### Why two backends
+### Why OS-level input only
 
-CDP input is convenient (zero dependencies, works headless, works on Linux) but synthesized: it never traverses the HID layer, motion is teleported, and timing is uniformly tight. Modern bot-detection vendors fingerprint that even when no script is injected.
+CDP input is convenient (zero dependencies, works headless) but synthesized: it never traverses the HID layer, motion is teleported, and timing is uniformly tight. Modern bot-detection vendors fingerprint that even when no script is injected.
 
-OS-level input via `CGEventPost` goes through the same kernel pipeline as a real mouse/keyboard, so in-page JS sees `isTrusted: true` events with real timing and (when humanize is on) Bezier motion. This is the path designed to avoid bot detection.
+OS-level input via `CGEventPost` goes through the same kernel pipeline as a real mouse/keyboard, so in-page JS sees `isTrusted: true` events with real timing and (when humanize is on) Bezier motion. This is the path designed to avoid bot detection. As long as a synthetic backend existed, a run could end up on the detectable path by configuration; with it gone, that cannot happen.
+
+The cost is that a run needs a real desktop: the helper built for the platform, permission to post input (macOS Accessibility, or a reachable X display on Linux), and Chrome frontmost on an unlocked screen. Headless and CI environments cannot send input, and native Wayland and Windows are unsupported.
+
+### What still goes over CDP
+
+Perception (extract, screenshots, file discovery and download) and three actions that are **not mouse or keyboard input**:
+
+- `navigate` → `Page.navigate`. The omnibox typing you see is cosmetic and runs alongside it (see `osNavigate`); the load itself was moved off the keyboard deliberately, because Cmd+L → type → Enter dropped characters and opened stray tabs under tight timing.
+- `back` → `Page.navigateToHistoryEntry` (or closing a history-less tab).
+- scrolling a click target into view → `DOM.scrollIntoViewIfNeeded`, inside `clickablePoint`.
+
+None of these dispatch input events. CDP's `Input` domain is not used anywhere in the codebase; a unit test (`no source file sends input over CDP`) keeps it that way.
 
 ### Backend interface
 
 ```js
 {
-  name: 'cdp' | 'os',
-  async init() {},                          // boot resources (e.g., spawn helper)
-  async close() {},                         // tear them down
+  name: 'os',
+  async init() {},                          // spawn the browser-input helper
+  async close() {},                         // tear it down
+  async waitUntilReady() {},                // input gate: Chrome frontmost, human idle
   async click({ session, brief, ref }) {},  // one handler per verb in actions.js
   async type({ session, brief, ref, text, clear }) {},
   // … one handler per non-terminal verb …
 }
 ```
 
-`execute.js` owns the Observation envelope (status, error, elapsedMs, settleMs) and calls `session.settle()` after every non-`done` action. Backends only do dispatch.
+`execute.js` owns the Observation envelope (status, error, elapsedMs, settleMs) and calls `session.settle()` after every non-`done` action. The backend only does dispatch.
 
-### Coordinate translation (os backend)
+### Testing without real input
+
+Unit tests never spawn the helper. `lib/executors/os.js` builds its helper client through an exported factory (`createInputClient`), which `test/agent.test.js` replaces with an in-process fake driver that records the ops it is sent. The real executor code — the input gate, click targeting, coordinate translation, clear-before-type — runs end to end, with no binary, no permission and no cursor movement.
+
+`test/input.test.js` is the opt-in counterpart (`BROWSER_AGENT_E2E=1`): it drives the real driver against a live Chrome and reads the page back to confirm that clicks, typing, key presses and wheel scrolls physically arrived. It moves the real mouse and keyboard, and skips with a reason when the driver, the permission, Chrome, or an unlocked screen is missing.
+
+### Coordinate translation
 
 The brief's bboxes are in CSS page coordinates relative to the document. CGEvent wants screen coordinates. The fallback translation is:
 
@@ -322,12 +340,11 @@ This avoids a hand-tuned constant for Chrome's chrome — the offset is recomput
 
 ### Humanize config
 
-Off by default for `cdp`, on by default for `os`. All knobs flow through `executor.humanize` on the Run config:
+On by default. All knobs flow through `executor.humanize` on the Run config:
 
 ```js
 {
   executor: {
-    backend: 'os',
     humanize: {
       enabled: true,
       mouseSpeedPxPerSec: 1400,
@@ -375,11 +392,10 @@ DEFAULTS (lib/config.js)  <  browser-agent.config.json  <  env vars  <  CLI flag
 | `loop.maxSameDirectionScrolls` | `3` | Add a pivot warning after this many consecutive same-direction scrolls on one page. |
 | `settle.afterActionMs` | `150` | Pause after an action before the next snapshot. |
 | `settle.maxMs` | `2000` | Hard cap on settle. |
-| `executor.backend` | `os` | `os` or `cdp` (also `BROWSER_AGENT_EXECUTOR`). |
-| `executor.pauseOnUserInput` | `true` | OS backend: pause input while the human uses the mouse/keyboard, auto-resume when idle. |
-| `executor.userIdleMs` | `600` | OS backend: how long the human must be idle before input resumes. |
-| `executor.raiseChromeOnStart` | `true` | OS backend: preflight foregrounds the agent's Chrome (PID-targeted) so the frontmost-gate is satisfied without manual clicking. |
-| `executor.humanize.*` | — | OS-backend motion/timing knobs (see Executor backends). |
+| `executor.pauseOnUserInput` | `true` | Pause input while the human uses the mouse/keyboard, auto-resume when idle. |
+| `executor.userIdleMs` | `600` | How long the human must be idle before input resumes. |
+| `executor.raiseChromeOnStart` | `true` | Preflight foregrounds the agent's Chrome (PID-targeted) so the frontmost-gate is satisfied without manual clicking. |
+| `executor.humanize.*` | — | Motion/timing knobs for the input driver (see Executor). |
 | `vision.provider` | `openai` | Vision model provider for the image-summary path (`take_screenshot` and `save_file` on images) — `openai`/`anthropic`/`gemini`/`ollama`. Independent of the planner `provider`. |
 | `vision.model` | `null` | `null` → a multimodal default for the chosen provider. |
 | `vision.prompt` | `"Describe what you see…"` | Static base prompt sent with the image; a per-call `hint` is appended. |
@@ -576,7 +592,7 @@ headers, not bodies.
 
 ### Selection & defaults
 
-Provider is resolved in this order: the `provider` arg to `callModel()` / `run()` → `BROWSER_AGENT_PROVIDER` env → `DEFAULT_PROVIDER` (`'openai'`). Mirrors the executor selection pattern. The vision provider/model are configured independently under `config.models.vision` (see `lib/vision.js`, which owns prompt/normalization and dispatches through the registry).
+Provider is resolved in this order: the `provider` arg to `callModel()` / `run()` → `BROWSER_AGENT_PROVIDER` env → `DEFAULT_PROVIDER` (`'openai'`). The vision provider/model are configured independently under `config.models.vision` (see `lib/vision.js`, which owns prompt/normalization and dispatches through the registry).
 
 | Provider | Module | Default model | Vision model | Credentials | Caching |
 |---|---|---|---|---|---|
@@ -656,7 +672,7 @@ Three verbs, happy path, one provider. Goal: get a real brief through a real LLM
 3. `reduce.js` — deterministic listing of `elements` only.
 4. `providers/anthropic.js` + `model.js` — tool-use mode, no caching yet.
 5. `validate.js` — regex, lookup membership, refType, args shape.
-6. `session.settle()` + `execute.js` — universal settle; dispatch three verbs via CDP.
+6. `session.settle()` + `execute.js` — universal settle; dispatch three verbs via CDP. *(Historical: this first slice dispatched over CDP. Input now goes only through the OS driver — see Executor.)*
 7. `loop.js` — orchestrator, message conversion, Run construction, max-steps guard.
 8. Smoke test: a real task against a real page (e.g., "search for X on any page").
 

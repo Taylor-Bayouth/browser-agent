@@ -235,7 +235,7 @@ export declare class Session {
 // ─── Executor config ─────────────────────────────────────────────────────────
 
 export interface HumanizeOptions {
-  /** Master switch. Default: true for `os` backend, ignored by `cdp`. */
+  /** Master switch. Default: true. */
   enabled?: boolean;
   /** Cursor travel speed in CSS pixels per second. Default: 1400. */
   mouseSpeedPxPerSec?: number;
@@ -254,18 +254,20 @@ export interface HumanizeOptions {
   postClearPauseMs?: number;
 }
 
+/**
+ * All mouse and keyboard input goes through the OS-level `browser-input`
+ * driver; there is no other input backend to select.
+ */
 export interface ExecutorOptions {
-  /** Backend selection. Default: env BROWSER_AGENT_EXECUTOR or 'os'. */
-  backend?: 'cdp' | 'os';
-  /** Override path to the browser-input binary (os backend, macOS only). */
+  /** Override path to the browser-input driver binary. */
   binPath?: string;
-  /** Pause OS input while the human uses mouse/keyboard. Default: true. */
+  /** Pause input while the human uses mouse/keyboard. Default: true. */
   pauseOnUserInput?: boolean;
-  /** Resume OS input only after the human is idle this long. Default: 600. */
+  /** Resume input only after the human is idle this long. Default: 600. */
   userIdleMs?: number;
-  /** Foreground the agent Chrome at run start for the OS backend. Default: true. */
+  /** Foreground the agent Chrome at run start. Default: true. */
   raiseChromeOnStart?: boolean;
-  /** Humanlike motion / timing knobs. Only meaningful for the `os` backend. */
+  /** Humanlike motion / timing knobs. */
   humanize?: HumanizeOptions;
 }
 

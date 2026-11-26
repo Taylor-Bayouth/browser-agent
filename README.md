@@ -47,11 +47,11 @@ Browser Agent is built around a different threat model: use normal Chrome, avoid
 page-visible automation, pass the model only the minimum rendered structure it
 needs, and make every expensive action deliberate.
 
-On macOS and Linux, the default `os` executor sends input through the OS's own
-trusted input path — `CGEventPost` on macOS, XTEST on Linux — the same channel
-used by real mouse and keyboard hardware. It humanizes movement and typing,
-refuses to type into the wrong foreground app, and pauses while you use the
-machine.
+On macOS and Linux, every click, keystroke and wheel scroll goes through the
+OS's own trusted input path — `CGEventPost` on macOS, XTEST on Linux — the same
+channel used by real mouse and keyboard hardware. There is no synthetic-input
+mode to fall back to. The driver humanizes movement and typing, refuses to type
+into the wrong foreground app, and pauses while you use the machine.
 
 From the site's side, the important parts look boring:
 
@@ -92,7 +92,8 @@ npm run bench
 
 It runs a fixed task suite and prints a Markdown-friendly table with `Steps`,
 `Time`, `In`, `Out`, `Cache%`, and `Pass`. Use that table to compare models,
-providers, executor modes, and competing browser approaches.
+providers, and competing browser approaches. Like any run, the benchmark sends
+real mouse and keyboard input, so leave the machine alone while it works.
 
 ## What It Can Do
 
@@ -132,6 +133,8 @@ Prerequisites:
 
 - Node.js 18 or newer
 - Google Chrome or Chromium
+- macOS, or Linux with an X11/Xwayland session — input is real, so the agent
+  needs a real, unlocked desktop
 - one provider key, unless you use `--provider ollama`
 
 ```bash
@@ -157,7 +160,8 @@ The first run performs preflight:
 
 - creates `.env` from `.env.example` if needed
 - verifies dependencies are installed
-- installs the `browser-input` helper for the default `os` executor
+- installs the `browser-input` helper, the driver every mouse and keyboard
+  action goes through
   - macOS: offers the notarized helper from GitHub Releases, or builds from
     source with Xcode command-line tools
   - Linux: builds the X11 helper from source
@@ -206,17 +210,27 @@ node cli.js --lean --in-viewport-only --pretty
 
 ## Platform Story
 
-Browser Agent has two execution lanes:
+Browser Agent has one input path: the `browser-input` driver. Every click,
+keystroke and wheel scroll is posted by the operating system, never synthesized
+over the DevTools connection.
 
-| Lane | Best for | Runs where | Detection profile |
-|---|---|---|---|
-| `os` | real sites, logged-in browsing, stealth runs | macOS, Linux (X11) | lowest: trusted OS input, humanized timing |
-| `cdp` | CI, tests, local iteration | Chrome/Chromium via DevTools | higher: synthetic input |
+| Platform | Input channel | Status |
+|---|---|---|
+| macOS | `CGEventPost` | supported — needs Accessibility permission |
+| Linux, X11 or Xwayland | `XTEST` | supported |
+| Linux, native Wayland | — | not supported: XTEST is a no-op there |
+| Windows | — | not supported |
+
+Because the input is real, the agent needs a real desktop: Chrome must be the
+frontmost window on an unlocked screen. It pauses while Chrome is in the
+background or while you are using the mouse or keyboard, and resumes on its own.
+On Linux, Chrome must run as an X client (the default); launching it with
+`--ozone-platform=wayland` bypasses X11, so input cannot reach it.
 
 The core extractor and agent loop are plain Node + Chrome DevTools Protocol.
-The low-detection input backend runs on macOS (`CGEventPost`) and Linux
-(`XTEST`). On Linux, Chrome must run as an X client (the default); launching
-with `--ozone-platform=wayland` bypasses X11 and falls back to `cdp`.
+Reading the page uses that connection, and so do three actions that are not
+mouse or keyboard input: loading a URL (the address-bar typing you see is
+cosmetic), going back in history, and scrolling a click target into view.
 
 ## Providers
 
@@ -233,11 +247,10 @@ file; CLI flags override both.
 Useful flags:
 
 ```bash
-node agent.js --provider openai --model gpt-5.4-mini "..."
+node agent.js --provider openai --model-id gpt-5.4-mini "..."
 node agent.js --provider anthropic "..."
-node agent.js --provider gemini --model gemini-3.1-pro "..."
-node agent.js --provider ollama --model llama3.1 "..."
-node agent.js --executor cdp "..."
+node agent.js --provider gemini --model-id gemini-3.1-pro "..."
+node agent.js --provider ollama --model-id llama3.1 "..."
 node agent.js --context "Trusted operator context here" "..."
 ```
 
@@ -276,8 +289,8 @@ Guardrails today:
 - navigation and file saving reject privileged URL schemes
 - perception, screenshots, image/file discovery, and resource reads do not rely
   on page JavaScript
-- OS executor only sends input when Chrome is frontmost
-- OS executor pauses while the human is actively using the machine
+- the input driver only sends input when Chrome is frontmost
+- the input driver pauses while the human is actively using the machine
 - `runs/` and `logs/` are local and git-ignored
 
 Prompt injection is not solved. Do not hand an autonomous browser high-stakes
@@ -287,7 +300,7 @@ accounts and walk away.
 
 Good places to push:
 
-- Linux Wayland input backend (current `os` executor requires X11/Xwayland)
+- Linux Wayland support in the input driver (it currently requires X11/Xwayland)
 - stronger evals in `bench.js`
 - more providers behind the existing planning facade
 - better detector-facing measurements for humanized input

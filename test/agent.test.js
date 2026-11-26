@@ -1,7 +1,8 @@
 'use strict';
 
-// Agent-half tests: reduce, validate, execute (cdp backend), and the full loop
-// driven by a fake provider + fake session. No Chrome and no network; launch
+// Agent-half tests: reduce, validate, execute (the os executor, driven by a
+// fake browser-input driver), and the full loop driven by a fake provider +
+// fake session. No Chrome, no network, and no real mouse or keyboard; launch
 // tests stub CDP/process discovery rather than touching a real browser.
 
 const assert = require('assert');
@@ -15,11 +16,12 @@ const registry = require('../lib/actions');
 const { createExecutor } = require('../lib/execute');
 const modelMod = require('../lib/model');
 const { run } = require('../lib/loop');
-const { loadConfig, deepMerge, DEFAULTS, ConfigError } = require('../lib/config');
+const { loadConfig, deepMerge, assertDriverOnly, DEFAULTS, ConfigError } = require('../lib/config');
 const { createLogger } = require('../lib/log');
 const { estimateTokens } = require('../lib/tokens');
 const shared = require('../lib/providers/_shared');
 const { normalizeUrl, back, clickablePoint, bestQuadRect } = require('../lib/executors/page');
+const osExec = require('../lib/executors/os');
 const { createScratchpad, filenameStemFromHint } = require('../lib/scratchpad');
 const { buildHandoff, parseArgs, showReport } = require('../agent');
 const { buildSystemPrompt } = require('../lib/prompt');
@@ -57,29 +59,87 @@ function makeBrief(overrides = {}) {
   };
 }
 
-// Fake CDP session: records every client call so tests can assert dispatch.
+// ─── fake browser-input driver ───────────────────────────────────────────────
+// Stands in for the native helper process, so the real os executor runs end to
+// end with no binary, no Accessibility permission, and no real mouse or
+// keyboard. `ops` records the input it was asked to send (move, click, type,
+// key, scroll, …); `probes` records the read-only safety checks (frontapp,
+// idle, webarea). Pass `{ [op]: fn }` to make one op answer differently or throw.
+const PROBE_OPS = new Set(['ping', 'version', 'frontapp', 'idle', 'webarea', 'pos', 'axtrusted']);
+function makeFakeDriver(overrides = {}) {
+  const ops = [];
+  const probes = [];
+  return {
+    ops,
+    probes,
+    async init() {},
+    async close() {},
+    async send(cmd) {
+      (PROBE_OPS.has(cmd.op) ? probes : ops).push(cmd);
+      if (overrides[cmd.op]) return overrides[cmd.op](cmd);
+      if (cmd.op === 'frontapp') return { bundleId: 'com.google.Chrome', name: 'Google Chrome' };
+      if (cmd.op === 'idle') return { userIdleMs: Number.MAX_SAFE_INTEGER };  // nobody at the keyboard
+      return {};
+    },
+  };
+}
+
+// Every executor built in this file gets a fake driver — the real helper is
+// never spawned. `lastDriver` is the one handed to the most recently built
+// executor (tests run sequentially); a test that needs a driver that
+// misbehaves queues it with nextDriver() before the executor is created.
+let lastDriver = null;
+let queuedDriver = null;
+osExec.createInputClient = () => {
+  lastDriver = queuedDriver || makeFakeDriver();
+  queuedDriver = null;
+  return lastDriver;
+};
+function nextDriver(overrides) {
+  queuedDriver = makeFakeDriver(overrides);
+  return queuedDriver;
+}
+
+// Input ops a driver received, filtered by op name.
+const sent = (driver, op) => driver.ops.filter(o => o.op === op);
+
+// Executor options for tests: humanize off, so there is no random aim jitter
+// and no humanlike pauses — input lands on exact, assertable coordinates.
+const TEST_EXECUTOR = { humanize: { enabled: false } };
+
+// Fake CDP session. It carries only what the os executor READS to aim input —
+// viewport metrics and window bounds, set so a viewport point maps to the same
+// screen point — and it has no CDP `Input` domain at all: input must reach the
+// page through the driver, never through CDP.
 function makeFakeSession(briefQueue) {
   const calls = [];
   const settleArgs = [];
   let extractCount = 0;
   const client = {
-    Input: {
-      dispatchMouseEvent: async (p) => { calls.push(['mouse', p]); },
-      dispatchKeyEvent:   async (p) => { calls.push(['key', p]); },
-      insertText:         async (p) => { calls.push(['insertText', p]); },
-    },
     DOM: {
       enable: async () => {},
       getDocument: async () => {},
-      pushNodesByBackendIdsToFrontend: async ({ backendNodeIds }) => ({ nodeIds: backendNodeIds.map(() => 9001) }),
-      focus: async (p) => { calls.push(['focus', p]); },
+    },
+    Page: {
+      bringToFront: async () => {},
+      getLayoutMetrics: async () => ({
+        cssLayoutViewport: { pageX: 0, pageY: 0, clientWidth: 1000, clientHeight: 800 },
+        cssVisualViewport: { clientWidth: 1000, clientHeight: 800 },
+      }),
+    },
+    Target: { getTargets: async () => ({ targetInfos: [{ targetId: 'T1', type: 'page' }] }) },
+    Browser: {
+      getWindowForTarget: async () => ({ windowId: 1 }),
+      // A window exactly the size of the viewport at the screen origin: no
+      // browser-chrome offset, so screen coordinates equal viewport coordinates.
+      getWindowBounds: async () => ({ bounds: { left: 0, top: 0, width: 1000, height: 800 } }),
     },
     Runtime: {
-      // selectText reads the live selection through here; return a fixed string.
-      evaluate: async (p) => { calls.push(['evaluate', p]); return { result: { value: 'Selected Heading' } }; },
+      evaluate: async (p) => { calls.push(['evaluate', p]); return { result: {} }; },
     },
   };
   return {
+    _target: { id: 'T1' },
     client,
     calls,
     settleArgs,
@@ -151,7 +211,7 @@ const baseConfig = (overrides = {}) => ({
   loop: { maxSteps: 10, shortCircuitOnNoChange: false, pollMs: 0, maxNoChangePolls: 1, maxEmptyPlans: 3, ...(overrides.loop || {}) },
   settle: { afterActionMs: 0, maxMs: 0 },
   view: { includeText: true, maxTextChars: 200, dedupeText: true },
-  executor: { backend: 'cdp' },
+  executor: TEST_EXECUTOR,
   log: { enabled: false },
 });
 
@@ -755,94 +815,178 @@ async function validateSuite() {
 }
 
 async function executeSuite() {
-  console.log('\nexecute (cdp):');
+  console.log('\nexecute (os executor, fake driver):');
 
-  await test('click dispatches mouse at bbox-center minus scroll', async () => {
+  await test('click moves the cursor to the bbox center, then clicks, through the driver', async () => {
     const session = makeFakeSession([makeBrief()]);
-    const exec = createExecutor({ backend: 'cdp' }, { afterActionMs: 0, maxMs: 0 });
+    const exec = createExecutor(TEST_EXECUTOR, { afterActionMs: 0, maxMs: 0 });
     const [obs] = await exec.execute([action('click', { ref: '@e1' })], session, makeBrief());
     assert.strictEqual(obs.status, 'ok', obs.error);
-    const moves = session.calls.filter(c => c[0] === 'mouse');
-    assert.strictEqual(moves.length, 3, 'move/press/release');
-    assert.strictEqual(moves[0][1].x, 250);  // 100 + 300/2
-    assert.strictEqual(moves[0][1].y, 220);  // 200 + 40/2
+    assert.deepStrictEqual(lastDriver.ops.map(o => o.op), ['move', 'click']);
+    const [move] = sent(lastDriver, 'move');
+    assert.strictEqual(move.x, 250);  // 100 + 300/2
+    assert.strictEqual(move.y, 220);  // 200 + 40/2
+    assert.strictEqual(sent(lastDriver, 'click')[0].button, 'left');
   });
 
-  await test('click on a @t text node dispatches mouse at its bbox center', async () => {
+  await test('click on a @t text node moves the cursor to its bbox center', async () => {
     const session = makeFakeSession([makeBrief()]);
-    const exec = createExecutor({ backend: 'cdp' }, { afterActionMs: 0, maxMs: 0 });
+    const exec = createExecutor(TEST_EXECUTOR, { afterActionMs: 0, maxMs: 0 });
     const [obs] = await exec.execute([action('click', { ref: '@t1' })], session, makeBrief());
     assert.strictEqual(obs.status, 'ok', obs.error);
-    const moves = session.calls.filter(c => c[0] === 'mouse');
-    assert.strictEqual(moves.length, 3, 'move/press/release');
-    assert.strictEqual(moves[0][1].x, 250);  // @t1 bbox [100,50,300,30] → 100 + 300/2
-    assert.strictEqual(moves[0][1].y, 65);   // 50 + 30/2
+    assert.deepStrictEqual(lastDriver.ops.map(o => o.op), ['move', 'click']);
+    const [move] = sent(lastDriver, 'move');
+    assert.strictEqual(move.x, 250);  // @t1 bbox [100,50,300,30] → 100 + 300/2
+    assert.strictEqual(move.y, 65);   // 50 + 30/2
   });
 
-  await test('type focuses via pushed nodeId then insertText', async () => {
+  await test('type clicks the field to focus it, then types through the driver', async () => {
     const session = makeFakeSession([makeBrief()]);
-    const exec = createExecutor({ backend: 'cdp' }, {});
+    const exec = createExecutor(TEST_EXECUTOR, {});
     const [obs] = await exec.execute([action('type', { ref: '@e1', args: { text: 'hello' } })], session, makeBrief());
     assert.strictEqual(obs.status, 'ok', obs.error);
-    assert.ok(session.calls.some(c => c[0] === 'focus' && c[1].nodeId === 9001));
-    assert.ok(session.calls.some(c => c[0] === 'insertText' && c[1].text === 'hello'));
+    // Real focus comes from a real click on the field; the text follows as keystrokes.
+    assert.deepStrictEqual(lastDriver.ops.map(o => o.op), ['move', 'click', 'key', 'type']);
+    assert.strictEqual(sent(lastDriver, 'move')[0].x, 250);
+    assert.strictEqual(sent(lastDriver, 'type')[0].text, 'hello');
   });
 
-  await test('press Enter dispatches keyDown+keyUp', async () => {
+  await test('type with submit:true presses Enter through the driver after typing', async () => {
     const session = makeFakeSession([makeBrief()]);
-    const exec = createExecutor({ backend: 'cdp' }, {});
+    const exec = createExecutor(TEST_EXECUTOR, {});
+    const [obs] = await exec.execute([action('type', { ref: '@e1', args: { text: 'hello', submit: true } })], session, makeBrief());
+    assert.strictEqual(obs.status, 'ok', obs.error);
+    const tail = lastDriver.ops.slice(-2);
+    assert.strictEqual(tail[0].op, 'type');
+    assert.deepStrictEqual({ op: tail[1].op, key: tail[1].key }, { op: 'key', key: 'Enter' });
+  });
+
+  await test('press Enter sends one key through the driver', async () => {
+    const session = makeFakeSession([makeBrief()]);
+    const exec = createExecutor(TEST_EXECUTOR, {});
     const [obs] = await exec.execute([action('press', { args: { key: 'Enter' } })], session, makeBrief());
     assert.strictEqual(obs.status, 'ok', obs.error);
-    const keys = session.calls.filter(c => c[0] === 'key');
-    assert.strictEqual(keys.length, 2);
-    assert.strictEqual(keys[0][1].type, 'keyDown');
-    assert.strictEqual(keys[0][1].key, 'Enter');
-    assert.strictEqual(keys[1][1].type, 'keyUp');
+    assert.strictEqual(lastDriver.ops.length, 1);
+    assert.strictEqual(lastDriver.ops[0].op, 'key');
+    assert.strictEqual(lastDriver.ops[0].key, 'Enter');
   });
 
-  await test('scroll down dispatches a positive-deltaY wheel at viewport center', async () => {
+  await test('scroll down parks the cursor at the viewport center and sends a downward wheel', async () => {
     const session = makeFakeSession([makeBrief()]);
-    const exec = createExecutor({ backend: 'cdp' }, {});
+    const exec = createExecutor(TEST_EXECUTOR, {});
     const [obs] = await exec.execute([action('scroll', { args: { direction: 'down' } })], session, makeBrief());
     assert.strictEqual(obs.status, 'ok', obs.error);
-    const wheel = session.calls.find(c => c[0] === 'mouse' && c[1].type === 'mouseWheel');
-    assert.ok(wheel, 'expected a mouseWheel event');
-    assert.ok(wheel[1].deltaY > 0, 'down scrolls with positive deltaY');
-    assert.strictEqual(wheel[1].x, 500);
-    assert.strictEqual(wheel[1].y, 400);
+    assert.deepStrictEqual(lastDriver.ops.map(o => o.op), ['move', 'scroll']);
+    const [move] = sent(lastDriver, 'move');
+    assert.strictEqual(move.x, 500);
+    assert.strictEqual(move.y, 400);
+    const [wheel] = sent(lastDriver, 'scroll');
+    // OS wheel sign is the gesture direction: negative dy moves the content down.
+    assert.ok(wheel.dy < 0, 'down scrolls with a negative OS wheel delta');
+    assert.strictEqual(wheel.dx, 0);
   });
 
-  await test('unknown scroll direction is an error observation with no wheel dispatch', async () => {
+  await test('unknown scroll direction is an error observation with no wheel sent', async () => {
     const session = makeFakeSession([makeBrief()]);
-    const exec = createExecutor({ backend: 'cdp' }, {});
+    const exec = createExecutor(TEST_EXECUTOR, {});
     const [obs] = await exec.execute([action('scroll', { args: { direction: 'sideways' } })], session, makeBrief());
     assert.strictEqual(obs.status, 'error');
     assert.match(obs.error, /unknown scroll direction/);
-    assert.ok(!session.calls.some(c => c[0] === 'mouse' && c[1].type === 'mouseWheel'));
+    assert.strictEqual(sent(lastDriver, 'scroll').length + sent(lastDriver, 'scrollGesture').length, 0);
+  });
+
+  await test('the input gate is checked before input is sent', async () => {
+    const session = makeFakeSession([makeBrief()]);
+    const exec = createExecutor(TEST_EXECUTOR, { afterActionMs: 0, maxMs: 0 });
+    await exec.execute([action('click', { ref: '@e1' })], session, makeBrief());
+    assert.ok(lastDriver.probes.some(o => o.op === 'frontapp'), 'confirmed Chrome is frontmost');
+    assert.ok(lastDriver.probes.some(o => o.op === 'idle'), 'confirmed the human is not using the machine');
+  });
+
+  await test('input is refused, with nothing sent, while Chrome is not frontmost', async () => {
+    const session = makeFakeSession([makeBrief()]);
+    // frontmostTimeoutMs bounds the gate's wait so the refusal surfaces at once.
+    nextDriver({ frontapp: () => ({ bundleId: 'com.apple.Terminal', name: 'Terminal' }) });
+    const exec = createExecutor({ ...TEST_EXECUTOR, frontmostTimeoutMs: 1 }, { afterActionMs: 0, maxMs: 0 });
+    await assert.rejects(
+      () => exec.execute([action('click', { ref: '@e1' })], session, makeBrief()),
+      /has not been frontmost/
+    );
+    assert.strictEqual(lastDriver.ops.length, 0, 'no input reached another application');
+  });
+
+  await test('no mouse or keyboard input is ever sent over CDP', async () => {
+    const session = makeFakeSession([makeBrief()]);
+    // Any touch of CDP's Input domain would be the removed synthetic-input route.
+    const touched = [];
+    session.client.Input = new Proxy({}, {
+      get: (_target, method) => { touched.push(String(method)); return async () => {}; },
+    });
+    const exec = createExecutor(TEST_EXECUTOR, { afterActionMs: 0, maxMs: 0 });
+    const brief = makeBrief();
+    const obs = [];
+    for (const act of [
+      action('click', { ref: '@e1' }),
+      action('type', { ref: '@e1', args: { text: 'hi', submit: true } }),
+      action('press', { args: { key: 'Tab' } }),
+      action('scroll', { args: { direction: 'down' } }),
+    ]) obs.push(...await exec.execute([act], session, brief));
+    assert.ok(obs.every(o => o.status === 'ok'), JSON.stringify(obs.map(o => o.error)));
+    assert.deepStrictEqual(touched, [], 'the CDP Input domain must never be used');
+    assert.deepStrictEqual(
+      [...new Set(lastDriver.ops.map(o => o.op))].sort(),
+      ['click', 'key', 'move', 'scroll', 'type'],
+      'every input went through the driver'
+    );
+  });
+
+  await test('no source file sends input over CDP (the removed route stays removed)', () => {
+    // Static guard: CDP's Input domain (Input.dispatchMouseEvent,
+    // Input.dispatchKeyEvent, Input.insertText, Input.synthesize*) is the
+    // synthetic-input route this project no longer has.
+    const root = path.resolve(__dirname, '..');
+    const cdpInput = /\bInput\s*\.\s*(dispatch|insertText|synthesize)/;
+    const isScript = (name) => /\.(js|mjs|cjs)$/.test(name);
+    const offenders = [];
+    const check = (full) => {
+      if (cdpInput.test(fs.readFileSync(full, 'utf8'))) offenders.push(path.relative(root, full));
+    };
+    const scan = (dir) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) scan(full);
+        else if (isScript(entry.name)) check(full);
+      }
+    };
+    for (const dir of ['lib', 'tools']) scan(path.join(root, dir));
+    for (const name of fs.readdirSync(root)) {
+      if (isScript(name)) check(path.join(root, name));
+    }
+    assert.deepStrictEqual(offenders, []);
   });
 
   await test('done is ok with no dispatch and no settle', async () => {
     const session = makeFakeSession([makeBrief()]);
-    const exec = createExecutor({ backend: 'cdp' }, {});
+    const exec = createExecutor(TEST_EXECUTOR, {});
     const [obs] = await exec.execute([action('done', { args: { result: 'x' } })], session, makeBrief());
     assert.strictEqual(obs.status, 'ok');
-    assert.strictEqual(session.calls.length, 0, 'done dispatches nothing');
+    assert.strictEqual(lastDriver.ops.length, 0, 'done sends no input');
     assert.strictEqual(session.settleArgs.length, 0, 'done does not settle');
   });
 
-  await test('wait sleeps without backend dispatch and still settles', async () => {
+  await test('wait sleeps without sending input and still settles', async () => {
     const session = makeFakeSession([makeBrief()]);
-    const exec = createExecutor({ backend: 'cdp' }, { afterActionMs: 0, maxMs: 0 });
+    const exec = createExecutor(TEST_EXECUTOR, { afterActionMs: 0, maxMs: 0 });
     const [obs] = await exec.execute([action('wait', { args: { ms: 1 } })], session, makeBrief());
     assert.strictEqual(obs.status, 'ok', obs.error);
     assert.deepStrictEqual(obs.detail, { waitedMs: 1 });
-    assert.strictEqual(session.calls.length, 0, 'wait dispatches no backend input');
+    assert.strictEqual(lastDriver.ops.length, 0, 'wait sends no input');
     assert.deepStrictEqual(session.settleArgs[0], { afterActionMs: 0, maxMs: 0 });
   });
 
   await test('wait rejects unreasonable durations', async () => {
     const session = makeFakeSession([makeBrief()]);
-    const exec = createExecutor({ backend: 'cdp' }, {});
+    const exec = createExecutor(TEST_EXECUTOR, {});
     const [obs] = await exec.execute([action('wait', { args: { ms: 30001 } })], session, makeBrief());
     assert.strictEqual(obs.status, 'error');
     assert.match(obs.error, /wait\.ms/);
@@ -851,17 +995,24 @@ async function executeSuite() {
 
   await test('settle receives the run settle config', async () => {
     const session = makeFakeSession([makeBrief()]);
-    const exec = createExecutor({ backend: 'cdp' }, { afterActionMs: 321, maxMs: 999 });
+    const exec = createExecutor(TEST_EXECUTOR, { afterActionMs: 321, maxMs: 999 });
     await exec.execute([action('press', { args: { key: 'Tab' } })], session, makeBrief());
     assert.deepStrictEqual(session.settleArgs[0], { afterActionMs: 321, maxMs: 999 });
   });
 
-  await test('invalid ref yields an error observation, not a throw', async () => {
+  await test('invalid ref yields an error observation, not a throw, and sends no input', async () => {
     const session = makeFakeSession([makeBrief()]);
-    const exec = createExecutor({ backend: 'cdp' }, {});
+    const exec = createExecutor(TEST_EXECUTOR, {});
     const [obs] = await exec.execute([action('click', { ref: '@e9' })], session, makeBrief());
     assert.strictEqual(obs.status, 'error');
     assert.match(obs.error, /not found in brief/);
+    assert.strictEqual(lastDriver.ops.length, 0);
+  });
+
+  await test('a leftover request for the removed cdp backend is refused, not silently ignored', () => {
+    assert.throws(() => createExecutor({ backend: 'cdp' }, {}), /cdp input backend was removed/);
+    // The old default spelled out is still accepted.
+    assert.doesNotThrow(() => createExecutor({ backend: 'os', ...TEST_EXECUTOR }, {}));
   });
 }
 
@@ -1000,30 +1151,35 @@ async function targetingSuite() {
     assert.strictEqual(pt.y, 30);
   });
 
-  await test('cdp type clears the field by default (select-all before insertText)', async () => {
+  // Select-all is the platform accelerator: Cmd+A on macOS, Ctrl+A elsewhere.
+  const isSelectAll = (o) => o.op === 'key' && o.key === 'a'
+    && Array.isArray(o.modifiers) && (o.modifiers.includes('cmd') || o.modifiers.includes('ctrl'));
+
+  await test('type clears the field by default (select-all before typing)', async () => {
     const session = makeFakeSession([makeBrief()]); // @e1 role 'textbox'
-    const exec = createExecutor({ backend: 'cdp' }, {});
+    const exec = createExecutor(TEST_EXECUTOR, {});
     await exec.execute([action('type', { ref: '@e1', args: { text: 'hi' } })], session, makeBrief());
-    const selectAll = session.calls.find(c => c[0] === 'key' && c[1].type === 'keyDown' && c[1].key === 'a');
-    assert.ok(selectAll, 'expected a select-all keyDown before typing');
-    assert.ok(selectAll[1].modifiers === 2 || selectAll[1].modifiers === 4, 'select-all carries Ctrl/Meta');
-    assert.ok(session.calls.some(c => c[0] === 'insertText' && c[1].text === 'hi'));
+    const names = lastDriver.ops.map(o => o.op);
+    const selectAllAt = lastDriver.ops.findIndex(isSelectAll);
+    assert.ok(selectAllAt >= 0, 'expected a select-all before typing');
+    assert.ok(selectAllAt < names.indexOf('type'), 'select-all comes before the text');
+    assert.strictEqual(sent(lastDriver, 'type')[0].text, 'hi');
   });
 
-  await test('cdp type with clear:false appends (no select-all)', async () => {
+  await test('type with clear:false appends (no select-all)', async () => {
     const session = makeFakeSession([makeBrief()]);
-    const exec = createExecutor({ backend: 'cdp' }, {});
+    const exec = createExecutor(TEST_EXECUTOR, {});
     await exec.execute([action('type', { ref: '@e1', args: { text: 'hi', clear: false } })], session, makeBrief());
-    assert.ok(!session.calls.some(c => c[0] === 'key' && c[1].key === 'a'), 'no select-all when clear:false');
-    assert.ok(session.calls.some(c => c[0] === 'insertText' && c[1].text === 'hi'));
+    assert.ok(!lastDriver.ops.some(isSelectAll), 'no select-all when clear:false');
+    assert.strictEqual(sent(lastDriver, 'type')[0].text, 'hi');
   });
 
-  await test('cdp type does not select-all a non-text element', async () => {
+  await test('type does not select-all a non-text element', async () => {
     const brief = makeBrief({ elements: [{ ref: '@e1', role: 'button', name: 'Go', bbox: [100, 200, 80, 30] }] });
     const session = makeFakeSession([brief]);
-    const exec = createExecutor({ backend: 'cdp' }, {});
+    const exec = createExecutor(TEST_EXECUTOR, {});
     await exec.execute([action('type', { ref: '@e1', args: { text: 'hi' } })], session, brief);
-    assert.ok(!session.calls.some(c => c[0] === 'key' && c[1].key === 'a'), 'button role is not cleared');
+    assert.ok(!lastDriver.ops.some(isSelectAll), 'button role is not cleared');
   });
 }
 
@@ -1039,30 +1195,68 @@ async function configSuite() {
     assert.strictEqual(merged.loop.pollMs, DEFAULTS.loop.pollMs);
     assert.strictEqual(merged.loop.shortCircuitOnNoChange, DEFAULTS.loop.shortCircuitOnNoChange);
     assert.strictEqual(merged.view.maxTextChars, 80);
-    assert.strictEqual(merged.executor.backend, DEFAULTS.executor.backend);
+    assert.deepStrictEqual(merged.executor, DEFAULTS.executor, 'untouched sections keep their defaults');
   });
 
   await test('env overrides do not mutate DEFAULTS across reloads', () => {
     const oldProvider = process.env.BROWSER_AGENT_PROVIDER;
-    const oldExecutor = process.env.BROWSER_AGENT_EXECUTOR;
+    const oldChromePath = process.env.BROWSER_AGENT_CHROME_PATH;
     try {
       process.env.BROWSER_AGENT_PROVIDER = 'anthropic';
-      process.env.BROWSER_AGENT_EXECUTOR = 'cdp';
+      process.env.BROWSER_AGENT_CHROME_PATH = '/opt/test/chrome';
       const overridden = loadConfig({ path: path.join(os.tmpdir(), 'missing-browser-agent-config.json'), reload: true });
       assert.strictEqual(overridden.models.primary.provider, 'anthropic');
-      assert.strictEqual(overridden.executor.backend, 'cdp');
+      assert.strictEqual(overridden.chrome.executablePath, '/opt/test/chrome');
 
       delete process.env.BROWSER_AGENT_PROVIDER;
-      delete process.env.BROWSER_AGENT_EXECUTOR;
+      delete process.env.BROWSER_AGENT_CHROME_PATH;
       const fresh = loadConfig({ path: path.join(os.tmpdir(), 'missing-browser-agent-config.json'), reload: true });
       assert.strictEqual(fresh.models.primary.provider, DEFAULTS.models.primary.provider);
-      assert.strictEqual(fresh.executor.backend, DEFAULTS.executor.backend);
+      assert.strictEqual(fresh.chrome.executablePath, DEFAULTS.chrome.executablePath);
     } finally {
       if (oldProvider === undefined) delete process.env.BROWSER_AGENT_PROVIDER;
       else process.env.BROWSER_AGENT_PROVIDER = oldProvider;
+      if (oldChromePath === undefined) delete process.env.BROWSER_AGENT_CHROME_PATH;
+      else process.env.BROWSER_AGENT_CHROME_PATH = oldChromePath;
+      loadConfig({ path: path.join(os.tmpdir(), 'missing-browser-agent-config.json'), reload: true });
+    }
+  });
+
+  await test('there is no input backend to select: defaults carry none, and cdp is refused', () => {
+    assert.ok(!('backend' in DEFAULTS.executor), 'no executor.backend default');
+    const missing = path.join(os.tmpdir(), 'missing-browser-agent-config.json');
+    const oldExecutor = process.env.BROWSER_AGENT_EXECUTOR;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-agent-config-'));
+    try {
+      delete process.env.BROWSER_AGENT_EXECUTOR;
+
+      // A config file that still selects the removed backend fails explicitly…
+      const cdpFile = path.join(dir, 'cdp.json');
+      fs.writeFileSync(cdpFile, JSON.stringify({ executor: { backend: 'cdp' } }));
+      assert.throws(() => loadConfig({ path: cdpFile, reload: true }), (err) =>
+        err instanceof ConfigError && /cdp input backend was removed/.test(err.message));
+
+      // …and the rejected config is not left behind in the cache.
+      assert.ok(!('backend' in loadConfig({ path: missing, reload: true }).executor));
+
+      // The old env var is refused the same way, even when the file says "os".
+      const osFile = path.join(dir, 'os.json');
+      fs.writeFileSync(osFile, JSON.stringify({ executor: { backend: 'os' } }));
+      process.env.BROWSER_AGENT_EXECUTOR = 'cdp';
+      assert.throws(() => loadConfig({ path: missing, reload: true }), ConfigError);
+      assert.throws(() => loadConfig({ path: osFile, reload: true }), ConfigError);
+      assert.throws(() => assertDriverOnly({}), ConfigError);
+
+      // The old default, spelled out, still loads.
+      delete process.env.BROWSER_AGENT_EXECUTOR;
+      assert.doesNotThrow(() => loadConfig({ path: osFile, reload: true }));
+      process.env.BROWSER_AGENT_EXECUTOR = 'os';
+      assert.doesNotThrow(() => loadConfig({ path: missing, reload: true }));
+    } finally {
       if (oldExecutor === undefined) delete process.env.BROWSER_AGENT_EXECUTOR;
       else process.env.BROWSER_AGENT_EXECUTOR = oldExecutor;
-      loadConfig({ path: path.join(os.tmpdir(), 'missing-browser-agent-config.json'), reload: true });
+      fs.rmSync(dir, { recursive: true, force: true });
+      loadConfig({ path: missing, reload: true });
     }
   });
 
@@ -1656,9 +1850,9 @@ async function loopSuite() {
     assert.strictEqual(r.status, 'completed', r.error);
     assert.strictEqual(r.result, 'searched');
     assert.deepStrictEqual(r.steps.map(s => s.action.verb), ['type', 'press', 'scroll', 'wait', 'done']);
-    assert.ok(session.calls.some(c => c[0] === 'insertText' && c[1].text === 'hello'));
-    assert.ok(session.calls.some(c => c[0] === 'key' && c[1].key === 'Enter'));
-    assert.ok(session.calls.some(c => c[0] === 'mouse' && c[1].type === 'mouseWheel'));
+    assert.ok(sent(lastDriver, 'type').some(o => o.text === 'hello'), 'text typed through the driver');
+    assert.ok(sent(lastDriver, 'key').some(o => o.key === 'Enter'), 'Enter pressed through the driver');
+    assert.strictEqual(sent(lastDriver, 'scroll').length, 1, 'wheel sent through the driver');
   });
 
   await test('an all-invalid turn feeds the error back and the run continues', async () => {
@@ -1895,10 +2089,7 @@ async function loopSuite() {
     // The click ERRORS every turn (e.g. target covered by a sticky overlay). An
     // errored action nulls lastHash, so the no-op guard's `sameAction` can never
     // see it — the separate error-repeat guard (sameErroredTarget) must catch it.
-    session.client.Input.dispatchMouseEvent = async (p) => {
-      if (p.type === 'mousePressed') throw new Error('covered by sticky nav');
-      session.calls.push(['mouse', p]);
-    };
+    nextDriver({ click: () => { throw new Error('covered by sticky nav'); } });
     const r = await run({ session, task: 'x', config: baseConfig({ loop: { maxStuckRepeats: 2 } }) });
     assert.strictEqual(r.status, 'stuck', r.error);
     // Errors on turns 1 and 2; the 3rd identical pick aborts before executing again.
@@ -1915,12 +2106,9 @@ async function loopSuite() {
       [action('done', { args: { result: 'ok' } })],
     ]);
     const session = makeFakeSession([makeBrief]);
-    // Only the click (mousePressed) errors; the scroll's mouseWheel succeeds, so an
-    // intervening different action breaks the error streak and we must NOT abort.
-    session.client.Input.dispatchMouseEvent = async (p) => {
-      if (p.type === 'mousePressed') throw new Error('covered by sticky nav');
-      session.calls.push(['mouse', p]);
-    };
+    // Only the click errors; the scroll's wheel succeeds, so an intervening
+    // different action breaks the error streak and we must NOT abort.
+    nextDriver({ click: () => { throw new Error('covered by sticky nav'); } });
     const r = await run({ session, task: 'x', config: baseConfig({ loop: { maxStuckRepeats: 2 } }) });
     assert.strictEqual(r.status, 'completed', r.error);
   });
@@ -2714,9 +2902,6 @@ async function planSuite() {
 
 async function backSuite() {
   console.log('\nback + history:');
-  const cdp = require('../lib/executors/cdp');
-  const osExec = require('../lib/executors/os');
-
   const historyClient = ({ currentIndex, entries, onNavigate } = {}) => ({
     Page: {
       enable: async () => {},
@@ -2771,14 +2956,23 @@ async function backSuite() {
     assert.strictEqual(ok.length, 1);
   });
 
-  await test('both backends dispatch back + select_text (old selectText key gone)', () => {
-    const os = osExec.create({});
+  await test('the executor dispatches back + select_text (old selectText key gone)', () => {
+    const backend = osExec.create({});
     for (const verb of ['back', 'select_text']) {
-      assert.strictEqual(typeof cdp[verb], 'function', `cdp exposes ${verb}`);
-      assert.strictEqual(typeof os[verb], 'function', `os exposes ${verb}`);
+      assert.strictEqual(typeof backend[verb], 'function', `executor exposes ${verb}`);
     }
-    assert.strictEqual(cdp.selectText, undefined, 'cdp: old selectText key removed');
-    assert.strictEqual(os.selectText, undefined, 'os: old selectText key removed');
+    assert.strictEqual(backend.selectText, undefined, 'old selectText key removed');
+  });
+
+  await test('the executor has a handler for every verb the loop does not handle itself', () => {
+    // With a single input backend there is nothing to fall back to: a registry
+    // verb without a handler here would fail at run time as "not implemented".
+    const loopLevel = new Set(['done', 'wait', 'save_text', 'save_record', 'save_image']);
+    const backend = osExec.create({});
+    for (const verb of Object.keys(registry)) {
+      if (loopLevel.has(verb)) continue;
+      assert.strictEqual(typeof backend[verb], 'function', `executor exposes ${verb}`);
+    }
   });
 }
 

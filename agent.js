@@ -25,8 +25,7 @@ const { preflight, PreflightError } = require('./lib/preflight');
 const { providers } = require('./lib/providers');
 
 const PROVIDERS = new Set(Object.keys(providers));
-const EXECUTORS = new Set(['os', 'cdp']);
-const KNOWN_OPTIONS = new Set(['--task', '-t', '--provider', '-p', '--model-id', '--context', '-c', '--executor', '--show-report', '--help', '-h']);
+const KNOWN_OPTIONS = new Set(['--task', '-t', '--provider', '-p', '--model-id', '--context', '-c', '--show-report', '--help', '-h']);
 
 function usageError(message) {
   console.error(`error: ${message}`);
@@ -38,7 +37,7 @@ function usageError(message) {
 // intact for unspecified flags.
 function parseArgs(argv) {
   const args = { task: null };
-  const override = { executor: {} };
+  const override = {};
   const positional = [];
 
   const value = (argv, i, flag) => {
@@ -53,7 +52,7 @@ function parseArgs(argv) {
     else if (a === '--provider' || a === '-p') { ((override.models ??= {}).primary ??= {}).provider = value(argv, i++, a); }
     else if (a === '--model-id') { ((override.models ??= {}).primary ??= {}).model = value(argv, i++, a); }
     else if (a === '--context' || a === '-c') override.context = value(argv, i++, a);
-    else if (a === '--executor') override.executor.backend = value(argv, i++, a);
+    else if (a === '--executor') usageError('--executor was removed: all mouse and keyboard input goes through the browser-input driver');
     else if (a === '--show-report') args.showReport = true;
     else if (a === '--help' || a === '-h') { printHelp(); process.exit(0); }
     else if (a.startsWith('-')) usageError(`unknown option: ${a}`);
@@ -79,7 +78,6 @@ Options:
   --context, -c <string>       Trusted background for the agent (user info,
                                preferences). Injected at the end of the system
                                prompt. Omit for none.
-  --executor <os|cdp>          Input backend. Default 'os' uses browser-input (macOS).
   --show-report                After a successful run, open report.html in a
                                new browser tab.
   --help, -h                   Show this help
@@ -93,7 +91,6 @@ Environment:
   ANTHROPIC_API_KEY       Required for the anthropic provider.
   GEMINI_API_KEY          Required for the gemini provider.
   BROWSER_AGENT_PROVIDER     Override config provider (${[...PROVIDERS].join('|')}).
-  BROWSER_AGENT_EXECUTOR     Override config executor backend ('os'|'cdp').
   BROWSER_AGENT_CHROME_PATH  Explicit Chrome/Chromium executable path.
   BROWSER_AGENT_CONTEXT      Trusted background injected into the system prompt.
   OPENAI_PROMPT_CACHE_RETENTION  Optional OpenAI cache retention ('24h' for
@@ -106,10 +103,6 @@ function validateConfig(config) {
   const primaryProvider = config.models?.primary?.provider;
   if (!PROVIDERS.has(primaryProvider)) {
     usageError(`unknown provider "${primaryProvider}" (expected: ${[...PROVIDERS].join(', ')})`);
-  }
-  const backend = config.executor?.backend;
-  if (!EXECUTORS.has(backend)) {
-    usageError(`unknown executor "${backend}" (expected: ${[...EXECUTORS].join(', ')})`);
   }
   // Numeric loop knobs must be sane. A bad value from the config file otherwise
   // fails silently and weirdly: maxSteps <= 0 exits before the first turn; a

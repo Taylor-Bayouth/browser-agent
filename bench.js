@@ -10,14 +10,17 @@
 //   node bench.js --provider gemini --model gemini-3.1-pro
 //   node bench.js --tasks wiki-shannon,hn-top
 //
-// Requires Chrome running on :9222 (npm run launch).
-// Defaults to --executor cdp so no macOS driver or Accessibility permission is needed.
+// Runs the same preflight as agent.js: it checks the browser-input driver and
+// its input permission, launches Chrome if needed, and brings it to the front.
+// All input goes through the driver, so the benchmark moves the real mouse and
+// keyboard while it runs.
 
 require('dotenv').config();
 
 const { connect } = require('./lib/connect');
 const { run } = require('./lib/loop');
 const { loadConfig, deepMerge } = require('./lib/config');
+const { preflight, PreflightError } = require('./lib/preflight');
 const { navigate } = require('./lib/executors/page');
 
 // ── Task suite ────────────────────────────────────────────────────────────────
@@ -66,13 +69,12 @@ const TASKS = [
 // ── CLI ───────────────────────────────────────────────────────────────────────
 
 function parseArgs(argv) {
-  const args = { provider: null, model: null, tasks: null, executor: 'cdp' };
+  const args = { provider: null, model: null, tasks: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--provider' || a === '-p') args.provider = argv[++i];
     else if (a === '--model') args.model = argv[++i];
     else if (a === '--tasks') args.tasks = argv[++i]?.split(',');
-    else if (a === '--executor') args.executor = argv[++i];
     else if (a === '--help' || a === '-h') {
       console.log(`Usage: node bench.js [options]
 
@@ -80,7 +82,6 @@ Options:
   --provider, -p <name>    LLM provider: openai | anthropic | gemini | ollama
   --model <id>             Override the provider's default model
   --tasks <ids>            Comma-separated task IDs to run (default: all)
-  --executor <cdp|os>      Input backend (default: cdp)
   --help, -h               Show this help
 
 Available task IDs: ${TASKS.map(t => t.id).join(', ')}`);
@@ -102,7 +103,7 @@ function fmtMs(ms) { return (ms / 1000).toFixed(1) + 's'; }
 async function main() {
   const args = parseArgs(process.argv.slice(2));
 
-  const override = { executor: { backend: args.executor } };
+  const override = {};
   if (args.provider) override.provider = args.provider;
   if (args.model) override.model = args.model;
   const config = deepMerge(loadConfig(), override);
@@ -117,13 +118,27 @@ async function main() {
   }
 
   const providerLabel = `${config.models.primary.provider}${config.models.primary.model ? '/' + config.models.primary.model : ''}`;
-  console.error(`browser-agent bench — ${tasks.length} task(s) · ${providerLabel} · executor: ${config.executor.backend}\n`);
+  console.error(`browser-agent bench — ${tasks.length} task(s) · ${providerLabel}\n`);
+
+  // Same front door as agent.js: driver installed and permitted, provider key
+  // present, Chrome running and frontmost (the driver only sends input to a
+  // frontmost Chrome).
+  let port = 9222;
+  try {
+    port = await preflight({ config, port });
+  } catch (err) {
+    if (err instanceof PreflightError) {
+      console.error(err.message);
+      process.exit(2);
+    }
+    throw err;
+  }
 
   let session;
   try {
-    session = await connect({ port: 9222 });
+    session = await connect({ port });
   } catch (err) {
-    console.error(`Cannot connect to Chrome on :9222. Start Chrome first:\n  npm run launch\nError: ${err.message}`);
+    console.error(`Cannot connect to Chrome on :${port}.\nError: ${err.message}`);
     process.exit(1);
   }
 
@@ -173,7 +188,7 @@ async function main() {
   const line   = widths.map(w => '-'.repeat(w)).join('  ');
 
   console.log(`\n## Benchmark\n`);
-  console.log(`Provider: ${providerLabel}  Executor: ${config.executor.backend}\n`);
+  console.log(`Provider: ${providerLabel}\n`);
   console.log(cols.map((c, i) => pad(c, widths[i])).join('  '));
   console.log(line);
 
