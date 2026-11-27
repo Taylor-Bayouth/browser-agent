@@ -1,57 +1,59 @@
 # Browser Agent
 
-**Regular Chrome. Agent-grade perception. OS-level stealth.**
+**Regular Chrome. A page your model can read. Real mouse and keyboard.**
 
-Agents are learning to browse the web. The web has already learned to spot them.
+Browser Agent is browser control for AI models, and nothing else. It reads a
+live Chrome page into a compact listing, describes what it can do as
+OpenAI-style tool definitions, and carries out the tool calls a model sends back
+with OS-level input.
 
-Most browser agents still choose one of three bad shapes:
+It does not connect to a model. You bring the model — OpenAI, a local Ollama,
+anything that speaks OpenAI's function-calling schema, or an agent framework —
+and pass three kinds of objects through: tool definitions out, tool calls in,
+tool answers out.
 
-- **Playwright / Puppeteer**: fast, capable, and loudly fingerprinted.
-- **Screenshots every turn**: broadly visible, painfully slow, expensive.
-- **Full DOM dumps**: cheap-ish, noisy, huge, and not what the user actually sees.
+```js
+const { openBrowser } = require('browser-agent');
 
-Browser Agent takes the fourth path.
+const browser = await openBrowser();
+const page = await browser.observe();        // what the model reads
+// → give `browser.tools` and `page.text` to your model, get tool calls back
+const result = await browser.call(toolCall); // real click, real keys
+messages.push(result.message);               // the answer, ready to send back
+```
 
-It drives the Chrome binary you already have, reads the fully rendered page, and
-rebuilds a compact agent-native map: controls, text, unreadable visual regions,
-state, and scroll context. Not the raw DOM. Not a screenshot loop.
-A small "toy DOM" made for reasoning and action.
+## What the model sees
 
-The model gets the page like this:
+Not the raw DOM, and not a screenshot every turn. A small, deterministic listing
+of what is on screen, in reading order:
 
 ```text
+URL: https://github.com/trending/javascript
+Title: Trending JavaScript repositories
+Viewport: 1280x800, scrolled 0/5200px (0%, at top, more below)
+
+Refs (valid only until your next action):
 [@t7]   heading     "Trending JavaScript repositories"
 [@e14]  link        "facebook / react"
 [@t18]  StaticText  "The library for web and native user interfaces."
 [@t23]  StaticText  "230,000"
-[@t24]  StaticText  "174 stars today"
-[@r2]   image       640x320 - unreadable; take_screenshot @r2 to read
+[@r2]   image       640×320 — unreadable; take_screenshot @r2 to read
 ```
 
-Then it acts on refs. Click `@e14`. Read `@r2`. Save the PDF. Finish with a
-task-specific Markdown report synthesized from saved evidence, plus an HTML copy.
+Then it acts on refs. Click `@e14`. Read `@r2`. Save the PDF.
 
-No Playwright. No Puppeteer. No cloned browser runtime. No screenshot tax unless
-pixels actually matter.
-
-## Why It Matters
+## Why real input
 
 Modern sites do not need to "solve AI" to block browser agents. They just need
-to notice the harness.
+to notice the harness: headless hints, WebDriver flags, synthetic input,
+extension residue, strange timing, DOM mutation.
 
-Headless hints. WebDriver flags. Synthetic input. Extension residue. Strange
-timing. DOM mutation. Screenshot-heavy loops that are too slow to operate like a
-person.
-
-Browser Agent is built around a different threat model: use normal Chrome, avoid
-page-visible automation, pass the model only the minimum rendered structure it
-needs, and make every expensive action deliberate.
-
-On macOS and Linux, every click, keystroke and wheel scroll goes through the
-OS's own trusted input path — `CGEventPost` on macOS, XTEST on Linux — the same
-channel used by real mouse and keyboard hardware. There is no synthetic-input
-mode to fall back to. The driver humanizes movement and typing, refuses to type
-into the wrong foreground app, and pauses while you use the machine.
+Browser Agent uses the Chrome you already have and sends every click, keystroke
+and wheel scroll through the OS's own trusted input path — `CGEventPost` on
+macOS, XTEST on Linux — the same channel used by real mouse and keyboard
+hardware. There is no synthetic-input mode to fall back to. The driver humanizes
+movement and typing, refuses to type into the wrong foreground app, and pauses
+while you use the machine.
 
 From the site's side, the important parts look boring:
 
@@ -59,83 +61,19 @@ From the site's side, the important parts look boring:
 - trusted click and key events
 - no `navigator.webdriver`
 - no Playwright or Puppeteer runtime
-- no DOM dump sent to the model
-- no per-turn screenshot loop
+- no script injected to read the page
 
-No anti-detection claim is absolute. But the macOS path removes the common
-browser-automation fingerprints that make agent traffic easy to classify.
+No anti-detection claim is absolute.
 
-## What Is Fast
-
-Browser Agent is fast because it does less.
-
-- **Rendered-page extraction**: accessibility + layout channels become a compact
-  text view in hundreds of milliseconds.
-- **Tiny prompts**: the model sees refs, labels, state, and compact visual notes,
-  not a full DOM or image every turn.
-- **Prompt-cache friendly**: stable system/tool prefixes; terminal output shows
-  cache percentage as the run warms.
-- **No-change polling**: if the page has not changed, it waits and rechecks
-  instead of burning another LLM call.
-- **Targeted vision**: opaque regions can be cropped and classified before the
-  planner sees them; explicit screenshot actions still target specific refs.
-
-That is why Browser Agent is designed to be one of the most token-efficient browser
-agents you can run.
-
-Run the benchmark harness:
-
-```bash
-npm run launch
-npm run bench
-```
-
-It runs a fixed task suite and prints a Markdown-friendly table with `Steps`,
-`Time`, `In`, `Out`, `Cache%`, and `Pass`. Use that table to compare models,
-providers, and competing browser approaches. Like any run, the benchmark sends
-real mouse and keyboard input, so leave the machine alone while it works.
-
-## What It Can Do
-
-Browser Agent is not just a clicker.
-
-- navigate, click, type, press, scroll, wait, go back
-- follow popups and new tabs when the browser opens them
-- hit-test clicks and avoid obvious covered targets
-- read text without selecting the whole page
-- detect canvas/image/svg/CSS-background/cross-origin iframe regions the text tree cannot read
-- screenshot the viewport or crop exactly to a ref
-- list downloadable files without page JS
-- save real bytes from loaded resources when possible
-- save text snippets, promoted images, PDFs, docs, and archives to disk
-- return a complete Markdown report and browser-readable HTML copy
-
-Every run gets a workspace:
-
-```text
-runs/<run-id>/
-  report.md
-  report.html
-  saved-manifest.json
-  assets/
-    screenshot-1.jpg
-    product-sheet.pdf
-    hero-image.png
-```
-
-The model can keep working without stuffing all of that back into context.
-Text evidence and asset metadata go into the manifest; binary files go into
-`assets/`.
-
-## Try It
+## Try it
 
 Prerequisites:
 
-- Node.js 18 or newer
+- Node.js 18 or newer for the library; Node.js 22 or newer for the example
+  (OpenAI's client library requires it)
 - Google Chrome or Chromium
-- macOS, or Linux with an X11/Xwayland session — input is real, so the agent
-  needs a real, unlocked desktop
-- one provider key, unless you use `--provider ollama`
+- macOS, or Linux with an X11/Xwayland session — input is real, so it needs a
+  real desktop that is awake and unlocked
 
 ```bash
 git clone https://github.com/taylorbayouth/browser-agent.git
@@ -143,72 +81,135 @@ cd browser-agent
 npm install
 ```
 
-Run a task:
+Watch a model drive the browser:
 
 ```bash
-node agent.js "Go to github.com/trending/javascript?since=daily. \
-Collect the first 5 repositories with owner/name, description, total stars, \
-and stars today. Return a compact markdown table."
+node examples/openai/agent.js "Go to github.com/trending/javascript and tell me \
+the top three repositories."
 ```
 
-`node agent.js` writes progress to stderr and one compact JSON handoff object to
-stdout. The handoff includes the final Markdown plus absolute paths for
-`report.md`, `report.html`, `saved-manifest.json`, assets, and logs, so another
-agent should parse stdout and use the paths instead of inferring cwd.
+It asks for a model id and an API key, then you see each step as it happens.
+Both can also be set in `.env` (see `.env.example`). To use a local model
+instead, point it at any OpenAI-compatible server:
 
-The first run performs preflight:
+```bash
+OPENAI_BASE_URL=http://127.0.0.1:11434/v1 OPENAI_MODEL=<a model that can call tools> \
+  node examples/openai/agent.js "…"
+```
 
-- creates `.env` from `.env.example` if needed
-- verifies dependencies are installed
+The example is about 200 lines and is the only code in the repo that talks to a
+model. Read [`examples/openai/`](examples/openai/) to see the whole wiring.
+
+The first run sets the machine up:
+
 - installs the `browser-input` helper, the driver every mouse and keyboard
   action goes through
   - macOS: offers the notarized helper from GitHub Releases, or builds from
     source with Xcode command-line tools
   - Linux: builds the X11 helper from source
-- checks OS input permission before the agent starts
+- checks OS input permission
   - macOS: requests Accessibility permission and opens the correct System
     Settings pane; grant access, then re-run if macOS has not reported it yet
   - Linux: verifies an X11/Xwayland display is reachable
-- asks for the active provider API key and stores it in `.env`
-- launches regular Chrome with an isolated Browser Agent profile at
-  `~/.browser-agent/profile`
+- launches regular Chrome with an isolated profile at `~/.browser-agent/profile`
+  and brings it to the front
 
 The native helper binary is not committed to git; `native/*/browser-input/bin/`
-is a local build/download output. Published macOS builds belong on this repo's
-GitHub Releases. If the release is missing or stale, choose the build-from-source
-option on macOS:
+is a local build/download output. To build it yourself on macOS:
 
 ```bash
 xcode-select --install
 bash native/macos/browser-input/build.sh
 ```
 
-Each helper reports a build version (the `version` op), and the source carries a
-matching `DRIVER_VERSION` (`native/macos/browser-input/main.swift`,
-`native/linux/browser-input/main.c`) that preflight pins against. Because a
-`git pull` updates the source but never the ignored binary, preflight checks the
-installed helper's version on every run and refreshes an outdated one — rebuilding
-from source where the toolchain is available (macOS with Xcode CLI tools, or
-Linux), otherwise pulling the latest notarized macOS release. Bump
-`DRIVER_VERSION` in both sources and `EXPECTED_DRIVER_VERSION` in
-`lib/preflight.js` together whenever the helper's input behavior changes.
+Each helper reports a build version, and preflight refreshes an outdated one on
+its own. Bump `DRIVER_VERSION` in both native sources and
+`EXPECTED_DRIVER_VERSION` in `lib/preflight.js` together whenever the helper's
+input behavior changes.
 
-If Chrome is installed somewhere unusual, set its executable path explicitly:
+If Chrome is installed somewhere unusual, set `BROWSER_AGENT_CHROME_PATH` or
+`chrome.executablePath` in `browser-agent.config.json`.
 
-```bash
-BROWSER_AGENT_CHROME_PATH="/path/to/Google Chrome" node agent.js "..."
+## Use it from your own code
+
+```js
+const OpenAI = require('openai');
+const { openBrowser } = require('browser-agent');
+
+const client = new OpenAI();
+const browser = await openBrowser();
+
+const first = await browser.observe();
+const messages = [
+  { role: 'system', content: 'You control a browser with the tools provided. Answer in plain text when done.' },
+  { role: 'user', content: `${task}\n\nThe browser currently shows:\n\n${first.text}` },
+];
+
+for (;;) {
+  const { choices } = await client.chat.completions.create({ model, messages, tools: browser.tools });
+  const reply = choices[0].message;
+  if (!reply.tool_calls?.length) { console.log(reply.content); break; }
+  messages.push(reply);
+  for (const call of reply.tool_calls) {
+    const result = await browser.call(call);   // result.content already holds the new page
+    messages.push(result.message);
+  }
+}
+await browser.close();
 ```
 
-You can also set `chrome.executablePath` in `browser-agent.config.json`.
+| | |
+|---|---|
+| `openBrowser(opts)` | Sets up, connects, starts the driver. Options: `port`, `url`, `preflight`, `session`, `config`, `outputDir`, `pageInResults`. |
+| `browser.tools` | Tool definitions in Chat Completions format. `browser.toolsFor('responses')` for the Responses API. |
+| `browser.observe()` | Reads the page now: `{ url, title, viewport, listing, briefHash, text }`. |
+| `browser.call(toolCall)` | Carries out one tool call: `{ ok, name, summary, content, message, page, image?, file? }`. |
+| `browser.close()` | Stops the driver and closes the connection it opened. |
 
-Want only the extractor?
+Things worth knowing:
 
-```bash
-npm run launch
-node cli.js --lean --in-viewport-only --pretty
-```
+- **The answer already contains the new page.** After any action that can change
+  the page, `result.content` is `ok: …` followed by the fresh listing, so a plain
+  tool-calling loop needs no extra glue. `result.summary` is the outcome without
+  the listing; keep just that for older steps if you manage your own context
+  (the example does). Pass `pageInResults: false` to get short answers and call
+  `observe()` yourself.
+- **Mistakes come back as answers, not exceptions.** A wrong ref, bad JSON, an
+  unknown tool or a covered button is an `ok: false` result worded for the model
+  to act on. Only two things throw: a fatal driver problem, and a call on a
+  controller you have closed.
+- **One call at a time.** There is one mouse and one keyboard, so calls run in
+  the order you make them, even if you start several at once.
+- **Refs never get reused.** Once a newer listing has been read, a ref from an
+  older one is refused, even if the model sent several calls together. A model
+  cannot click the wrong thing because a number was recycled.
+- **Both OpenAI formats are accepted.** A Chat Completions call gets a
+  `{ role: 'tool', … }` answer; a Responses API call gets a
+  `{ type: 'function_call_output', … }` answer.
 
-## Platform Story
+`toolDefinitions()` returns the tool definitions without opening a browser.
+`connect()` and `extract()` read a page without acting on it.
+
+## The tools
+
+| Tool | What it does |
+|---|---|
+| `read_page` | The current page listing. |
+| `click` | Real mouse click on a node. Checks first that nothing is covering it. |
+| `type` | Clicks a field, then types into it key by key. Replaces by default; `submit` presses Enter. |
+| `press` | One key: Enter, Tab, Escape, Backspace, Space, arrows, Home, End, PageUp, PageDown. |
+| `scroll` | Real wheel scroll: up, down, left, right. |
+| `navigate` | Loads a URL (http and https only). |
+| `back` | The browser Back button. |
+| `wait` | Pauses for an animation or a slow update. |
+| `read_text` | The full text of one node (listing lines are shortened). |
+| `take_screenshot` | Saves a picture of the page or of one node; offered to the host as `result.image`. |
+| `get_files` | Lists downloadable files linked on the page. |
+| `save_file` | Downloads a file, or the original of an image line, to disk. |
+
+Screenshots and downloads are written to `output/` (or `outputDir`).
+
+## Platforms
 
 Browser Agent has one input path: the `browser-input` driver. Every click,
 keystroke and wheel scroll is posted by the operating system, never synthesized
@@ -221,89 +222,78 @@ over the DevTools connection.
 | Linux, native Wayland | — | not supported: XTEST is a no-op there |
 | Windows | — | not supported |
 
-Because the input is real, the agent needs a real desktop: Chrome must be the
-frontmost window on an unlocked screen. It pauses while Chrome is in the
-background or while you are using the mouse or keyboard, and resumes on its own.
-On Linux, Chrome must run as an X client (the default); launching it with
-`--ozone-platform=wayland` bypasses X11, so input cannot reach it.
+Because the input is real, it needs a real desktop: Chrome must be the frontmost
+window on a screen that is awake and unlocked. A running screen saver counts as
+locked. Input pauses while Chrome is in the background or while you are using
+the mouse or keyboard, and resumes on its own. On Linux, Chrome must run as an X
+client (the default); launching it with `--ozone-platform=wayland` bypasses X11,
+so input cannot reach it.
 
-The core extractor and agent loop are plain Node + Chrome DevTools Protocol.
-Reading the page uses that connection, and so do three actions that are not
-mouse or keyboard input: loading a URL (the address-bar typing you see is
+Reading the page uses Chrome DevTools Protocol, and so do three actions that are
+not mouse or keyboard input: loading a URL (the address-bar typing you see is
 cosmetic), going back in history, and scrolling a click target into view.
 
-## Providers
+## Configuration
 
-Browser Agent talks to providers through a small planning facade:
+Defaults live in `lib/config.js`; `browser-agent.config.json` in the working
+directory overrides them, and `openBrowser({ config })` overrides both. There
+are settings for how the page is read (`page`, `view`), for the driver
+(`executor`), for screenshots, and for where files go (`output`). There are no
+model settings. The full table is in [`DESIGN.md`](DESIGN.md).
 
-- OpenAI
-- Anthropic
-- Gemini
-- Ollama
+## Security and trust
 
-Defaults live in `browser-agent.config.json`. Environment variables override the
-file; CLI flags override both.
-
-Useful flags:
-
-```bash
-node agent.js --provider openai --model-id gpt-5.4-mini "..."
-node agent.js --provider anthropic "..."
-node agent.js --provider gemini --model-id gemini-3.1-pro "..."
-node agent.js --provider ollama --model-id llama3.1 "..."
-node agent.js --context "Trusted operator context here" "..."
-```
-
-## How It Works
-
-```text
-Connect -> Extract -> Reduce -> Plan -> Validate -> Execute
-   ^                                                     |
-   +---------------- settle + re-snapshot ---------------+
-```
-
-The interesting part is the middle.
-
-Browser Agent reconstructs a compact reasoning surface from the rendered browser:
-accessible controls, readable text, layout boxes, state, scroll position, and
-explicit "unreadable" regions for visual content. The model receives that small
-map plus a minimal event history. It does not receive the full DOM. It does not
-receive full-page screenshots as its default perception layer.
-
-Actions are validated against the current snapshot before execution. Refs expire
-after navigation. Files and promoted images are persisted before their summaries
-go back into the loop. Repeated dead actions trip a stuck guard instead of running
-forever.
-
-Full contracts live in [`DESIGN.md`](DESIGN.md).
-
-## Security And Trust
-
-Browser Agent drives a browser from an LLM. Treat both the page and the model as
+Browser Agent lets a model drive a browser. Treat both the page and the model as
 untrusted.
 
 Guardrails today:
 
 - dedicated Chrome profile at `~/.browser-agent/profile`
-- page content is prompt data, not trusted instruction
-- navigation and file saving reject privileged URL schemes
-- perception, screenshots, image/file discovery, and resource reads do not rely
-  on page JavaScript
-- the input driver only sends input when Chrome is frontmost
-- the input driver pauses while the human is actively using the machine
-- `runs/` and `logs/` are local and git-ignored
+- navigation and file saving reject everything but http and https (and `data:`
+  for saving)
+- reading the page, screenshots, file discovery and downloads inject no script
+  and change nothing in the page. The only JavaScript ever evaluated is two
+  read-only checks: `document.readyState` while waiting for a load, and
+  `window.devicePixelRatio` on Linux
+- the input driver only sends input when Chrome is frontmost, and pauses while
+  the human is actively using the machine
+- a ref is only accepted against the listing it came from
+- downloaded file names are reduced to a plain name inside the output directory
+- the model is told a saved file's name, never its location on your disk
+- `output/` is local and git-ignored
 
-Prompt injection is not solved. Do not hand an autonomous browser high-stakes
-accounts and walk away.
+Things it does not do for you:
+
+- Prompt injection is not solved. Page text is data, but a model may still obey
+  it; say so in your system prompt (the example does) and do not hand an
+  unattended browser high-stakes accounts.
+- The frontmost check accepts any Chrome. If your everyday Chrome is open in the
+  same login session, make sure the agent's window is the one in front.
+- Chrome's debugging port is open on localhost while it runs. Anything on the
+  same machine can connect to it.
+
+## Tests
+
+```bash
+npm test             # unit tests: no browser, no model, no real input
+npm run launch
+npm run test:e2e     # reads a live Chrome, then moves the real mouse and keyboard
+```
+
+The unit tests run the real executor against a fake driver. The real-input test
+(`test/input.test.js`) checks that clicks, typing, key presses and scrolling
+physically reach a page, and skips with a reason when the driver, the
+permission, Chrome, or an awake screen is missing.
 
 ## Contributing
 
 Good places to push:
 
 - Linux Wayland support in the input driver (it currently requires X11/Xwayland)
-- stronger evals in `bench.js`
-- more providers behind the existing planning facade
+- reading and acting inside cross-origin iframes
+- more examples: other clients, the Responses API, agent frameworks
 - better detector-facing measurements for humanized input
-- deeper artifact extraction without growing prompt size
+
+Full contracts live in [`DESIGN.md`](DESIGN.md).
 
 MIT.

@@ -38,18 +38,22 @@ export interface ComputedStyle {
 // ─── Full / lean mode ────────────────────────────────────────────────────────
 
 /**
- * Stable reference assigned at extract time. Format: `@<type><n>` where
- * `<type>` is `e` (interactive element), `t` (text node), `r` (unreadable
- * region). Stable within a single snapshot only — a new extraction reassigns.
- * Regex: `/^@[etr]\d+$/`.
+ * Reference assigned at extract time. Format: `@<type><n>` where `<type>` is
+ * `e` (interactive element), `t` (text node), `r` (unreadable region) or `v`
+ * (discovered image resource). Stable within a single snapshot only — a new
+ * extraction reassigns. (A Browser controller renumbers them so that no ref is
+ * ever reused within its session.) Regex: `/^@[etrv]\d+$/`.
  */
 export type ElementRef = string;
 export type TextRef = string;
 export type RegionRef = string;
 export type SnapshotRef = ElementRef | TextRef | RegionRef;
 
-/** Maps each `ref` to its CDP `backendNodeId` for the current session. */
-export type RefLookup = Record<SnapshotRef, number>;
+/**
+ * Maps each `ref` to what it names: a CDP `backendNodeId` for `@e`/`@t`/`@r`,
+ * and the image's URL for `@v`.
+ */
+export type RefLookup = Record<SnapshotRef, number | string>;
 
 export interface FullElement {
   ref: ElementRef;
@@ -127,8 +131,28 @@ export interface FlatResult {
   elements: FullElement[] | LeanElement[];
   text: TextNode[];
   regions: RegionNode[];
+  /** Image resources found on the page, each with a known URL (`@v` refs). */
+  visualImages: VisualImage[];
   lookup: RefLookup;
   stats: FlatStats;
+}
+
+export interface VisualImage {
+  ref: string;
+  role: 'image';
+  url: string;
+  /** Where the URL was found: the loaded source, an attribute, or a computed style. */
+  source: string;
+  nodeName?: string;
+  width?: number;
+  height?: number;
+  visible?: boolean;
+  inViewport?: boolean;
+  alt?: string;
+  title?: string;
+  ariaLabel?: string;
+  id?: string;
+  class?: string;
 }
 
 // ─── Tree mode ───────────────────────────────────────────────────────────────
@@ -217,7 +241,7 @@ export interface LaunchOptions {
   userDataDir?: string;
   /** Launch Chrome in headless mode. Default: false */
   headless?: boolean;
-  /** Maximum ms to wait for Chrome to become ready. Default: 10000 */
+  /** Maximum ms to wait for Chrome to become ready. Default: 30000 */
   timeout?: number;
   /** Additional Chrome CLI flags. */
   extraArgs?: string[];
@@ -232,7 +256,7 @@ export declare class Session {
   close(): Promise<void>;
 }
 
-// ─── Executor config ─────────────────────────────────────────────────────────
+// ─── Input driver config ─────────────────────────────────────────────────────
 
 export interface HumanizeOptions {
   /** Master switch. Default: true. */
@@ -252,6 +276,12 @@ export interface HumanizeOptions {
   postFocusPauseMs?: number;
   /** Pause after clearing a field before typing replacement text (ms). Default: 50. */
   postClearPauseMs?: number;
+  /** How long one wheel-scroll gesture is spread over (ms). Default: 400. */
+  scrollDurationMs?: number;
+  /** Per-tick variation in that gesture, in pixels. Default: 3. */
+  scrollJitterPx?: number;
+  /** On navigate, type the URL into the address bar for show. Default: true. */
+  typeOmnibox?: boolean;
 }
 
 /**
@@ -265,15 +295,188 @@ export interface ExecutorOptions {
   pauseOnUserInput?: boolean;
   /** Resume input only after the human is idle this long. Default: 600. */
   userIdleMs?: number;
-  /** Foreground the agent Chrome at run start. Default: true. */
+  /** Foreground the agent Chrome at start. Default: true. */
   raiseChromeOnStart?: boolean;
+  /**
+   * Stop with a fatal error if Chrome stays out of the foreground this long
+   * (ms). 0 waits forever. Default: 300000.
+   */
+  frontmostTimeoutMs?: number;
   /** Humanlike motion / timing knobs. */
   humanize?: HumanizeOptions;
 }
 
+export interface PageOptions {
+  /** Put the fresh page listing in the result of every page-changing tool call. Default: true. */
+  inResults?: boolean;
+  /** After an action, wait for the page to differ before reading it. Default: true. */
+  waitForChange?: boolean;
+  /** Wait between re-checks while the page is unchanged (ms). Default: 1500. */
+  pollMs?: number;
+  /** Stop waiting after this many re-checks. Default: 10. */
+  maxNoChangePolls?: number;
+  /** After a navigation, re-read a near-empty page this many times. Default: 4. */
+  maxSparsePageRetries?: number;
+  /** Wait between those re-reads (ms). Default: 400. */
+  sparsePageRetryMs?: number;
+  /** Fewer elements + text + regions than this counts as near-empty. Default: 2. */
+  sparsePageMinNodes?: number;
+}
+
+export interface Config {
+  chrome?: { executablePath?: string | null };
+  page?: PageOptions;
+  settle?: { afterActionMs?: number; maxMs?: number };
+  view?: { includeText?: boolean; maxTextChars?: number; dedupeText?: boolean; maxListingLines?: number };
+  executor?: ExecutorOptions;
+  screenshot?: { format?: 'jpeg' | 'png'; quality?: number; croppedQuality?: number };
+  output?: { dir?: string };
+}
+
+// ─── Browser control, in OpenAI's tool schema ────────────────────────────────
+
+/** Which OpenAI wire format: Chat Completions or the Responses API. */
+export type ToolFormat = 'chat' | 'responses';
+
+/**
+ * JSON Schema for one tool's arguments. A type alias (not an interface) so it
+ * is assignable to the OpenAI library's `{ [key: string]: unknown }`.
+ */
+export type ToolParameters = {
+  type: 'object';
+  properties: Record<string, { type: string; description?: string; enum?: string[] }>;
+  required: string[];
+  additionalProperties: false;
+};
+
+/** Chat Completions tool definition. */
+export type ChatToolDefinition = {
+  type: 'function';
+  function: { name: string; description: string; parameters: ToolParameters };
+};
+
+/** Responses API tool definition. `strict` is spelled out, as that API requires. */
+export type ResponsesToolDefinition = {
+  type: 'function';
+  name: string;
+  description: string;
+  parameters: ToolParameters;
+  strict: false;
+};
+
+/**
+ * A Chat Completions tool call as a model emits it. `arguments` may be a JSON
+ * string or an object. Calls of another `type` are accepted and answered with
+ * an error.
+ */
+export type ChatToolCall = {
+  id: string;
+  type?: string;
+  function?: { name: string; arguments?: string | Record<string, unknown> | null };
+};
+
+/** A Responses API function call item. */
+export type ResponsesToolCall = {
+  type: 'function_call';
+  call_id: string;
+  name: string;
+  arguments?: string | Record<string, unknown> | null;
+};
+
+export type ToolCall = ChatToolCall | ResponsesToolCall;
+
+/** The answer to a Chat Completions call: append it to `messages`. */
+export type ChatToolAnswer = { role: 'tool'; tool_call_id: string; content: string };
+
+/** The answer to a Responses API call: append it to `input`. */
+export type ResponsesToolAnswer = { type: 'function_call_output'; call_id: string; output: string };
+
+export type ToolAnswer = ChatToolAnswer | ResponsesToolAnswer;
+
+/** The page as shown to a model. */
+export interface PageView {
+  url: string | null;
+  title: string | null;
+  viewport: Viewport;
+  /** One line per node, each starting with its ref. */
+  listing: string;
+  /** Changes when what the model would see changes. */
+  briefHash: string;
+  /** Header + listing, ready to put in a message. */
+  text: string;
+}
+
+export interface ToolResult<Answer extends ToolAnswer = ToolAnswer> {
+  /** false when the action was refused or failed in a way the model can fix. */
+  ok: boolean;
+  name: string | null;
+  /** The outcome ("ok: …" or "error: …") without the page listing. */
+  summary: string;
+  /** `summary`, followed by the fresh page listing when one is included. */
+  content: string;
+  /** The answer to send back, in the same format as the call. */
+  message: Answer;
+  /** The fresh observation, when one was taken. */
+  page: PageView | null;
+  /** Set by take_screenshot. */
+  image?: { path: string; mimeType: string; base64: string };
+  /** Set by save_file. */
+  file?: { path: string; filename: string; mimeType: string | null; size: number; sourceUrl: string };
+}
+
+export interface OpenBrowserOptions {
+  /** Chrome's debugging port. Default: 9222. */
+  port?: number;
+  /** false to skip setup (driver, input permission, launching and raising Chrome). Default: true. */
+  preflight?: boolean;
+  /** Use an existing session from connect() instead of connecting. */
+  session?: Session;
+  /** Substring of the tab URL to attach to. */
+  url?: string;
+  /** Overrides merged over browser-agent.config.json and the defaults. */
+  config?: Config;
+  /** Where screenshots and downloads are written. Default: config.output.dir. */
+  outputDir?: string;
+  /** false to leave the page listing out of tool results. Default: config.page.inResults. */
+  pageInResults?: boolean;
+}
+
+export declare class Browser {
+  /** The CDP session, for direct access. */
+  readonly session: Session;
+  /** Tool definitions in Chat Completions format — pass as `tools`. */
+  readonly tools: ChatToolDefinition[];
+  /** Directory screenshots and downloads are written to. */
+  readonly outputDir: string;
+  toolsFor(format: 'chat'): ChatToolDefinition[];
+  toolsFor(format: 'responses'): ResponsesToolDefinition[];
+  /** Read the page now. Renews the refs. */
+  observe(): Promise<PageView>;
+  /**
+   * Carry out one tool call. Calls run one at a time, in the order made.
+   * Anything the model can fix, a page that cannot be read, or a file that
+   * cannot be saved comes back as `ok: false`. Two things throw: a fatal driver
+   * error (the host should stop), and a call on a closed controller.
+   */
+  call(toolCall: ResponsesToolCall): Promise<ToolResult<ResponsesToolAnswer>>;
+  call(toolCall: ChatToolCall): Promise<ToolResult<ChatToolAnswer>>;
+  /**
+   * Stop the input driver, and close the CDP session if this controller opened
+   * it. Waits for a call already in flight.
+   */
+  close(): Promise<void>;
+}
+
 // ─── Exports ─────────────────────────────────────────────────────────────────
 
-/** Open a persistent CDP session. Reuse for multiple extract() calls. */
+/** Open a browser controller: tools, observe(), call(). */
+export declare function openBrowser(opts?: OpenBrowserOptions): Promise<Browser>;
+
+/** The tool definitions on their own, without opening a browser. */
+export declare function toolDefinitions(format?: 'chat'): ChatToolDefinition[];
+export declare function toolDefinitions(format: 'responses'): ResponsesToolDefinition[];
+
+/** Open a persistent CDP session on an already-running Chrome. Reuse for multiple extract() calls. */
 export declare function connect(opts?: ExtractOptions & LaunchOptions): Promise<Session>;
 
 /** One-shot: connect, extract, disconnect. */
@@ -284,3 +487,9 @@ export declare function launch(opts?: LaunchOptions): Promise<number>;
 
 /** Check if Chrome is already listening on the given port. */
 export declare function isRunning(port?: number): Promise<boolean>;
+
+/** Thrown for an invalid or unsupported configuration. */
+export declare class ConfigError extends Error {}
+
+/** Thrown by setup with a message meant to be shown to the user as-is. */
+export declare class PreflightError extends Error {}

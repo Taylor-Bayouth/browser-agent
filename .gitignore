@@ -3,13 +3,15 @@ out.json
 *.log
 .DS_Store
 
-# Per-run agent logs
-logs/
+# Screenshots and downloads written by take_screenshot / save_file — may hold
+# scraped page content; never commit it
+output/
 
-# Per-run scratchpad output — may contain scraped page content; never commit it
+# Left over from the removed task loop (run logs and run folders)
+logs/
 runs/
 
-# Secrets — provider API keys live here
+# Secrets — the example's API key lives here
 .env
 .env.*
 !.env.example

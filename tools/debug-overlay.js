@@ -3,7 +3,7 @@
 
 require('dotenv').config();
 
-// Verification tool: extracts the SAME lean brief the agent loop sends the LLM,
+// Verification tool: extracts the SAME lean brief a model is shown,
 // then paints a labeled box over every detected element on the live page. This
 // confirms the whole extract→reduce pipeline end-to-end:
 //   - box in the right place        → bbox geometry is correct

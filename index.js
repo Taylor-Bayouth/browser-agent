@@ -1,10 +1,13 @@
 'use strict';
 
 const { launch, isRunning } = require('./lib/launch');
-const { connect } = require('./lib/connect');
+const { connect, Session } = require('./lib/connect');
+const { openBrowser, Browser } = require('./lib/browser');
+const { toolDefinitions } = require('./lib/tools');
+const { ConfigError } = require('./lib/config');
 
 // One-shot convenience: open a connection, extract, close.
-// For repeated calls (agent loops), use connect() directly to reuse the session.
+// For repeated reads, use connect() directly to reuse the session.
 async function extract(opts = {}) {
   if (opts.launch) opts = { ...opts, port: await launch(opts) };
   const session = await connect(opts);
@@ -15,4 +18,24 @@ async function extract(opts = {}) {
   }
 }
 
-module.exports = { connect, extract, launch, isRunning };
+module.exports = {
+  // Browser control for a model, in OpenAI's tool schema.
+  openBrowser,        // → Browser { tools, toolsFor(format), observe(), call(toolCall), close() }
+  toolDefinitions,    // the tool definitions on their own, without opening a browser
+
+  // Reading a page without acting on it.
+  connect,
+  extract,
+
+  // The project's own Chrome.
+  launch,
+  isRunning,
+
+  // The classes behind openBrowser() and connect(), for instanceof and typing.
+  Browser,
+  Session,
+
+  ConfigError,
+  // Loaded on first use: preflight carries interactive setup code.
+  get PreflightError() { return require('./lib/preflight').PreflightError; },
+};

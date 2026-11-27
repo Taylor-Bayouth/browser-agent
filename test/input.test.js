@@ -219,7 +219,9 @@ const bboxOf = (node) => {
     exec = createExecutor(cfg.executor, cfg.settle);
     await exec.init();
 
-    const extract = (inViewportOnly = true) => session.extract({ format: 'lean', inViewportOnly });
+    // Unfiltered by default: these tests must find their target wherever the
+    // page happens to be scrolled; the executor brings it into view itself.
+    const extract = (inViewportOnly = false) => session.extract({ format: 'lean', inViewportOnly });
     // Send one action through the real executor — but only while our own Chrome
     // is still the app in front.
     const run = async (action, brief) => {
@@ -242,6 +244,12 @@ const bboxOf = (node) => {
       assert.strictEqual(up.status, 'ok', up.error);
       const afterUp = await until(state, s => s.scrollY < afterDown.scrollY, cfg.settle);
       assert.ok(afterUp.scrollY < afterDown.scrollY, `page did not scroll back up (scrollY ${afterDown.scrollY} → ${afterUp.scrollY})`);
+
+      // Smooth scrolling keeps the page moving for a moment after the last wheel
+      // event. Let it come to rest (two equal readings in a row) so the next
+      // test does not start on a page that is still in motion.
+      let last = afterUp.scrollY;
+      await until(state, s => { const still = s.scrollY === last; last = s.scrollY; return still; }, cfg.settle);
     });
 
     await testAsync('click: the real cursor travels to the button and the click lands on it', async () => {
@@ -303,8 +311,7 @@ const bboxOf = (node) => {
     });
 
     await testAsync('click: a target far below the fold is brought into view, then really clicked', async () => {
-      // Unfiltered extract so the bottom button is in the brief while off-screen.
-      const brief = await extract(false);
+      const brief = await extract();
       const far = element(brief, 'Far Down Button');
       assert.ok(far, 'Far Down Button not found in brief');
       const obs = await run(act('click', far.ref), brief);

@@ -1,65 +1,16 @@
 {
-  "models": {
-    "plan": {
-      "enabled": true,
-      "provider": "openai",
-      "model": "gpt-5.5",
-      "reasoningEffort": "medium",
-      "timeoutMs": 30000
-    },
-    "primary": {
-      "provider": "openai",
-      "model": "gpt-5.4-mini",
-      "reasoningEffort": "low",
-      "maxTokens": 4096,
-      "timeoutMs": 10000
-    },
-    "vision": {
-      "provider": "openai",
-      "model": "gpt-5.4-mini",
-      "reasoningEffort": "low",
-      "prompt": "Describe the image/page in detail, 1500-2000 chars.",
-      "maxTokens": 1024,
-      "timeoutMs": 10000
-    },
-    "reflect": {
-      "enabled": true,
-      "provider": "openai",
-      "model": "gpt-5.4-mini",
-      "reasoningEffort": "low",
-      "timeoutMs": 30000,
-      "maxReflections": 10,
-      "cooldownTurns": 4,
-      "budgetTurnFraction": 0.6,
-      "savedMaxChars": 16000
-    },
-    "report": {
-      "enabled": true,
-      "provider": "openai",
-      "model": "gpt-5.5",
-      "reasoningEffort": "medium",
-      "timeoutMs": 60000
-    }
-  },
-
   "chrome": {
     "executablePath": null
   },
 
-  "loop": {
-    "maxSteps": 500,
-    "shortCircuitOnNoChange": true,
+  "page": {
+    "inResults": true,
+    "waitForChange": true,
     "pollMs": 1500,
     "maxNoChangePolls": 3,
-    "maxStuckRepeats": 2,
-    "maxEmptyPlans": 1,
-    "maxUrlVisits": 4,
-    "revisitUrlMatch": "clean",
     "maxSparsePageRetries": 4,
     "sparsePageRetryMs": 400,
-    "sparsePageMinNodes": 2,
-    "maxSameDirectionScrolls": 3,
-    "maxScrollReversals": 3
+    "sparsePageMinNodes": 2
   },
 
   "settle": {
@@ -93,8 +44,7 @@
     }
   },
 
-  "log": {
-    "enabled": true,
-    "dir": "logs"
+  "output": {
+    "dir": "output"
   }
 }

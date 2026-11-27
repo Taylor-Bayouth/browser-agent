@@ -1,33 +1,31 @@
 {
   "name": "browser-agent",
   "version": "1.4.0",
-  "description": "Extract interactive elements and text from a live Chrome tab via CDP. No JS injection. No DOM mutations.",
+  "description": "Browser control for AI models: read a live Chrome page as a compact listing and act on it with real OS-level mouse and keyboard input, through OpenAI-style tool calls.",
   "main": "index.js",
   "types": "index.d.ts",
   "bin": {
-    "browser-agent": "./agent.js",
     "browser-agent-extract": "./cli.js"
   },
   "scripts": {
-    "start": "node agent.js",
     "launch": "node launch.js",
     "extract": "node cli.js --tree --pretty",
-    "agent": "node agent.js",
-    "test": "node test/agent.test.js && node test/test.js",
+    "example": "node examples/openai/agent.js",
+    "test": "node test/control.test.js && node test/test.js",
     "test:e2e": "BROWSER_AGENT_E2E=1 node test/test.js && BROWSER_AGENT_E2E=1 node test/input.test.js",
-    "test:agent": "node test/agent.test.js",
-    "bench": "node bench.js"
+    "test:unit": "node test/control.test.js"
   },
   "keywords": [
     "cdp",
     "chrome",
     "devtools",
     "accessibility",
-    "dom",
-    "scraping",
     "browser-automation",
-    "llm",
-    "agent"
+    "browser-control",
+    "openai",
+    "function-calling",
+    "tools",
+    "llm"
   ],
   "author": "Taylor Bayouth",
   "license": "MIT",
@@ -40,9 +38,10 @@
   },
   "type": "commonjs",
   "dependencies": {
-    "chrome-remote-interface": "^0.34.0",
+    "chrome-remote-interface": "^0.34.0"
+  },
+  "devDependencies": {
     "dotenv": "^17.4.2",
-    "markdown-it": "^14.2.0",
-    "sharp": "^0.34.5"
+    "openai": "^7.65.0"
   }
 }
