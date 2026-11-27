@@ -256,8 +256,11 @@ is taken as yours.
 
 `page.allowLocalAddresses` is off by default: `navigate` and `save_file` refuse
 addresses on this computer and its network (`localhost`, `192.168.x.x`, …), and
-a local page reached through a link is not shown to the model. Turn it on to
-work on a site you run locally.
+a local page reached through a link is held back: it is not shown to the model,
+and until the browser has left it only `navigate`, `back`, `wait` and
+`read_page` run — no screenshot, no file list, no typing or scrolling. A frame
+at such an address inside an ordinary page is not read either. Turn the setting
+on to work on a site you run locally.
 
 ## Security and trust
 

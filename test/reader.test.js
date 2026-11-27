@@ -36,15 +36,23 @@ async function test(name, fn) {
 //
 //   tag      the element ('DIV' if left out)          attrs   its attributes
 //   box      [x, y, width, height] in ITS document     style   computed styles
+//   lines    for a run of text that wraps: the box of each of its lines, as
+//            Chrome lists them (`box` is then the box around all of them)
 //   role / name / value / props / ignored             its accessibility node
 //            (a node with no role and no name has none: it is DOM only)
 //   kids     children
-//   frame    { id, at: [x, y], kids, unrendered?, noTree? } — the document
-//            embedded in this <iframe>; `at` is where its content sits on the page
+//   frame    { id, at: [x, y], kids, unrendered?, noTree?, window?, scale?, url? }
+//            — the document embedded in this <iframe>; `at` is where its content
+//            sits on the page. `window: [width, height]` is how much of it the
+//            frame shows (the inside of the <iframe>; its box if left out), and
+//            `scale` how much CSS has scaled the frame (1 if left out)
 //
 // opts: viewport { width, height, scrollX, scrollY }, contentHeight.
 function buildPage(kids, opts = {}) {
   const viewport = { width: 1000, height: 800, scrollX: 0, scrollY: 0, ...(opts.viewport || {}) };
+  // Where the part of the page that is on screen begins: the scroll position,
+  // unless the page is pinch-zoomed and moved (opts.screenOrigin).
+  const origin = opts.screenOrigin || [viewport.scrollX, viewport.scrollY];
   const strings = [];
   const intern = (s) => { let i = strings.indexOf(s); if (i < 0) { i = strings.length; strings.push(s); } return i; };
   let nextBackend = 100;
@@ -52,12 +60,14 @@ function buildPage(kids, opts = {}) {
   const documents = [];
   const trees = {};        // frameId → { nodes }
   const frameQuads = {};   // backendNodeId of a frame's <html> → quad, or an Error
+  const frameWindows = {}; // backendNodeId of an <iframe> → the quad of its inside
 
   function buildDoc(rootKids, { frameId, url }) {
     const doc = {
       documentURL: intern(url), frameId: intern(frameId),
       nodes: { nodeName: [], nodeType: [], parentIndex: [], backendNodeId: [], attributes: [], contentDocumentIndex: { index: [], value: [] } },
       layout: { nodeIndex: [], bounds: [], styles: [] },
+      textBoxes: { layoutIndex: [], bounds: [], start: [], length: [] },
     };
     const docIndex = documents.length;
     documents.push(doc);
@@ -88,8 +98,20 @@ function buildPage(kids, opts = {}) {
     ax.push(rootAx);
 
     const walk = (n, parentDom, parentAx) => {
-      const dom = addDom(n.tag || 'DIV', parentDom, n.attrs, n.box, n.style);
+      // A run of text is a node of type 3; everything else here is an element.
+      const dom = addDom(n.tag || 'DIV', parentDom, n.attrs, n.box, n.style, n.tag === '#text' ? 3 : 1);
       n.backend = dom.backend;
+      if (n.box && n.tag === '#text') {
+        const layoutIndex = doc.layout.nodeIndex.length - 1;
+        let at = 0;
+        for (const lineBox of n.lines || [n.box]) {
+          doc.textBoxes.layoutIndex.push(layoutIndex);
+          doc.textBoxes.bounds.push(lineBox);
+          doc.textBoxes.start.push(at);
+          doc.textBoxes.length.push(10);
+          at += 11;
+        }
+      }
       let axNode = parentAx;
       if (n.role !== undefined || n.name !== undefined) {
         axNode = {
@@ -107,11 +129,18 @@ function buildPage(kids, opts = {}) {
         const child = buildDoc(n.frame.kids || [], { frameId: n.frame.id, url: n.frame.url || 'https://example.test/frame' });
         doc.nodes.contentDocumentIndex.index.push(dom.index);
         doc.nodes.contentDocumentIndex.value.push(child.docIndex);
+        const [x, y] = n.frame.at;
+        const l = x - origin[0], t = y - origin[1];
+        const scale = n.frame.scale || 1;
+        // The inside of the <iframe>: the part of the page where the frame shows.
+        const [ww, wh] = n.frame.window || [n.box[2], n.box[3]];
+        frameWindows[dom.backend] = [l, t, l + ww, t, l + ww, t + wh, l, t + wh];
         if (n.frame.unrendered) frameQuads[child.htmlBackend] = new Error('Could not compute content quads.');
         else {
-          const [x, y] = n.frame.at;
-          const l = x - viewport.scrollX, t = y - viewport.scrollY;
-          frameQuads[child.htmlBackend] = [l, t, l + 300, t, l + 300, t + 200, l, t + 200];
+          // The frame's <html>, as the page sees it: the size it has in its own
+          // document (1000 × 3000 here), times any scaling of the frame.
+          const w = 1000 * scale, h = 3000 * scale;
+          frameQuads[child.htmlBackend] = [l, t, l + w, t, l + w, t + h, l, t + h];
         }
         if (n.frame.noTree) delete trees[n.frame.id];
       }
@@ -145,10 +174,16 @@ function buildPage(kids, opts = {}) {
         if (q instanceof Error) throw q;
         return { quads: [q] };
       },
+      getBoxModel: async ({ backendNodeId }) => {
+        const q = frameWindows[backendNodeId];
+        if (!q) throw new Error('Could not compute box model.');
+        return { model: { content: q } };
+      },
     },
     Page: {
       getLayoutMetrics: async () => ({
         cssLayoutViewport: { clientWidth: viewport.width, clientHeight: viewport.height, pageX: viewport.scrollX, pageY: viewport.scrollY },
+        cssVisualViewport: { clientWidth: viewport.width, clientHeight: viewport.height, pageX: origin[0], pageY: origin[1], scale: 1, zoom: 1 },
         cssContentSize: { width: viewport.width, height: opts.contentHeight ?? 3000 },
       }),
     },
@@ -169,7 +204,7 @@ function buildPage(kids, opts = {}) {
 // Read a described page; returns { brief, listing, lines }.
 async function read(kids, opts = {}) {
   const client = buildPage(kids, opts);
-  const brief = await performExtract(client, { format: opts.format || 'lean', inViewportOnly: opts.inViewportOnly });
+  const brief = await performExtract(client, { format: opts.format || 'lean', inViewportOnly: opts.inViewportOnly, frameRefusal: opts.frameRefusal });
   const listing = brief.elements ? reduce(brief, opts.view || {}).listing : '';
   return { brief, listing, lines: listing.split('\n').filter(Boolean), client };
 }
@@ -296,6 +331,27 @@ async function offlineSuite() {
     assert.deepStrictEqual(lines.map(l => l.replace(/\s+/g, ' ')), ['[@e1] textbox "City" = "Lisbon"']);
   });
 
+  await test('listing an editor costs the same however many paragraphs are in it', async () => {
+    // An editor's value is its whole document, and each paragraph is a text
+    // node inside it. Count how often the listing reads that document.
+    const readsFor = async (paragraphs) => {
+      const texts = Array.from({ length: paragraphs }, (_, i) => `Paragraph ${i} of the document`);
+      const { brief } = await read([{
+        tag: 'DIV', role: 'textbox', name: 'Document body', value: texts.join('\n'), box: [0, 0, 800, paragraphs * 20],
+        props: { multiline: true, focusable: true },
+        kids: texts.map((t, i) => ({ tag: 'P', kids: [textIn(t, [0, i * 20, 800, 20])] })),
+      }]);
+      const editor = brief.elements[0];
+      const value = editor.value;
+      let reads = 0;
+      Object.defineProperty(editor, 'value', { get() { reads++; return value; }, enumerable: true, configurable: true });
+      const listing = reduce(brief, {}).listing;
+      assert.ok(listing.includes('textbox'), 'the editor is listed');
+      return reads;
+    };
+    assert.strictEqual(await readsFor(400), await readsFor(4), 'the document is not gone through again for each paragraph');
+  });
+
   await test('a secret never reaches the listing: password fields, however they are marked', async () => {
     const { brief, listing } = await read([
       // Chrome already hands a real password field over as dots — one per character.
@@ -317,6 +373,43 @@ async function offlineSuite() {
     assert.strictEqual(listing.split('\n').length, 5, 'one line per field');
   });
 
+  await test('a secret does not reach the listing through the name of what it is inside, or of what is named after it', async () => {
+    // Chrome names a heading, a link, a cell, a row or a button from what is
+    // inside it (or from what aria-labelledby points at) — a field's value included.
+    const shown = (name, box, value, attrs = {}) => field(name, box, value, { attrs: { autocomplete: 'current-password', ...attrs } });
+    const hidden = (name, box, dots) => field(name, box, dots, { attrs: { type: 'password' } });
+    const masked = { '-webkit-text-security': 'disc' };
+    const page = () => [
+      { tag: 'H2', role: 'heading', name: 'Wi-Fi key hdsecretK1', box: [10, 10, 400, 30], kids: [textIn('Wi-Fi key', [10, 10, 80, 30]), shown('key shown', [100, 10, 200, 30], 'hdsecretK1')] },
+      { tag: 'H2', role: 'heading', name: 'Wi-Fi key hidden •••••••••••', box: [10, 50, 400, 30], kids: [textIn('Wi-Fi key hidden', [10, 50, 120, 30]), hidden('key hidden', [140, 50, 200, 30], '•••••••••••')] },
+      { tag: 'TR', role: 'row', name: 'root ••••••••• admin tdsecretN4', kids: [
+        { tag: 'TD', role: 'gridcell', name: 'root •••••••••', box: [10, 90, 300, 30], props: { focusable: true }, kids: [textIn('root', [10, 90, 40, 30]), hidden('root pw', [60, 90, 200, 30], '•••••••••')] },
+        { tag: 'TD', role: 'gridcell', name: 'admin tdsecretN4', box: [320, 90, 300, 30], props: { focusable: true }, kids: [textIn('admin', [320, 90, 40, 30]), shown('admin pw', [370, 90, 200, 30], 'tdsecretN4')] },
+      ] },
+      { tag: 'A', role: 'link', name: 'Reveal lnsecretL2', box: [10, 130, 400, 30], props: { focusable: true }, kids: [textIn('Reveal', [10, 130, 50, 30]), shown('in link', [70, 130, 200, 30], 'lnsecretL2')] },
+      // Named after a field elsewhere on the page.
+      { tag: 'BUTTON', role: 'button', name: 'Copy lbsecretP6', attrs: { 'aria-labelledby': 't1 f1' }, box: [10, 170, 80, 30], props: { focusable: true }, kids: [
+        { tag: 'SPAN', attrs: { id: 't1' }, kids: [textIn('Copy', [10, 170, 80, 30])] }] },
+      shown('token', [100, 170, 200, 30], 'lbsecretP6', { id: 'f1' }),
+      // Text that is not in a field at all, drawn as dots by CSS: one dot per character.
+      { tag: 'SPAN', box: [10, 210, 100, 20], style: masked, kids: [{ ...textIn('••••••••••', [10, 210, 100, 20]), style: masked }] },
+    ];
+    for (const format of ['lean', 'full', 'tree']) {
+      const { brief, listing } = await read(page(), { format });
+      const everything = JSON.stringify(brief) + listing;
+      for (const secret of ['hdsecretK1', 'tdsecretN4', 'lnsecretL2', 'lbsecretP6']) {
+        assert.ok(!everything.includes(secret), `${format}: "${secret}" leaked`);
+      }
+      assert.deepStrictEqual([...new Set((everything.match(/•+/g) || []).map(run => run.length))], [6],
+        `${format}: every run of dots is the fixed placeholder, never one dot per character`);
+    }
+    const { lines } = await read(page());
+    const plainLines = lines.map(l => l.replace(/\s+/g, ' ').replace(/^\[@\w+\] /, ''));
+    for (const expected of ['heading "Wi-Fi key ••••••"', 'heading "Wi-Fi key hidden ••••••"', 'gridcell "root ••••••"', 'gridcell "admin ••••••"', 'link "Reveal ••••••"', 'button "Copy ••••••"']) {
+      assert.ok(plainLines.includes(expected), `expected the line ${expected}; got:\n${plainLines.join('\n')}`);
+    }
+  });
+
   await test('a slider at 0 shows its value', async () => {
     const { lines } = await read([{ tag: 'INPUT', role: 'slider', name: 'Volume', value: 0, box: [10, 10, 200, 20], props: { focusable: true } }]);
     assert.match(lines[0], /slider\s+"Volume"\s+= "0"/);
@@ -332,6 +425,29 @@ async function offlineSuite() {
     assert.doesNotMatch(lines[1], /multi-line/);
   });
 
+  await test('an editor that is not a text area is multi-line too; a search box is not', async () => {
+    // What Chrome reports: `editable` on each, and `multiline` only where the
+    // element is a form field or has role="textbox".
+    const { brief } = await read([
+      { tag: 'DIV', attrs: { contenteditable: 'true' }, role: 'generic', name: 'Plain editor', box: [10, 10, 400, 60], props: { editable: 'richtext', focusable: true } },
+      { tag: 'DIV', attrs: { contenteditable: 'plaintext-only' }, role: 'generic', name: 'Plain-text editor', box: [10, 80, 400, 60], props: { editable: 'plaintext', focusable: true } },
+      { tag: 'BODY', attrs: { contenteditable: 'true' }, role: 'generic', name: 'Editor frame body', box: [10, 150, 400, 60], props: { editable: 'richtext', focusable: true } },
+      { tag: 'INPUT', attrs: { type: 'search' }, role: 'searchbox', name: 'Search', box: [10, 220, 200, 20], props: { editable: 'plaintext', focusable: true } },
+      { tag: 'DIV', attrs: { contenteditable: 'true', role: 'searchbox' }, role: 'searchbox', name: 'Search made of a div', box: [10, 250, 200, 20], props: { editable: 'richtext', focusable: true } },
+      { tag: 'DIV', attrs: { tabindex: '0' }, role: 'generic', name: 'Not an editor', box: [10, 280, 200, 20], props: { focusable: true } },
+    ]);
+    assert.deepStrictEqual(brief.elements.map(e => [e.name, e.multiline === true]), [
+      ['Plain editor', true], ['Plain-text editor', true], ['Editor frame body', true],
+      ['Search', false], ['Search made of a div', false], ['Not an editor', false],
+    ]);
+    const tree = await read([
+      { tag: 'DIV', attrs: { contenteditable: 'true' }, role: 'generic', name: 'Plain editor', box: [10, 10, 400, 60], props: { editable: 'richtext', focusable: true } },
+    ], { format: 'tree' });
+    let editor = null;
+    (function walk(n) { if (!n) return; if (n.ref) editor = n; (n.children || []).forEach(walk); })(tree.brief.tree);
+    assert.strictEqual(editor.multiline, true, 'in tree format as well');
+  });
+
   await test('a closed dropdown lists its choices; an open list\'s options are listed themselves', async () => {
     const option = (name, selected, box) => ({ tag: 'OPTION', role: 'option', name, box, props: { selected, focusable: true } });
     const { brief, lines } = await read([
@@ -345,6 +461,30 @@ async function offlineSuite() {
     assert.strictEqual(lines.filter(l => l.includes('choices:')).length, 1, 'only the closed one carries a list of choices');
     assert.ok(lines.some(l => /option\s+"Small"/.test(l)));
     assert.ok(lines.some(l => /option\s+"Large"\s+\(selected\)/.test(l)));
+    assert.strictEqual(brief.elements[0].nativeChoices, true, 'a <select> is marked: the browser draws its menu');
+  });
+
+  await test('a dropdown the page builds itself shows its choices too, but is not marked as a browser menu', async () => {
+    // A custom combobox whose list is in the page, hidden (no box) until it is opened.
+    const { brief, lines } = await read([
+      { tag: 'DIV', role: 'combobox', name: 'Size', box: [10, 10, 200, 20], props: { expanded: false, hasPopup: 'listbox', focusable: true },
+        kids: [{ tag: 'UL', role: 'listbox', name: '', kids: [
+          { tag: 'LI', role: 'option', name: 'Custom A', props: { selected: false } },
+          { tag: 'LI', role: 'option', name: 'Custom B', props: { selected: false } },
+        ] }] },
+    ]);
+    assert.match(lines[0], /combobox\s+"Size"\s+\(opens list\) \(choices: Custom A \| Custom B\)/);
+    assert.strictEqual(brief.elements[0].nativeChoices, undefined);
+  });
+
+  await test('a dropdown with a very large number of choices is read', async () => {
+    // Enough that handing them over as arguments overflows the stack.
+    const names = Array.from({ length: 200000 }, (_, i) => `Item ${i}`);
+    const { brief } = await read([
+      { tag: 'SELECT', role: 'combobox', name: 'Everything', value: names[0], box: [10, 10, 200, 20], props: { focusable: true },
+        kids: [{ role: 'MenuListPopup', name: '', kids: [{ role: 'group', name: '', kids: names.map(name => ({ tag: 'OPTION', role: 'option', name, props: { selected: false } })) }] }] },
+    ]);
+    assert.strictEqual(brief.elements[0].options.length, 200000);
   });
 
   await test('a long list of choices is cut to what fits, with a count of the rest', async () => {
@@ -388,6 +528,26 @@ async function offlineSuite() {
     ]);
   });
 
+  await test('a named image with no file to list is listed by its name instead of vanishing', async () => {
+    const page = () => [
+      { tag: 'IMG', attrs: { alt: 'Team photo', src: 'https://example.test/team.jpg' }, role: 'image', name: 'Team photo', box: [10, 10, 300, 150] },
+      // Made by a script: its address is a blob:, which cannot be listed or saved.
+      { tag: 'IMG', attrs: { alt: 'Chart drawn by a script', src: 'blob:https://example.test/1b9d6bcd' }, role: 'image', name: 'Chart drawn by a script', box: [10, 170, 300, 150] },
+      { tag: 'IMG', attrs: { alt: 'Photo still loading' }, role: 'image', name: 'Photo still loading', box: [10, 330, 300, 150] },
+    ];
+    const { lines } = await read(page());
+    assert.deepStrictEqual(lines.map(l => l.replace(/\s+/g, ' ')), [
+      '[@t1] image "Chart drawn by a script"',
+      '[@t2] image "Photo still loading"',
+      '[@v1] image 300×150 "Team photo" -> https://example.test/team.jpg',
+    ]);
+    // Tree format has no list of image files: every named image is there by name.
+    const { brief } = await read(page(), { format: 'tree' });
+    const names = [];
+    (function walk(n) { if (!n) return; if (n.ref) names.push(n.name); (n.children || []).forEach(walk); })(brief.tree);
+    assert.deepStrictEqual(names, ['Team photo', 'Chart drawn by a script', 'Photo still loading']);
+  });
+
   await test('video and embedded content are reported; a PDF can be downloaded from its line', async () => {
     const { brief, lines } = await read([
       { tag: 'VIDEO', attrs: { src: '/clip.mp4' }, box: [10, 10, 320, 180] },
@@ -422,6 +582,23 @@ async function offlineSuite() {
       { tag: 'DIV', box: [10, 720, 200, 60], style: photo },                           // ✓ an empty element used as a picture
     ]);
     assert.deepStrictEqual(brief.regions.map(r => [r.role, r.bbox.y]), [['image', 90], ['image', 720]]);
+  });
+
+  await test('text with a background icon is text, not an "unreadable image"; a picture made of a background still is one', async () => {
+    const icon = { 'background-image': 'url("https://cdn.test/dot.svg")', 'background-repeat': 'no-repeat' };
+    // Chrome gives a run of text its parent's styles, background included.
+    const words = (name, box) => ({ ...textIn(name, box), style: icon });
+    const { brief, lines } = await read([
+      { tag: 'LI', box: [20, 20, 716, 18], style: icon, kids: [words('First benefit of the plan', [36, 20, 163, 18])] },       // ✗ a bullet image
+      { tag: 'H2', box: [20, 50, 716, 28], style: icon, kids: [words('Account settings', [48, 50, 195, 28])] },                // ✗ a heading with an icon
+      { tag: 'TD', box: [20, 90, 87, 20], style: icon, kids: [words('Delivered', [38, 91, 68, 18])] },                         // ✗ a status dot in a cell
+      { tag: 'INPUT', box: [20, 120, 250, 34], style: icon, role: 'textbox', name: 'Search orders', props: { focusable: true } },   // ✗ a search field's icon
+      { tag: 'SPAN', box: [20, 170, 120, 40], style: icon, kids: [words('Acme', [-9979, 170, 40, 18])] },                      // ✓ its label is moved off the page: the image is what is shown
+      { tag: 'DIV', box: [20, 220, 200, 100], style: icon },                                                                   // ✓ an empty element used as a picture
+    ], { inViewportOnly: true });
+    assert.deepStrictEqual(brief.regions.map(r => [r.role, r.bbox.y]), [['image', 170], ['image', 220]]);
+    assert.strictEqual(lines.filter(l => /unreadable/.test(l)).length, 2);
+    assert.strictEqual(lines.filter(l => /StaticText/.test(l)).length, 3, 'the words that are on the page are listed as words');
   });
 
   // ── frames ──
@@ -510,6 +687,104 @@ async function offlineSuite() {
     assert.strictEqual(pay.inViewport, true);
   });
 
+  const bare = (lines) => lines.map(l => l.replace(/\s+/g, ' ').replace(/^\[@\w+\] /, ''));
+
+  await test('a frame is a window of its own: what is scrolled out of it is not on screen, and its content is listed together', async () => {
+    // A frame showing 100 pixels of a longer document, with more of the page below it.
+    const { brief, lines } = await read([
+      { tag: 'P', role: 'paragraph', kids: [textIn('Before the frame', [20, 20, 200, 20])] },
+      { tag: 'IFRAME', role: 'Iframe', name: '', box: [52, 112, 300, 100], frame: { id: 'TERMS', at: [52, 112], kids: [
+        { tag: 'P', role: 'paragraph', kids: [textIn('Clause 1', [8, 8, 100, 20])] },     // shown
+        { tag: 'P', role: 'paragraph', kids: [textIn('Clause 2', [8, 90, 100, 20])] },    // half shown
+        { tag: 'P', role: 'paragraph', kids: [textIn('Clause 3', [8, 150, 100, 20])] },   // one scroll of the frame away
+        { tag: 'P', role: 'paragraph', kids: [textIn('Clause 9', [8, 400, 100, 20])] },   // further than that
+      ] } },
+      // On the page, right where "Clause 3" would be if the frame did not cut it off.
+      { tag: 'P', role: 'paragraph', kids: [textIn('Full name', [20, 255, 200, 20])] },
+      { tag: 'P', role: 'paragraph', kids: [textIn('Email', [20, 290, 200, 20])] },
+    ], { inViewportOnly: true });
+    assert.deepStrictEqual(bare(lines), [
+      'StaticText "Before the frame"',
+      'StaticText "Clause 1"',
+      'StaticText "Clause 2"',
+      'StaticText "Clause 3" ↓',
+      'StaticText "Full name"',
+      'StaticText "Email"',
+    ], 'the frame\'s lines come together, where the frame is; what is far down inside it is left out');
+    assert.deepStrictEqual(Object.fromEntries(brief.text.map(t => [t.name, t.inViewport])),
+      { 'Before the frame': true, 'Clause 1': true, 'Clause 2': true, 'Clause 3': false, 'Full name': true, Email: true });
+  });
+
+  await test('a frame that shows nothing is not read: no size, hidden, or cut off by what it is inside', async () => {
+    const inner = (id, at) => ({ id, at, kids: [button(`Button in ${id}`, [0, 0, 100, 20])] });
+    const { brief, client } = await read([
+      { tag: 'IFRAME', role: 'Iframe', name: '', box: [20, 100, 0, 0], frame: inner('NOSIZE', [20, 100]) },
+      { tag: 'IFRAME', role: 'Iframe', name: '', box: [20, 100, 300, 60], style: { visibility: 'hidden' }, frame: inner('HIDDEN', [20, 100]) },
+      { tag: 'DIV', box: [20, 100, 300, 0], style: { overflow: 'hidden', position: 'static' }, kids: [
+        { tag: 'IFRAME', role: 'Iframe', name: '', box: [20, 100, 300, 60], style: { position: 'static' }, frame: inner('CUTOFF', [20, 100]) },
+        // Placed absolutely, it is held by the page and not by this box: it is not cut off.
+        { tag: 'IFRAME', role: 'Iframe', name: '', box: [20, 200, 300, 60], style: { position: 'absolute' }, frame: inner('ABSOLUTE', [20, 200]) },
+      ] },
+      { tag: 'IFRAME', role: 'Iframe', name: '', box: [20, 300, 300, 60], frame: inner('SHOWN', [20, 300]) },
+    ]);
+    assert.deepStrictEqual(brief.elements.map(e => e.name), ['Button in ABSOLUTE', 'Button in SHOWN']);
+    assert.deepStrictEqual(client.asked.filter(a => a !== 'tree:MAIN').sort(), ['tree:ABSOLUTE', 'tree:SHOWN'], 'the others were not even asked what is in them');
+    assert.strictEqual(brief.regions.length, 0, 'and they are not reported as unreadable frames: there is nothing to see');
+  });
+
+  await test('a frame scaled by CSS: its content is listed where it is drawn', async () => {
+    const { brief } = await read([
+      { tag: 'IFRAME', role: 'Iframe', name: '', box: [40, 100, 200, 100], frame: { id: 'HALF', at: [40, 100], scale: 0.5, kids: [button('Scaled button', [20, 320, 124, 20])] } },
+    ]);
+    const b = brief.elements.find(e => e.name === 'Scaled button').bbox;
+    // At (20, 320) in its own document, half size: 10 across and 160 down from the frame's corner.
+    assert.deepStrictEqual([b.x, b.y, b.width, b.height], [50, 260, 62, 10]);
+  });
+
+  await test('on a page that is pinch-zoomed and moved, a frame is still placed where it is', async () => {
+    // Scrolled to 100; the zoomed-in view has been moved 150 right and 120 further
+    // down. What the browser reports is relative to that view, not to the scroll position.
+    const { brief } = await read([
+      { tag: 'IFRAME', role: 'Iframe', name: '', box: [40, 300, 314, 214], frame: { id: 'CHILD', at: [52, 312], kids: frameKids() } },
+    ], { viewport: { scrollY: 100 }, screenOrigin: [150, 220] });
+    const pay = brief.elements.find(e => e.name === 'Pay now');
+    assert.deepStrictEqual([pay.bbox.x, pay.bbox.y], [60, 372]);
+  });
+
+  await test('a frame at an address the caller refuses is not read: it is reported, with the reason', async () => {
+    const reason = 'a private network address (router.example.test is 10.0.0.1)';
+    const judged = [];
+    const { brief, lines, client } = await read([
+      { tag: 'P', role: 'paragraph', kids: [textIn('Public page', [20, 20, 200, 20])] },
+      { tag: 'IFRAME', role: 'Iframe', name: '', box: [40, 100, 314, 214], frame: { id: 'ROUTER', url: 'http://router.example.test/admin', at: [52, 112], kids: [
+        { tag: 'P', role: 'paragraph', kids: [textIn('Wi-Fi password: hunter2', [8, 8, 200, 20])] },
+        { tag: 'IFRAME', role: 'Iframe', name: '', box: [8, 40, 200, 100], frame: { id: 'NESTED', at: [60, 152], kids: [button('Factory reset', [0, 0, 100, 20])] } },
+      ] } },
+      { tag: 'IFRAME', role: 'Iframe', name: '', box: [40, 400, 314, 214], frame: { id: 'WIDGET', url: 'https://example.test/widget', at: [52, 412], kids: [button('Fine', [0, 0, 100, 20])] } },
+    ], { frameRefusal: async (url) => { judged.push(url); return /router/.test(url) ? reason : null; } });
+    assert.ok(!/hunter2|Factory reset/.test(JSON.stringify(brief)), 'nothing from the refused frame, or from the frame inside it');
+    assert.deepStrictEqual(client.asked.filter(a => a !== 'tree:MAIN'), ['tree:WIDGET'], 'neither was asked what is in it');
+    assert.deepStrictEqual(judged.sort(), ['http://router.example.test/admin', 'https://example.test/widget']);
+    assert.deepStrictEqual(bare(lines), [
+      'StaticText "Public page"',
+      `iframe 314×214 — from ${reason}, not a site on the web: its content is not shown`,
+      'button "Fine"',
+    ]);
+    assert.strictEqual(brief.regions[0].heldBack, reason);
+  });
+
+  await test('an <object> holding a web page is read like a frame; one holding a plugin is reported', async () => {
+    const { lines } = await read([
+      { tag: 'OBJECT', attrs: { data: '/inner.html', type: 'text/html' }, box: [40, 100, 314, 214], frame: { id: 'PAGE', at: [40, 100], kids: [button('In the object', [0, 0, 100, 20])] } },
+      // A PDF: the browser keeps a document of its own inside it, but what it shows is not in any tree.
+      { tag: 'EMBED', attrs: { src: '/doc.pdf', type: 'application/pdf' }, box: [40, 400, 300, 200], frame: { id: 'VIEWER', at: [40, 400], kids: [] } },
+    ]);
+    assert.deepStrictEqual(bare(lines), [
+      'button "In the object"',
+      'embedded 300×200 application/pdf — unreadable; take_screenshot @r1 to read, save_file @r1 to download',
+    ]);
+  });
+
   await test('a frame that cannot be read is reported as unreadable instead of silently missing', async () => {
     for (const broken of [{ noTree: true }, { unrendered: true }]) {
       const { brief, lines } = await read([
@@ -533,6 +808,29 @@ async function offlineSuite() {
     const names = [];
     (function walk(n) { if (!n) return; if (n.ref) names.push(n.name); (n.children || []).forEach(walk); })(brief.tree);
     assert.deepStrictEqual(names, ['Top button', 'Card number', 'Card', 'Pay now']);
+  });
+
+  await test('tree format: the controls inside a grid cell that takes focus are listed inside it', async () => {
+    // A cell of a data grid: focusable, and holding a link, a button and a checkbox.
+    const { brief } = await read([
+      { tag: 'TD', role: 'gridcell', name: 'Invoice 1042 Open Delete', box: [10, 10, 400, 30], props: { focusable: true }, kids: [
+        textIn('Invoice 1042', [12, 14, 90, 20]),
+        { tag: 'A', role: 'link', name: 'Open', box: [110, 14, 40, 20], props: { focusable: true }, kids: [textIn('Open', [110, 14, 40, 20])] },
+        button('Delete', [160, 12, 60, 24]),
+        checkbox('Select', [230, 14, 20, 20], 'false'),
+      ] },
+      { tag: 'TD', role: 'gridcell', name: '14', box: [10, 50, 30, 30], props: { focusable: true }, kids: [textIn('14', [10, 50, 30, 30])] },
+    ], { format: 'tree' });
+    const seen = [];
+    (function walk(n, depth) { if (!n) return; if (n.ref) seen.push(`${'  '.repeat(depth)}${n.ref} ${n.role} ${n.name}`); (n.children || []).forEach(c => walk(c, depth + (n.ref ? 1 : 0))); })(brief.tree, 0);
+    assert.deepStrictEqual(seen, [
+      '@e1 gridcell Invoice 1042 Open Delete',
+      '  @e2 link Open',
+      '  @e3 button Delete',
+      '  @e4 checkbox Select',
+      '@e5 gridcell 14',
+    ], 'the controls are there, under their cell; the cell\'s own words are not repeated');
+    assert.strictEqual(typeof brief.lookup['@e3'], 'number');
   });
 
   // ── reading order ──
@@ -562,6 +860,103 @@ async function offlineSuite() {
 
   await test('reading order: things without a position go last, and nothing is dropped', () => {
     assert.deepStrictEqual(order({ lost: null, a: [0, 50, 10, 10], b: [0, 10, 10, 10] }), ['b', 'a', 'lost']);
+  });
+
+  await test('reading order: a tall cell is on the row of the short ones beside it, whichever comes first', () => {
+    // Cells aligned to the top; the button's box starts one pixel higher. (The
+    // tall cell used to start a row of its own: Widget, Buy, description, $10.)
+    assert.deepStrictEqual(order({
+      buy: [520, 47, 90, 21], widget: [22, 48, 50, 18], description: [90, 48, 360, 88], price: [470, 48, 26, 18],
+    }), ['widget', 'description', 'price', 'buy']);
+    // Cells aligned to the middle: the tall one starts higher than the rest.
+    assert.deepStrictEqual(order({
+      widget: [22, 189, 50, 18], description: [75, 177, 324, 42], price: [418, 189, 27, 18], buy: [448, 180, 70, 36],
+    }), ['widget', 'description', 'price', 'buy']);
+  });
+
+  // The boxes below are the ones Chrome reports for these sentences. A run of
+  // text that wraps has a box that starts at the paragraph's left edge; where
+  // it really starts is the first of its line boxes.
+  const BLOCK = { display: 'block' };
+  const INLINE = { display: 'inline' };
+  const link = (name, box, lineBoxes) => ({
+    tag: 'A', role: 'link', name, box, style: INLINE, props: { focusable: true },
+    kids: [{ ...textIn(name, box), lines: lineBoxes }],
+  });
+  const wrapped = (name, box, lineBoxes) => ({ ...textIn(name, box), lines: lineBoxes });
+  const plain = (lines) => lines.map(l => l.replace(/\s+/g, ' ').replace(/^\[@\w+\] /, ''));
+
+  await test('reading order: a link in a sentence stays where it is written, though the words after it wrap', async () => {
+    const { lines } = await read([
+      { tag: 'P', box: [20, 20, 520, 72], style: BLOCK, kids: [
+        textIn('The quick brown fox, known in', [20, 23, 220, 18]),
+        link('Latin', [240, 23, 35, 18]),
+        wrapped('as vulpes, is a small mammal found from the', [20, 23, 489, 42], [[274, 23, 235, 18], [20, 47, 452, 18]]),
+        link('Arctic Circle', [20, 47, 492, 42], [[472, 47, 40, 18], [20, 71, 41, 18]]),
+        textIn('to the deserts.', [61, 71, 106, 18]),
+      ] },
+    ]);
+    assert.deepStrictEqual(plain(lines), [
+      'StaticText "The quick brown fox, known in"',
+      'link "Latin"',
+      'StaticText "as vulpes, is a small mammal found from the"',
+      'link "Arctic Circle"',
+      'StaticText "to the deserts."',
+    ]);
+  });
+
+  await test('reading order: two links with the same words are told apart by the sentence around them', async () => {
+    // "To delete your account click [here], or to keep it and only pause billing click [here]."
+    const { lines } = await read([
+      { tag: 'P', box: [20, 100, 520, 48], style: BLOCK, kids: [
+        textIn('To delete your account click', [20, 100, 210, 18]),
+        link('here', [230, 100, 30, 18]),
+        wrapped(', or to keep it and only pause billing click', [20, 100, 500, 42], [[260, 100, 260, 18], [20, 124, 170, 18]]),
+        link('here', [190, 124, 30, 18]),
+        textIn('.', [220, 124, 5, 18]),
+      ] },
+    ]);
+    assert.deepStrictEqual(plain(lines), [
+      'StaticText "To delete your account click"',
+      'link "here"',
+      'StaticText ", or to keep it and only pause billing click"',
+      'link "here"',
+      'StaticText "."',
+    ]);
+  });
+
+  await test('reading order: a block of text is kept together, and blocks side by side read left to right', async () => {
+    const cell = (box, kids) => ({ tag: 'TD', box, style: { display: 'table-cell' }, kids });
+    const { lines } = await read([
+      cell([21, 173, 53, 51], [textIn('Widget', [22, 189, 50, 18])]),
+      // A cell with a wrapped description and a link on its second line.
+      cell([73, 173, 344, 51], [
+        wrapped('A small widget that does a great many things, see', [75, 177, 324, 42], [[75, 177, 318, 18], [75, 201, 200, 18]]),
+        link('details', [275, 201, 50, 18]),
+      ]),
+      cell([417, 173, 30, 51], [textIn('$10', [418, 189, 27, 18])]),
+      cell([447, 173, 73, 51], [button('Buy Widget', [448, 180, 70, 36])]),
+    ]);
+    assert.deepStrictEqual(plain(lines), [
+      'StaticText "Widget"',
+      'StaticText "A small widget that does a great many things, see"',
+      'link "details"',
+      'StaticText "$10"',
+      'button "Buy Widget"',
+    ]);
+  });
+
+  await test('reading order: text after a block inside the same container comes after that block', async () => {
+    // <div>Intro <p>Paragraph</p> Trailing</div>: "Intro" and "Trailing" share a
+    // container, but the paragraph is written between them.
+    const { lines } = await read([
+      { tag: 'DIV', box: [20, 20, 500, 120], style: BLOCK, kids: [
+        textIn('Intro', [20, 20, 60, 18]),
+        { tag: 'P', box: [20, 54, 500, 18], style: BLOCK, kids: [textIn('Paragraph', [20, 54, 90, 18])] },
+        textIn('Trailing', [20, 88, 70, 18]),
+      ] },
+    ]);
+    assert.deepStrictEqual(plain(lines), ['StaticText "Intro"', 'StaticText "Paragraph"', 'StaticText "Trailing"']);
   });
 
   await test('shortening counts whole characters: an emoji is never cut in half', () => {
@@ -602,6 +997,28 @@ async function offlineSuite() {
     ]));
     assert.ok(!urls.some(u => /^https?:\/\/www\.w3\.org\//.test(u)), 'an XML namespace is not an image');
     assert.ok(!urls.some(u => u === 'data:image/svg+xml'), 'an embedded image is kept whole, not cut at its first comma');
+  });
+
+  await test('image files: tags that only describe an image, and data- attributes that are not image files, are not addresses', async () => {
+    const list = await images([
+      { tag: 'META', attrs: { property: 'og:image', content: 'https://cdn.test/share.png' } },
+      { tag: 'META', attrs: { property: 'og:image:secure_url', content: 'https://cdn.test/share-secure.png' } },
+      { tag: 'META', attrs: { property: 'og:image:width', content: '1200' } },
+      { tag: 'META', attrs: { property: 'og:image:height', content: '630' } },
+      { tag: 'META', attrs: { property: 'og:image:type', content: 'image/png' } },
+      { tag: 'META', attrs: { property: 'og:image:alt', content: 'A photo of the product' } },
+      { tag: 'META', attrs: { name: 'twitter:image', content: '/card.jpg' } },
+      { tag: 'META', attrs: { name: 'twitter:image:alt', content: 'Product on a table' } },
+      { tag: 'META', attrs: { name: 'msapplication-TileImage', content: '/tile.png' } },
+      // A lazy-loaded image: its real address waits in data-src; the other data- attributes are not images.
+      { tag: 'IMG', attrs: { src: '/placeholder.gif', 'data-src': '/cdn/hero?w=800', 'data-url': '/products/42', 'data-original': 'true' }, box: [0, 0, 400, 300] },
+      { tag: 'IMG', attrs: { 'data-original': '/photos/full.JPG?v=3', 'data-image-url': '/photos/zoom.webp' }, box: [0, 310, 400, 300] },
+    ]);
+    assert.deepStrictEqual(new Set(list.map(i => i.url)), new Set([
+      'https://cdn.test/share.png', 'https://cdn.test/share-secure.png', 'https://example.test/card.jpg', 'https://example.test/tile.png',
+      'https://example.test/placeholder.gif', 'https://example.test/cdn/hero?w=800',
+      'https://example.test/photos/full.JPG?v=3', 'https://example.test/photos/zoom.webp',
+    ]));
   });
 
   await test('srcset lists are split the way browsers split them', () => {
@@ -652,6 +1069,30 @@ async function offlineSuite() {
     const { lines } = await read([{ tag: 'IMG', attrs: { src: data, alt: 'Chart' }, box: [0, 0, 200, 100] }]);
     assert.strictEqual(lines[0].replace(/\s+/g, ' '), '[@v1] image 200×100 "Chart" (embedded image/png, 3 KB)');
   });
+
+  // ── file links ──
+
+  await test('get_files: a download link with no address is left out, not listed as "…/undefined"', async () => {
+    const { scanFiles } = require('../lib/media');
+    // What the page's file links are, as the browser hands their attributes over.
+    const links = [
+      { href: '/reports/annual.pdf' },
+      { download: 'export.csv' },                                            // no address: a script makes the file on click
+      { download: 'chart.csv', href: 'blob:https://site.example/1b2c' },     // an address inside the page: nothing can fetch it
+      { download: 'invoice-7.pdf', href: '/get?id=7' },
+    ];
+    const client = { DOM: {
+      enable: async () => {},
+      getDocument: async () => ({ root: { nodeId: 1, documentURL: 'https://site.example/docs/index.html' } }),
+      querySelectorAll: async () => ({ nodeIds: links.map((_, i) => i + 10) }),
+      getAttributes: async ({ nodeId }) => ({ attributes: Object.entries(links[nodeId - 10]).flat() }),
+    } };
+    const files = await scanFiles(client);
+    assert.deepStrictEqual(files.map(f => [f.url, f.filename]), [
+      ['https://site.example/reports/annual.pdf', 'annual.pdf'],
+      ['https://site.example/get?id=7', 'invoice-7.pdf'],
+    ], 'only links with an address save_file can fetch are listed');
+  });
 }
 
 // ─── 2. In a real Chrome ─────────────────────────────────────────────────────
@@ -667,7 +1108,25 @@ ${Array.from({ length: 600 }, (_, i) => `<a href="/page/${i}">Page ${i}</a>`).jo
 <a href="/reports/annual.pdf">Annual report</a>
 <a href="/data/Export.CSV?year=2026">Data</a>
 <a href="/get?id=7" download="invoice-7.pdf">Invoice</a>
+<a download="export.csv">Export made by a script</a>
 <a href="/about.html">About</a>
+</body></html>`;
+
+// A second page: sentences with links that wrap, a table row with one tall
+// cell, text with a background icon, a secret inside a heading, and a frame
+// that shows only the top of a longer document.
+const DOT = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Crect width='10' height='10' fill='red'/%3E%3C/svg%3E";
+const TERMS_PAGE = `<!doctype html><html><body style="margin:8px;font:14px sans-serif">
+<h3>Terms of service</h3>
+${Array.from({ length: 14 }, (_, i) => `<p>Clause ${i + 1}: the party agrees.</p>`).join('\n')}
+</body></html>`;
+const FLOW_PAGE = `<!doctype html><html><body style="margin:20px;font:16px/1.5 sans-serif;width:520px">
+<iframe src="/terms" style="display:block;border:1px solid #999;width:420px;height:120px"></iframe>
+<p>Full name <input aria-label="Full name"></p>
+<p>The quick brown fox, known in <a href="/a">Latin</a> as vulpes, is a small omnivorous mammal found across the entire northern hemisphere, from the <a href="/b">Arctic Circle</a> to the deserts of North Africa.</p>
+<table border="1" style="border-collapse:collapse;width:500px"><tr><td>Widget</td><td>A small widget that does a great many things and whose description runs over several lines</td><td>$10</td><td><button>Buy Widget</button></td></tr></table>
+<ul style="list-style:none;padding:0"><li style="background:url(&quot;${DOT}&quot;) no-repeat 0 6px;padding-left:16px">First benefit of the plan</li></ul>
+<h2>Wi-Fi key <input type="text" autocomplete="current-password" aria-label="key shown" value="hdsecretK1"></h2>
 </body></html>`;
 
 async function browserSuite() {
@@ -685,6 +1144,8 @@ async function browserSuite() {
   console.log('\npage reader in a real Chrome (hidden, throwaway profile):');
   const page = fs.readFileSync(path.resolve(__dirname, 'fixture-reader.html'), 'utf8');
   const server = http.createServer((req, res) => {
+    if (req.url === '/flow') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(FLOW_PAGE); }
+    if (req.url === '/terms') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(TERMS_PAGE); }
     if (req.url === '/') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(page); }
     if (req.url === '/inner') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(INNER_PAGE); }
     if (req.url === '/files') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(FILES_PAGE); }
@@ -738,8 +1199,9 @@ async function browserSuite() {
     });
 
     await test('a closed dropdown lists its choices; focusable grid cells are click targets', async () => {
-      const { lines } = await readNow();
+      const { brief, lines } = await readNow();
       assert.match(line(lines, /combobox "Country"/), /= "Belgium" \(opens menu\) \(choices: Austria \| Belgium \| Chile\)$/);
+      assert.strictEqual(brief.elements.find(e => e.name === 'Country').nativeChoices, true, 'a <select>: the browser draws its menu');
       assert.match(line(lines, /gridcell "14"/), /\(selected\)$/);
       assert.ok(line(lines, /gridcell "15"/));
       assert.ok(line(lines, /StaticText "16"/), 'a cell that cannot take focus is plain text');
@@ -892,6 +1354,40 @@ async function browserSuite() {
       const a = await readNow();
       const b = await readNow();
       assert.strictEqual(computeBriefHash(a.brief), computeBriefHash(b.brief));
+    });
+
+    await test('reading order on a real page: links stay in their sentence, and a table row reads across', async () => {
+      await session.client.Page.navigate({ url: `${origin}/flow` });
+      await new Promise(r => setTimeout(r, 1200));
+      const { lines } = await readNow();
+      const at = (re) => lines.findIndex(l => re.test(l));
+      const inOrder = (...res) => res.map(at).every((n, i, all) => n >= 0 && (i === 0 || n > all[i - 1]));
+      assert.ok(inOrder(/StaticText "The quick brown fox, known in"/, /link "Latin"/, /StaticText "as vulpes, is a small/, /link "Arctic Circle"/, /StaticText "to the deserts/),
+        `the sentence reads in order:\n${lines.join('\n')}`);
+      assert.ok(inOrder(/StaticText "Widget"/, /StaticText "A small widget/, /StaticText "\$10"/, /button "Buy Widget"/),
+        `the table row reads across:\n${lines.join('\n')}`);
+    });
+
+    await test('on a real page: text with a background icon is text, and a secret does not show in the heading it is in', async () => {
+      const { brief, lines } = await readNow();
+      assert.ok(line(lines, /StaticText "First benefit of the plan"/));
+      assert.ok(!lines.some(l => /unreadable/.test(l)), `nothing is reported as an unreadable image:\n${lines.join('\n')}`);
+      assert.ok(line(lines, /heading "Wi-Fi key ••••••"/), lines.join('\n'));
+      assert.ok(!JSON.stringify(brief).includes('hdsecretK1'));
+    });
+
+    await test('on a real page: a frame shows only part of its document, and its lines stay together', async () => {
+      const { brief, lines } = await readNow();
+      const shown = Object.fromEntries(brief.text.filter(t => /^Clause \d+:/.test(t.name)).map(t => [t.name.match(/^Clause \d+/)[0], t.inViewport]));
+      assert.strictEqual(shown['Clause 1'], true);
+      assert.strictEqual(shown['Clause 12'], false, 'scrolled out of the frame: not on screen, though the page has room there');
+      const clauseLines = lines.map((l, i) => (/"Clause \d+:/.test(l) ? i : -1)).filter(i => i >= 0);
+      assert.strictEqual(clauseLines[clauseLines.length - 1] - clauseLines[0], clauseLines.length - 1, 'nothing from the page is mixed in between the frame\'s lines');
+      assert.ok(clauseLines[clauseLines.length - 1] < lines.findIndex(l => /textbox "Full name"/.test(l)), 'and what is below the frame comes after all of them');
+      // With only what is near the screen asked for (as the controller does), the far end of the frame is left out.
+      const near = await session.extract({ format: 'lean', inViewportOnly: true });
+      const nearClauses = near.text.filter(t => /^Clause \d+:/.test(t.name)).map(t => t.name.match(/^Clause \d+/)[0]);
+      assert.ok(nearClauses.includes('Clause 1') && !nearClauses.includes('Clause 14'), `listed: ${nearClauses.join(', ')}`);
     });
 
     await test('get_files finds every file link, however many ordinary links come first', async () => {

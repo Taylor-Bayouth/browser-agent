@@ -647,6 +647,39 @@ async function screenshotSuite() {
     assert.strictEqual(out.cropped, false);
   });
 
+  await test('a node inside a frame: the picture is cut to what the frame shows of it, and one scrolled out of the frame is refused', async () => {
+    // What the reader records for a node in a frame: the part of the page where the frame shows its content.
+    const { setReadingFlow } = require('../lib/extract');
+    const inFrame = (node) => setReadingFlow(node, { block: '1:5', order: [7, 3], start: null, frames: [{ x: 52, y: 112, width: 300, height: 100 }] });
+    const brief = makeBrief({
+      text: [
+        inFrame({ ref: '@t1', role: 'StaticText', name: 'Clause 2', bbox: { x: 60, y: 202, width: 100, height: 20 } }),   // half shown: the frame ends at 212
+        inFrame({ ref: '@t2', role: 'StaticText', name: 'Clause 6', bbox: { x: 60, y: 283, width: 100, height: 16 } }),   // scrolled out of the frame
+      ],
+      lookup: { '@e1': 111, '@t1': 222, '@t2': 223 },
+    });
+    const s = fakeSession();
+    await screenshot({ session: s, brief, ref: '@t1' });
+    assert.deepStrictEqual(s.calls[0].clip, { x: 60, y: 202, width: 100, height: 10, scale: 1 });
+    await assert.rejects(() => screenshot({ session: s, brief, ref: '@t2' }), /@t2 is inside a frame and scrolled out of what the frame shows/);
+    assert.strictEqual(s.calls.length, 1, 'no picture was taken of whatever else is at that spot on the page');
+  });
+
+  await test('a frame that is held back is not photographed: not with the page, not by itself — only what lies clear of it', async () => {
+    const frame = (inViewport) => ({ ref: '@r1', role: 'iframe', bbox: { x: 40, y: 300, width: 400, height: 200 }, inViewport, heldBack: 'this computer (127.0.0.1)' });
+    const brief = makeBrief({ regions: [frame(true)] });
+    const s = fakeSession();
+    await assert.rejects(() => screenshot({ session: s, brief }), /the picture was not taken: it would show a frame from this computer \(127\.0\.0\.1\), not a site on the web/);
+    await assert.rejects(() => screenshot({ session: s, brief, ref: '@r1' }), /the picture was not taken/);
+    assert.strictEqual(s.calls.length, 0);
+    const out = await screenshot({ session: s, brief, ref: '@e1' });   // at [100, 200, 300, 40]: above the frame
+    assert.strictEqual(out.cropped, true);
+    // Scrolled away from it, the visible page does not show the frame.
+    const away = makeBrief({ viewport: { width: 1000, height: 800, scrollX: 0, scrollY: 2000 }, regions: [frame(false)] });
+    await screenshot({ session: s, brief: away });
+    assert.strictEqual(s.calls.length, 2);
+  });
+
   await test('quality tiers by ref: a cropped read is higher quality than a whole-page look', async () => {
     const s1 = fakeSession();
     const out1 = await screenshot({ session: s1, brief: makeBrief() });   // no ref → whole viewport
@@ -1603,10 +1636,12 @@ async function launchSuite() {
     const world = {
       lock: 'host-401', alive: [401], commands: { 401: `Google Chrome --user-data-dir=${PROFILE}` }, browsers: {},
       onSignal(pid) { this.alive = []; this.lock = null; },             // it quits when asked
-      onSpawn() { this.browsers = { 9222: 402 }; },                      // the new one comes up
+      // The new one comes up on whichever port it was given. ("Is this port
+      // free" is asked of the real computer, so when something is using 9222 —
+      // the project's own Chrome, say — the launcher picks another.)
+      onSpawn({ args }) { const p = Number(args.find(a => a.startsWith('--remote-debugging-port=')).split('=')[1]); this.browsers = { [p]: 402 }; },
     };
     await withLaunchMocks(world, async ({ launch }) => {
-      // The stand-in for "is this port free" is the real one; pick a port nothing uses.
       const port = await launch({ port: 9222, userDataDir: PROFILE, timeout: 5000 });
       assert.deepStrictEqual(world.signals, [{ pid: 401, signal: 'SIGTERM' }], 'only our own Chrome was asked to quit');
       assert.strictEqual(world.spawned.length, 1);
@@ -1993,6 +2028,16 @@ async function saveFileSuite() {
     assert.strictEqual(out.filename, 'report.html', 'not "report.pdf"');
     assert.strictEqual(out.mimeType, 'text/html');
     assert.match(out.note, /returned a web page, not a \.pdf file/);
+
+    // The same when only the server says it is a web page: nothing in its first
+    // bytes gives it away (a page that starts with a comment, or a fragment).
+    const bare = downloadSession({ server: { 'https://example.test/docs/q3.pdf': { type: 'text/html', body: '<!-- sign-in --><div id="app">Sign in to continue</div>' } } });
+    const second = await saveFile({ session: bare, brief: page, url: 'q3.pdf' });
+    assert.deepStrictEqual({ filename: second.filename, mimeType: second.mimeType, ext: second.ext }, { filename: 'q3.html', mimeType: 'text/html', ext: 'html' });
+    assert.match(second.note, /returned a web page, not a \.pdf file/);
+    // A page that IS a web page by its address keeps its name.
+    const asked = downloadSession({ server: { 'https://example.test/docs/list.php': { type: 'text/html', body: '<div>List</div>' } } });
+    assert.strictEqual((await saveFile({ session: asked, brief: page, url: 'list.php' })).filename, 'list.php');
   });
 
   await test('the controller passes that note on to the model', async () => {
@@ -2044,8 +2089,9 @@ async function saveFileSuite() {
 // Choosing from a dropdown, through the controller.
 async function dropdownSuite() {
   console.log('\ndropdowns:');
+  // A <select>: the reader marks its choices as drawn by the browser (nativeChoices).
   const withSelect = (value) => () => makeBrief({
-    elements: [{ ref: '@e1', role: 'combobox', name: 'Fruit', value, haspopup: 'menu', options: ['Apple', 'Banana', 'Cherry'], bbox: [100, 200, 300, 40] }],
+    elements: [{ ref: '@e1', role: 'combobox', name: 'Fruit', value, haspopup: 'menu', options: ['Apple', 'Banana', 'Cherry'], nativeChoices: true, bbox: [100, 200, 300, 40] }],
   });
 
   await test('clicking a closed dropdown says how to choose, and does not wait for a page change that will not come', async () => {
@@ -2081,6 +2127,41 @@ async function dropdownSuite() {
     // The menu is closed again: an arrow key is an ordinary key press.
     const after = await browser.call(toolCall('press', { key: 'ArrowDown' }));
     assert.doesNotMatch(after.summary, /open choices/);
+    await browser.close();
+  });
+
+  await test('an arrow key is recognised however the model spells it', async () => {
+    const { browser, session, driver } = await openTestBrowser([withSelect('Apple')], { config: { page: { maxNoChangePolls: 5 } } });
+    await browser.observe();
+    await browser.call(toolCall('click', { ref: '@e1' }));
+    const reads = session.extractCount;
+    const down = await browser.call(toolCall('press', { key: 'arrowdown' }));
+    assert.match(down.summary, /^ok: pressed ArrowDown \(moving through the open choices; press Enter to choose\)$/, 'reported in the tool\'s own spelling');
+    assert.strictEqual(session.extractCount, reads + 1, 'and not waited on: the page was read once, not polled');
+    assert.deepStrictEqual(driver.ops.filter(o => o.op === 'key').map(o => o.key), ['down']);
+    await browser.close();
+  });
+
+  await test('a dropdown the page builds itself opens on the page: its click is waited on like any other', async () => {
+    // A custom combobox whose (hidden) list is in the page: its choices are
+    // known, but no browser-drawn menu opens — the page changes instead.
+    const closed = () => makeBrief({
+      elements: [{ ref: '@e1', role: 'combobox', name: 'Size', haspopup: 'listbox', options: ['Small', 'Large'], bbox: [100, 200, 300, 40] }],
+    });
+    const open = () => makeBrief({
+      elements: [
+        { ref: '@e1', role: 'combobox', name: 'Size', haspopup: 'listbox', expanded: true, bbox: [100, 200, 300, 40] },
+        { ref: '@e2', role: 'option', name: 'Small', bbox: [100, 250, 300, 30] },
+        { ref: '@e3', role: 'option', name: 'Large', bbox: [100, 280, 300, 30] },
+      ],
+      lookup: { '@e1': 111, '@e2': 333, '@e3': 444, '@t1': 222 },
+    });
+    const { browser } = await openTestBrowser([closed, open]);
+    const page = await browser.observe();
+    assert.match(page.listing, /combobox\s+"Size"\s+\(opens list\) \(choices: Small \| Large\)/, 'its choices are still shown');
+    const result = await browser.call(toolCall('click', { ref: '@e1' }));
+    assert.doesNotMatch(result.summary, /its choices are open: press ArrowDown/);
+    assert.match(result.content, /option\s+"Large"/, 'the list that opened on the page is in the new listing');
     await browser.close();
   });
 
@@ -2133,6 +2214,20 @@ async function addressSuite() {
     assert.strictEqual(lookups, 1);
   });
 
+  await test('a lookup that fails is not remembered as an answer', async () => {
+    // The name does not resolve at first; when it does, it leads to this computer.
+    let lookups = 0;
+    const policy = createAddressPolicy({ lookup: async () => {
+      lookups++;
+      if (lookups === 1) throw Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' });
+      return [{ address: '127.0.0.1' }];
+    } });
+    assert.strictEqual(await policy.reasonFor('http://late.example/'), null, 'nothing is known yet');
+    assert.match(await policy.reasonFor('http://late.example/'), /this computer \(late\.example is 127\.0\.0\.1\)/, 'so it is looked up again');
+    await policy.reasonFor('http://late.example/other');
+    assert.strictEqual(lookups, 2, 'and an answer, once given, is remembered');
+  });
+
   await test('navigate refuses a local address before loading or typing anything', async () => {
     const session = makeFakeSession([makeBrief()]);
     const exec = createExecutor({ humanize: { enabled: false } }, {});   // the default: local addresses off
@@ -2163,8 +2258,91 @@ async function addressSuite() {
     const before = driver.ops.length;
     const again = await browser.call(toolCall('click', { ref: '@e2' }));
     assert.strictEqual(again.ok, false);
-    assert.match(again.content, /cannot be used yet|has expired|is not on the current page/);
+    assert.match(again.content, /click was not carried out: the browser is on a page at this computer \(127\.0\.0\.1\).*held back/);
     assert.strictEqual(driver.ops.length, before, 'no input went to the local page');
+    await browser.close();
+  });
+
+  await test('a held-back page is not looked at or touched either: only the ways out of it run', async () => {
+    const landed = () => resultsBrief({ url: 'http://192.168.1.1/admin', title: 'Router admin' });
+    const { browser, driver, session } = await openTestBrowser([makeBrief, landed], { config: { page: { allowLocalAddresses: false } } });
+    const first = await browser.observe();
+    await browser.call(toolCall('click', { ref: first.listing.match(/@e\d+/)[0] }));
+
+    const before = driver.ops.length;
+    const asked = session.calls.length;
+    for (const [name, args] of [
+      ['take_screenshot', {}], ['get_files', {}], ['press', { key: 'Enter' }], ['scroll', { direction: 'down' }],
+      ['save_file', { url: 'https://8.8.8.8/report.pdf' }], ['type', { ref: '@e2', text: 'x' }],
+    ]) {
+      const result = await browser.call(toolCall(name, args));
+      assert.strictEqual(result.ok, false, `${name} must not run on a held-back page`);
+      assert.match(result.content, new RegExp(`^error: ${name} was not carried out: the browser is on a page at a private network address \\(192\\.168\\.1\\.1\\), not a site on the web, and that page is held back`));
+      assert.strictEqual(result.page, null, 'and nothing of the page comes back');
+    }
+    assert.strictEqual(driver.ops.length, before, 'no key was pressed and no wheel turned');
+    assert.strictEqual(session.calls.length, asked, 'and the page was not asked for anything');
+
+    const reread = await browser.call(toolCall('read_page'));
+    assert.strictEqual(reread.page.blocked, true, 'read_page says again why the page is held back');
+    assert.match(reread.content, /its content is not shown/);
+    const waited = await browser.call(toolCall('wait', { ms: 1 }));
+    assert.strictEqual(waited.ok, true, waited.content);
+    const left = await browser.call(toolCall('navigate', { url: 'https://8.8.8.8/' }));
+    assert.strictEqual(left.ok, true, left.content);
+    assert.ok(session.calls.some(c => c[0] === 'navigate' && c[1] === 'https://8.8.8.8/'), 'navigate is a way out, and ran');
+    await browser.close();
+  });
+
+  await test('with page listings off, a local page reached by an action is still noticed and held back', async () => {
+    const { browser, driver, session } = await openTestBrowser([makeBrief], { pageInResults: false, config: { page: { allowLocalAddresses: false } } });
+    await browser.observe();
+    // What a real session answers when asked where the browser is: the click led to a local service.
+    let address = 'http://127.0.0.1:11434/';
+    session.currentAddress = async () => address;
+    const clicked = await browser.call(toolCall('click', { ref: '@e1' }));
+    assert.match(clicked.content, /the browser is now on a page at this computer \(127\.0\.0\.1\), not a site on the web: that page is held back/);
+
+    const before = driver.ops.length;
+    const shot = await browser.call(toolCall('take_screenshot', {}));
+    assert.strictEqual(shot.ok, false);
+    assert.match(shot.content, /take_screenshot was not carried out: the browser is on a page at this computer/);
+    const key = await browser.call(toolCall('press', { key: 'Enter' }));
+    assert.strictEqual(key.ok, false);
+    assert.strictEqual(driver.ops.length, before, 'no input went to it');
+
+    // A page that arrives late — it was still loading when the action ended — is
+    // noticed when the next call is made.
+    address = 'https://8.8.8.8/';
+    assert.strictEqual((await browser.call(toolCall('press', { key: 'Tab' }))).ok, true, 'on the web again');
+    address = 'http://192.168.1.1/';
+    const late = await browser.call(toolCall('press', { key: 'Enter' }));
+    assert.strictEqual(late.ok, false);
+    assert.match(late.content, /press was not carried out: the browser is on a page at a private network address \(192\.168\.1\.1\)/);
+
+    // A way out, to the web: afterwards the tools run again.
+    address = 'https://8.8.8.8/';
+    const left = await browser.call(toolCall('navigate', { url: 'https://8.8.8.8/' }));
+    assert.strictEqual(left.ok, true, left.content);
+    const again = await browser.call(toolCall('press', { key: 'Enter' }));
+    assert.strictEqual(again.ok, true, again.content);
+    await browser.close();
+  });
+
+  await test('every page read is told the rule about local addresses, for the frames inside the page', async () => {
+    const { browser, session } = await openTestBrowser([makeBrief], { config: { page: { allowLocalAddresses: false } } });
+    const given = [];
+    const extract = session.extract.bind(session);
+    session.extract = async (opts) => { given.push(opts); return extract(opts); };
+    await browser.observe();
+    await browser.call(toolCall('press', { key: 'Tab' }));
+    assert.ok(given.length >= 2);
+    for (const opts of given) {
+      assert.strictEqual(typeof opts.frameRefusal, 'function');
+      assert.match(await opts.frameRefusal('http://192.168.1.1/admin'), /a private network address \(192\.168\.1\.1\)/);
+      assert.strictEqual(await opts.frameRefusal('https://8.8.8.8/widget'), null);
+      assert.strictEqual(await opts.frameRefusal('about:srcdoc'), null, 'a frame the page wrote itself has no address of its own');
+    }
     await browser.close();
   });
 

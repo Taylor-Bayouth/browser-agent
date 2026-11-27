@@ -76,10 +76,12 @@ export interface FullElement {
   selected: boolean | null;
   /** What it opens (`"menu"`, `"dialog"`, …), or null. */
   haspopup: string | null;
-  /** A text field that takes several lines. */
+  /** A field or editing area that line breaks can be typed into. */
   multiline: boolean | null;
   /** The choices of a closed dropdown. */
   options?: string[];
+  /** Present (and `true`) on a `<select>`: its choices open in a menu the browser draws, off the page. */
+  nativeChoices?: true;
   required: boolean | null;
   /** AX `invalid` token: `"false"` | `"true"` | `"grammar"` | `"spelling"`. */
   invalid: string | null;
@@ -107,10 +109,12 @@ export interface LeanElement {
   expanded?: boolean;
   /** Set when the control opens a popup: "menu" | "listbox" | "tree" | "grid" | "dialog" | "true". */
   haspopup?: string;
-  /** Present (and `true`) for a text field that takes several lines. */
+  /** Present (and `true`) for a field or editing area that line breaks can be typed into. */
   multiline?: true;
   /** The choices of a closed dropdown, in order. */
   options?: string[];
+  /** Present (and `true`) on a `<select>`: its choices open in a menu the browser draws, off the page. */
+  nativeChoices?: true;
   required?: true;
   /** Present (and `true`) only when the field failed validation. */
   invalid?: true;
@@ -135,6 +139,11 @@ export interface RegionNode {
   inViewport: boolean;
   /** For embedded content, its type when the page states one, e.g. "application/pdf". */
   detail?: string;
+  /**
+   * On a frame that was not read because it is at a local address (and those
+   * are off): where it is from. No picture is taken that would show it.
+   */
+  heldBack?: string;
 }
 
 export interface FlatStats {
@@ -274,6 +283,12 @@ export interface ExtractOptions {
   interactiveRoles?: string[];
   /** Override default container role set (tree mode only). */
   containerRoles?: string[];
+  /**
+   * Asked for each frame inside the page, with the frame's address: return why
+   * it must not be read (it is then listed as a region with `heldBack`), or
+   * null to read it. The controller passes its rule about local addresses.
+   */
+  frameRefusal?: (url: string | null) => string | null | Promise<string | null>;
 }
 
 export interface LaunchOptions {
@@ -304,6 +319,11 @@ export declare class Session {
    * reports it. All mouse and keyboard input is tied to this process.
    */
   browserPid(): Promise<number>;
+  /**
+   * The address of the page the session is on right now, asked of the browser
+   * (after following a tab an action may have opened). No page read.
+   */
+  currentAddress(): Promise<string>;
   /** Re-pin to the tab the last action landed on. Resolves true if it switched. */
   followActiveTab(allowFresh?: boolean): Promise<boolean>;
   close(): Promise<void>;
@@ -469,6 +489,8 @@ export interface PageView {
   /**
    * true when the page is at a local or private address that is not allowed
    * (see `page.allowLocalAddresses`): `listing` is empty and `text` says why.
+   * While the browser is on such a page, only navigate, back, wait and
+   * read_page are carried out.
    */
   blocked?: true;
 }
