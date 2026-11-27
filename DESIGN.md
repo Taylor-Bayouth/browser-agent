@@ -309,7 +309,7 @@ CDP input is convenient (zero dependencies, works headless) but synthesized: it 
 
 OS-level input via `CGEventPost` goes through the same kernel pipeline as a real mouse/keyboard, so in-page JS sees `isTrusted: true` events with real timing and (when humanize is on) Bezier motion. This is the path designed to avoid bot detection. As long as a synthetic backend existed, a run could end up on the detectable path by configuration; with it gone, that cannot happen.
 
-The cost is that a run needs a real desktop: the helper built, permission to post input (macOS Accessibility), and the browser-agent Chrome frontmost on an unlocked screen. Headless and CI environments cannot send input, and Linux and Windows are unsupported.
+The cost is that a run needs a real desktop: the helper built, permission to post input (macOS Accessibility), and the browser-agent Chrome frontmost on an unlocked screen. Headless and CI environments cannot send input, and no other operating system is supported.
 
 ### Input goes to one process
 

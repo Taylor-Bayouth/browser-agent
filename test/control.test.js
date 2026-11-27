@@ -1537,8 +1537,6 @@ async function launchSuite() {
     assert.strictEqual(isBrowserCommandFor('Google Chrome', PROFILE), false);
   });
 
-  if (process.platform === 'win32') return;
-
   await test('our Chrome is the one the profile lock names, and its port must answer as that process', async () => {
     await withLaunchMocks({ lock: 'host-101', alive: [101], commands: { 101: chrome(9223) }, browsers: { 9222: 506, 9223: 101 } },
       async ({ isOwnChrome, debugPortForProfile, mainChromePid }) => {

@@ -217,7 +217,7 @@ Screenshots and downloads are written to `output/` (or `outputDir`).
 macOS only. Browser Agent has one input path: the `browser-input` driver, a
 small macOS program. Every click, keystroke and wheel scroll is posted by the
 operating system (`CGEventPost`), never synthesized over the DevTools
-connection. It needs Accessibility permission. Linux and Windows are not
+connection. It needs Accessibility permission. No other operating system is
 supported.
 
 Because the input is real, it needs a real desktop: the browser-agent Chrome must
