@@ -25,9 +25,9 @@
   "executor": {
     "binPath": null,
     "pauseOnUserInput": true,
-    "userIdleMs": 600,
+    "userIdleMs": null,
     "raiseChromeOnStart": true,
-    "frontmostTimeoutMs": 300000,
+    "frontmostTimeoutMs": 0,
     "humanize": {
       "enabled": true,
       "mouseSpeedPxPerSec": 2000,
@@ -50,5 +50,8 @@
   },
   "output": {
     "dir": "output"
+  },
+  "upload": {
+    "dir": null
   }
 }

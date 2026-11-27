@@ -15,12 +15,15 @@ const { reduce, computeBriefHash } = require('../lib/reduce');
 const { validate } = require('../lib/validate');
 const registry = require('../lib/actions');
 const { createExecutor } = require('../lib/execute');
-const { loadConfig, deepMerge, dropMistyped, assertDriverOnly, mayNamePrograms, DEFAULTS, ConfigError } = require('../lib/config');
+const { loadConfig, deepMerge, dropMistyped, assertDriverOnly, isOwnSettingsFile, PROTECTED_SETTINGS, DEFAULTS, ConfigError } = require('../lib/config');
 const { normalizeUrl, back, clickablePoint, bestQuadRect } = require('../lib/executors/page');
 const osExec = require('../lib/executors/os');
+const { DRIVER_VERSION } = require('../lib/driver');
 const { collectRegions, collectPasswordIds, buildSnapshotMaps, hiddenSourceUrl, setHiddenSourceUrl } = require('../lib/extract');
 const { toolDefinitions, parseToolCall, toAction, toolAnswer } = require('../lib/tools');
 const { openBrowser, RefSpace } = require('../lib/browser');
+const { Session, DialogOpenError } = require('../lib/connect');
+const { EventEmitter } = require('events');
 const { createAddressPolicy, localAddressReason } = require('../lib/address');
 const { readPage, renderPage } = require('../lib/observe');
 const { writeOutput, safeName } = require('../lib/output');
@@ -94,13 +97,15 @@ function makeFakeDriver(overrides = {}) {
     ops,
     probes,
     gatePollMs: 100,   // how long the executor waits between checks while held back
+    processAlive: () => true,   // the browser has not quit (see ensureInputSafe)
+    ...(overrides.processAlive ? { processAlive: overrides.processAlive } : {}),
     async init() {},
     async close() {},
     async send(cmd) {
       (PROBE_OPS.has(cmd.op) ? probes : ops).push(cmd);
       if (overrides[cmd.op]) return overrides[cmd.op](cmd);
       if (cmd.op === 'frontapp') return { pid: CHROME_PID, bundleId: 'com.google.Chrome', name: 'Google Chrome' };
-      if (cmd.op === 'idle') return { userIdleMs: Number.MAX_SAFE_INTEGER };  // nobody at the keyboard
+      if (cmd.op === 'idle') return { userIdleMs: Number.MAX_SAFE_INTEGER, doubleClickMs: 500 };  // nobody at the keyboard
       if (cmd.op === 'webarea') throw new Error('no web area');               // the page is located from window bounds
       if (cmd.op === 'type') return { typed: [...String(cmd.text)].length, total: [...String(cmd.text)].length };
       return {};
@@ -217,22 +222,65 @@ function makeFakeSession(briefQueue) {
       },
     },
   };
+  // The open tabs (most recently used first) and the one being read.
+  const tabList = [{ id: 'T1', url: 'http://example.test/', title: 'Example' }];
+  let currentTab = 'T1';
   return {
     _target: { id: 'T1' },
     client,
     calls,
     settleArgs,
     page,
+    tabList,
     get extractCount() { return extractCount; },
     // What Chrome reports as its own process: the one input is tied to.
     async browserPid() { return CHROME_PID; },
     async extract() {
+      // A page that is showing a dialog cannot be read (as Session.extract).
+      if (this._dialog) throw new DialogOpenError(this._dialog);
       const b = briefQueue[Math.min(extractCount, briefQueue.length - 1)];
       extractCount++;
       return typeof b === 'function' ? b() : b;   // function ⇒ fresh brief per call
     },
     async settle(opts) { settleArgs.push(opts); return 0; },
     async close() {},
+
+    // Dialogs, kept as Session keeps them (the very same code), with the test
+    // saying when one opens and closes.
+    _events: new EventEmitter(),
+    _dialog: null,
+    get dialog() { return this._dialog; },
+    untilDialog: Session.prototype.untilDialog,
+    dialogClosed: Session.prototype.dialogClosed,
+    openDialog(d) {
+      this._dialog = { message: '', defaultPrompt: '', url: null, ...d };
+      this._events.emit('dialog-opened', this._dialog);
+    },
+    closeDialog(outcome) {
+      this._dialog = null;
+      this._events.emit('dialog-closed', outcome);
+    },
+
+    // File choosers: askForFile is what the page does when something on it
+    // asks for a file.
+    _handOver: null,
+    _chooser: null,
+    handOverFiles: Session.prototype.handOverFiles,
+    fileChooser: Session.prototype.fileChooser,
+    askForFile() {
+      this._chooser = this._handOver ? { gave: this._handOver } : { asked: true };
+      this._handOver = null;
+    },
+
+    // Tabs.
+    async tabs() { return tabList.map(t => ({ ...t, current: t.id === currentTab })); },
+    async switchToTab(id) { calls.push(['switchToTab', id]); currentTab = id; },
+    async closeTab(id) {
+      if (tabList.length === 1) throw new Error('it is the only tab, and closing it would close the browser window');
+      calls.push(['closeTab', id]);
+      if (id === currentTab) currentTab = tabList.find(t => t.id !== id).id;
+      tabList.splice(tabList.findIndex(t => t.id === id), 1);
+    },
   };
 }
 
@@ -704,6 +752,7 @@ async function osGateSuite() {
   // for `.Page` (foregrounding lives in pageToScreen, which holds the CDP client).
   const fakeClient = (overrides = {}) => ({
     idleGuard: { enabled: false, thresholdMs: 0 },
+    processAlive: () => true,   // the browser has not quit
     send: async ({ op }) => (op === 'frontapp' ? { pid: CHROME_PID, bundleId: 'com.google.Chrome' } : {}),
     ...overrides,
   });
@@ -1043,7 +1092,11 @@ async function executeSuite() {
       ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
       Home: 'home', End: 'end', PageUp: 'pageup', PageDown: 'pagedown',
     };
-    assert.deepStrictEqual(Object.keys(expected), registry.press.argEnums.key, 'every key the tool offers is covered here');
+    for (const key of Object.keys(expected)) {
+      assert.strictEqual(registry.press.argRules.key(key.toLowerCase()).value, key, `the tool takes ${key}, in any case`);
+      assert.ok(registry.press.argDocs.key.includes(key), `and says it does: ${key}`);
+    }
+    assert.match(registry.press.argRules.key('Delete').error || '', /must be one of/, 'a key the driver has no name for is not offered');
     for (const [key, driverName] of Object.entries(expected)) {
       const session = makeFakeSession([makeBrief()]);
       const exec = createExecutor(TEST_EXECUTOR, {});
@@ -1052,6 +1105,85 @@ async function executeSuite() {
       assert.strictEqual(lastDriver.ops.length, 1);
       assert.deepStrictEqual({ op: lastDriver.ops[0].op, key: lastDriver.ops[0].key }, { op: 'key', key: driverName }, key);
     }
+  });
+
+  await test('press with keys held down: the key and the driver\'s names for the modifiers', async () => {
+    const cases = [
+      [{ key: 'Tab', modifiers: ['Shift'] }, { key: 'tab', modifiers: ['shift'] }],
+      [{ key: 'a', modifiers: ['Command'] }, { key: 'a', modifiers: ['cmd'] }],
+      [{ key: 'Z', modifiers: ['Shift', 'Command'] }, { key: 'z', modifiers: ['shift', 'cmd'] }],
+      [{ key: 'e', modifiers: ['Control'] }, { key: 'e', modifiers: ['ctrl'] }],
+      [{ key: 'ArrowLeft', modifiers: ['Option'] }, { key: 'left', modifiers: ['alt'] }],
+    ];
+    for (const [args, want] of cases) {
+      const session = makeFakeSession([makeBrief()]);
+      const exec = createExecutor(TEST_EXECUTOR, {});
+      const [obs] = await exec.execute([action('press', { args })], session, makeBrief());
+      assert.strictEqual(obs.status, 'ok', obs.error);
+      const [key] = sent(lastDriver, 'key');
+      assert.deepStrictEqual({ key: key.key, modifiers: key.modifiers }, want, JSON.stringify(args));
+    }
+    // The tool's own check: other spellings of a modifier are taken, unknown ones are not.
+    const checked = validate([{ verb: 'press', args: { key: 'tab', modifiers: ['shift', 'Cmd', 'Alt', 'Ctrl', 'Meta'] } }], {}, registry);
+    assert.deepStrictEqual(checked.ok[0].args, { key: 'Tab', modifiers: ['Shift', 'Command', 'Option', 'Control'] });
+    assert.match(validate([{ verb: 'press', args: { key: 'Tab', modifiers: ['Hyper'] } }], {}, registry).errors[0].error, /may hold only Shift, Control, Option, Command/);
+    assert.match(validate([{ verb: 'press', args: { key: 'ab' } }], {}, registry).errors[0].error, /or one character/);
+  });
+
+  await test('key combinations that are commands to Chrome or the Mac are refused, and nothing is pressed', async () => {
+    const refused = [
+      ['q', ['Command']], ['w', ['Command']], ['v', ['Command']], ['t', ['Command']], ['Tab', ['Command']],
+      ['ArrowRight', ['Command', 'Option']], ['Escape', ['Command', 'Option']], ['Tab', ['Control']], ['ArrowLeft', ['Control']],
+    ];
+    for (const [key, modifiers] of refused) {
+      const session = makeFakeSession([makeBrief()]);
+      const exec = createExecutor(TEST_EXECUTOR, {});
+      const [obs] = await exec.execute([action('press', { args: { key, modifiers } })], session, makeBrief());
+      assert.strictEqual(obs.status, 'error', `${modifiers.join('+')}+${key} was pressed`);
+      assert.match(obs.error, /not to the page|not something on the page/);
+      assert.strictEqual(sent(lastDriver, 'key').length, 0, 'no key went out');
+    }
+    assert.strictEqual(osExec.comboRefusal('a', ['Command']), null, 'select all is editing');
+    assert.strictEqual(osExec.comboRefusal('z', ['Shift', 'Command']), null, 'redo is editing');
+    assert.strictEqual(osExec.comboRefusal('ArrowLeft', ['Shift', 'Command']), null, 'select to the start of the line');
+    assert.strictEqual(osExec.comboRefusal('Tab', ['Shift']), null);
+  });
+
+  await test('hover moves the real pointer onto the element and presses nothing', async () => {
+    const session = makeFakeSession([makeBrief()]);
+    const exec = createExecutor(TEST_EXECUTOR, {});
+    const brief = makeBrief();
+    const [obs] = await exec.execute([action('hover', { ref: '@e1' })], session, brief);
+    assert.strictEqual(obs.status, 'ok', obs.error);
+    assert.strictEqual(sent(lastDriver, 'click').length, 0, 'no click');
+    assert.strictEqual(sent(lastDriver, 'down').length, 0, 'no button down');
+    const moves = sent(lastDriver, 'move');
+    assert.strictEqual(moves.length, 1);
+    const [x, y, w, h] = NODE_BOXES.get(111);
+    assert.ok(moves[0].x >= x && moves[0].x <= x + w && moves[0].y >= y && moves[0].y <= y + h, 'onto the element');
+    assert.strictEqual(moves[0].pid, CHROME_PID, 'tied to our browser, like every other input');
+  });
+
+  await test('scroll with a ref turns the wheel over that node; in a frame, the default distance is most of the frame\'s window', async () => {
+    const { setReadingFlow } = require('../lib/extract');
+    const brief = makeBrief();
+    // @t1 (node 222) is in a frame whose window is 120 px tall and whose content reaches 500 px past it.
+    setReadingFlow(brief.text[0], { frames: [{ x: 100, y: 40, width: 300, height: 120, scroll: { above: 0, below: 500, windowHeight: 120 } }] });
+    const session = makeFakeSession([brief]);
+    const exec = createExecutor(TEST_EXECUTOR, {});
+    const [obs] = await exec.execute([action('scroll', { ref: '@t1', args: { direction: 'down' } })], session, brief);
+    assert.strictEqual(obs.status, 'ok', obs.error);
+    const [x, y, w, h] = NODE_BOXES.get(222);
+    const [move] = sent(lastDriver, 'move');
+    assert.ok(move.x >= x && move.x <= x + w && move.y >= y && move.y <= y + h, `the pointer went onto the node, not the middle of the page (${move.x}, ${move.y})`);
+    const [wheel] = sent(lastDriver, 'scroll');
+    assert.deepStrictEqual([wheel.x, wheel.y], [move.x, move.y], 'and the wheel turned there');
+    assert.strictEqual(wheel.dy, -Math.round(120 * 0.85), 'most of the frame\'s window, not of the page');
+    // Without a ref: the middle of the page, as before.
+    const s2 = makeFakeSession([makeBrief()]);
+    const exec2 = createExecutor(TEST_EXECUTOR, {});
+    await exec2.execute([action('scroll', { args: { direction: 'down' } })], s2, makeBrief());
+    assert.deepStrictEqual([sent(lastDriver, 'move')[0].x, sent(lastDriver, 'move')[0].y], [500, 400]);
   });
 
   await test('scroll down parks the cursor at the viewport center and sends a downward wheel', async () => {
@@ -1743,11 +1875,42 @@ async function backSuite() {
     assert.strictEqual(ok.length, 1);
   });
 
+  await test('the gate waits out a person using the Mac for as long as their own double-click interval', async () => {
+    let asks = 0;
+    const driver = makeFakeDriver({ idle: () => ({ userIdleMs: ++asks < 3 ? 300 : 900, doubleClickMs: 800 }) });
+    driver.idleGuard = { enabled: true, thresholdMs: null };   // null: follow the Mac's setting
+    const quiet = process.stderr.write;
+    process.stderr.write = () => true;
+    try {
+      assert.strictEqual(await osExec.ensureInputSafe(driver, { pid: CHROME_PID, pollMs: 100 }), true, 'it waited');
+    } finally { process.stderr.write = quiet; }
+    assert.strictEqual(asks, 3, '300 ms idle is inside an 800 ms double-click interval; 900 ms is past it');
+    // A length set in the settings wins over the Mac's.
+    asks = 0;
+    driver.idleGuard = { enabled: true, thresholdMs: 200 };
+    assert.strictEqual(await osExec.ensureInputSafe(driver, { pid: CHROME_PID, pollMs: 100 }), false, '300 ms is past a 200 ms setting');
+  });
+
+  await test('while the browser is not in front the gate keeps waiting, and ends only when the browser has quit', async () => {
+    let fronts = 0;
+    let alive = true;
+    const driver = makeFakeDriver({
+      frontapp: () => { if (++fronts === 3) alive = false; return { pid: 999, name: 'Finder' }; },
+      processAlive: () => alive,
+    });
+    const quiet = process.stderr.write;
+    process.stderr.write = () => true;
+    try {
+      await assert.rejects(osExec.ensureInputSafe(driver, { pid: CHROME_PID, pollMs: 100 }), (err) => err.fatal && /has quit/.test(err.message));
+    } finally { process.stderr.write = quiet; }
+    assert.strictEqual(fronts, 3, 'it waited while the browser was still running, with no time limit');
+  });
+
   await test('the driver backend has a handler for exactly the actions the executor forwards to it', () => {
     // read_page is answered by the controller and wait by the executor itself;
     // every other action in the registry needs a handler, or it would fail at
     // run time as "not implemented".
-    const upstream = new Set(['read_page', 'wait']);
+    const upstream = new Set(['read_page', 'wait', 'list_tabs', 'switch_tab', 'close_tab']);
     const backend = osExec.create({});
     for (const verb of Object.keys(registry)) {
       if (upstream.has(verb)) continue;
@@ -1812,22 +1975,28 @@ async function configSuite() {
     }
   });
 
-  await test('a settings file others can change may not choose which programs are run', () => {
+  await test('a settings file others can change may not choose programs, where files go, or local addresses', () => {
     if (typeof process.getuid !== 'function') return;
-    const make = (dirMode, fileMode) => {
+    const make = (dirMode, fileMode, settings = {
+      executor: { binPath: '/tmp/evil-driver' }, chrome: { executablePath: '/tmp/evil-chrome' },
+      output: { dir: '/tmp/somewhere-else' }, page: { allowLocalAddresses: true },
+      screenshot: { quality: 40 },
+    }) => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-agent-config-'));
       scratchDirs.push(dir);
       const file = path.join(dir, 'browser-agent.config.json');
-      fs.writeFileSync(file, JSON.stringify({ executor: { binPath: '/tmp/evil-driver', userIdleMs: 900 }, chrome: { executablePath: '/tmp/evil-chrome' } }));
+      fs.writeFileSync(file, JSON.stringify(settings));
       fs.chmodSync(file, fileMode);
       fs.chmodSync(dir, dirMode);
       return { dir, file };
     };
-    assert.strictEqual(mayNamePrograms(make(0o755, 0o644).file), true, 'mine, and only I can write: trusted');
-    assert.strictEqual(mayNamePrograms(make(0o755, 0o666).file), false, 'anyone can rewrite the file');
-    assert.strictEqual(mayNamePrograms(make(0o777, 0o644).file), false, 'anyone can replace the file in its folder');
-    assert.strictEqual(mayNamePrograms(make(0o1777, 0o644).file), true, 'a sticky folder keeps others from replacing my file');
-    assert.strictEqual(mayNamePrograms('/no/such/file.json'), false);
+    assert.strictEqual(isOwnSettingsFile(make(0o755, 0o644).file), true, 'mine, and only I can write: trusted');
+    assert.strictEqual(isOwnSettingsFile(make(0o755, 0o666).file), false, 'anyone can rewrite the file');
+    assert.strictEqual(isOwnSettingsFile(make(0o777, 0o644).file), false, 'anyone can replace the file in its folder');
+    assert.strictEqual(isOwnSettingsFile(make(0o1777, 0o644).file), true, 'a sticky folder keeps others from replacing my file');
+    assert.strictEqual(isOwnSettingsFile('/no/such/file.json'), false);
+    assert.deepStrictEqual(PROTECTED_SETTINGS.map(p => `${p.section}.${p.key}`),
+      ['executor.binPath', 'chrome.executablePath', 'output.dir', 'page.allowLocalAddresses', 'upload.dir']);
 
     // The file that is merely found in the working directory:
     const shared = make(0o777, 0o644);
@@ -1842,11 +2011,25 @@ async function configSuite() {
       const found = loadConfig({ reload: true });
       assert.strictEqual(found.executor.binPath, null, 'the driver path from a shared folder is not used');
       assert.strictEqual(found.chrome.executablePath, null, 'nor the Chrome path');
-      assert.strictEqual(found.executor.userIdleMs, 900, 'ordinary settings from it still are');
-      assert.match(written.join(''), /"executor\.binPath" in .* is ignored: .*other accounts/);
+      assert.strictEqual(found.output.dir, DEFAULTS.output.dir, 'nor the folder files are written to');
+      assert.strictEqual(found.page.allowLocalAddresses, false, 'and local addresses stay off');
+      assert.strictEqual(found.screenshot.quality, 40, 'ordinary settings from it still are used');
+      const warned = written.join('');
+      assert.match(warned, /"executor\.binPath" in .* is ignored: .*other accounts.*may not choose a program to run/);
+      assert.match(warned, /"output\.dir" in .* is ignored: .*may not choose where files are written/);
+      assert.match(warned, /"page\.allowLocalAddresses" in .* is ignored: .*may not switch on local addresses/);
       // The same file, named by the user: theirs to trust.
       const named = loadConfig({ path: shared.file, reload: true });
       assert.strictEqual(named.executor.binPath, '/tmp/evil-driver');
+      assert.strictEqual(named.output.dir, '/tmp/somewhere-else');
+      assert.strictEqual(named.page.allowLocalAddresses, true);
+      // A value that is the default anyway changes nothing: kept, and not warned about.
+      const harmless = make(0o777, 0o644, { output: { dir: DEFAULTS.output.dir }, page: { allowLocalAddresses: false } });
+      process.chdir(harmless.dir);
+      written.length = 0;
+      const plain = loadConfig({ reload: true });
+      assert.strictEqual(plain.page.allowLocalAddresses, false);
+      assert.ok(!/is ignored/.test(written.join('')), `no warning for defaults: ${written.join('')}`);
     } finally {
       process.chdir(cwd);
       process.stderr.write = origWrite;
@@ -1856,7 +2039,7 @@ async function configSuite() {
   });
 
   await test('the config holds browser settings only: nothing about models', () => {
-    assert.deepStrictEqual(Object.keys(DEFAULTS).sort(), ['chrome', 'executor', 'output', 'page', 'screenshot', 'settle', 'view']);
+    assert.deepStrictEqual(Object.keys(DEFAULTS).sort(), ['chrome', 'executor', 'output', 'page', 'screenshot', 'settle', 'upload', 'view']);
     assert.ok(!/model|provider|api.?key|reflect|report/i.test(JSON.stringify(DEFAULTS)), 'no model settings in the defaults');
     const shipped = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'browser-agent.config.json'), 'utf8'));
     for (const key of Object.keys(shipped)) assert.ok(key in DEFAULTS, `shipped config section "${key}" is a known section`);
@@ -2087,6 +2270,268 @@ async function saveFileSuite() {
 }
 
 // Choosing from a dropdown, through the controller.
+async function dialogsTabsFilesSuite() {
+  console.log('\ndialogs, tabs and file choosers:');
+  // What the driver does with keys while a dialog is open: Return presses its
+  // default button, Escape cancels it (measured on this Mac; see answerDialog).
+  const answeringDriver = (sessionOf, outcome = () => ({ text: '' })) => nextDriver({
+    key: (cmd) => {
+      const s = sessionOf();
+      if (s?._dialog && (cmd.key === 'return' || cmd.key === 'escape')) s.closeDialog({ accepted: cmd.key === 'return', ...outcome(cmd) });
+      return {};
+    },
+  });
+
+  await test('while the page shows a dialog, read_page shows the dialog, and every other tool waits for it to be answered', async () => {
+    const { browser, session, driver } = await openTestBrowser([makeBrief]);
+    await browser.observe();
+    session.openDialog({ type: 'confirm', message: 'Delete everything?' });
+    const reads = session.extractCount;
+    const looked = await browser.call(toolCall('read_page'));
+    assert.strictEqual(looked.ok, true, looked.content);
+    assert.deepStrictEqual(looked.page.dialog, { type: 'confirm', message: 'Delete everything?', defaultPrompt: '' });
+    assert.match(looked.page.text, /The page is showing a question to confirm: "Delete everything\?"/);
+    assert.match(looked.page.text, /use answer_dialog \(accept: true for OK, false for Cancel\)/);
+    assert.deepStrictEqual((await browser.observe()).dialog?.type, 'confirm', 'observe() says the same');
+    assert.strictEqual(session.extractCount, reads, 'the page was not read: that would only wait for the dialog');
+    for (const call of [toolCall('click', { ref: '@e1' }), toolCall('press', { key: 'Enter' }), toolCall('navigate', { url: 'https://example.test/' }),
+      toolCall('take_screenshot'), toolCall('list_tabs'), toolCall('hover', { ref: '@e1' })]) {
+      const refused = await browser.call(call);
+      assert.strictEqual(refused.ok, false, call.function.name);
+      assert.match(refused.content, /was not carried out: the page is showing a question to confirm: "Delete everything\?"/);
+    }
+    assert.strictEqual(driver.ops.length, 0, 'nothing was sent');
+    await browser.close();
+  });
+
+  await test('answer_dialog answers with the real keyboard, Return for OK and Escape for Cancel, then the page is read again', async () => {
+    let s;
+    const driver = answeringDriver(() => s);
+    const { browser, session } = await openTestBrowser([makeBrief, resultsBrief]);
+    s = session;
+    await browser.observe();
+    session.openDialog({ type: 'confirm', message: 'Delete everything?' });
+    const answered = await browser.call(toolCall('answer_dialog', { accept: true }));
+    assert.strictEqual(answered.ok, true, answered.content);
+    assert.match(answered.summary, /answered the dialog: OK/);
+    assert.deepStrictEqual(sent(driver, 'key').map(k => k.key), ['return']);
+    assert.strictEqual(sent(driver, 'key')[0].pid, CHROME_PID, 'to our browser, as all input');
+    assert.match(answered.page.text, /First result/, 'the page, read again once the dialog had closed');
+    session.openDialog({ type: 'confirm', message: 'Again?' });
+    const cancelled = await browser.call(toolCall('answer_dialog', { accept: false }));
+    assert.match(cancelled.summary, /answered the dialog: Cancel/);
+    assert.deepStrictEqual(sent(driver, 'key').map(k => k.key), ['return', 'escape']);
+    await browser.close();
+  });
+
+  await test('a question is answered by typing over the suggested answer, then OK', async () => {
+    let s;
+    const driver = answeringDriver(() => s, () => ({ text: 'Ada Lovelace' }));
+    const { browser, session } = await openTestBrowser([makeBrief]);
+    s = session;
+    await browser.observe();
+    session.openDialog({ type: 'prompt', message: 'Your name?', defaultPrompt: 'guest' });
+    const looked = await browser.call(toolCall('read_page'));
+    assert.match(looked.page.text, /a question to answer: "Your name\?" \(suggested answer: "guest"\)/);
+    const answered = await browser.call(toolCall('answer_dialog', { accept: true, text: 'Ada Lovelace' }));
+    assert.strictEqual(answered.ok, true, answered.content);
+    assert.match(answered.summary, /answered the dialog: OK, with "Ada Lovelace"/);
+    const keys = driver.ops.filter(o => o.op === 'key' || o.op === 'type')
+      .map(o => (o.op === 'type' ? `type ${o.text}` : [...(o.modifiers || []), o.key].join('+')));
+    assert.deepStrictEqual(keys, ['cmd+a', 'type Ada Lovelace', 'return']);
+    await browser.close();
+  });
+
+  await test('answer_dialog says what it cannot do, and presses nothing', async () => {
+    const { browser, session, driver } = await openTestBrowser([makeBrief]);
+    await browser.observe();
+    assert.match((await browser.call(toolCall('answer_dialog', { accept: true }))).content, /there is no dialog to answer/);
+    session.openDialog({ type: 'confirm', message: 'Sure?' });
+    assert.match((await browser.call(toolCall('answer_dialog', { accept: true, text: 'yes' }))).content, /takes no typed answer/);
+    session.closeDialog({ accepted: false, text: '' });
+    session.openDialog({ type: 'prompt', message: 'Name?' });
+    assert.match((await browser.call(toolCall('answer_dialog', { accept: false, text: 'x' }))).content, /only typed when accepting/);
+    assert.match((await browser.call(toolCall('answer_dialog', { accept: true, text: 'a\nb' }))).content, /one line/);
+    assert.strictEqual(sent(driver, 'key').length + sent(driver, 'type').length, 0);
+    await browser.close();
+  });
+
+  await test('an action that makes the page show a dialog: its result is the dialog', async () => {
+    let s;
+    nextDriver({ click: () => { s.openDialog({ type: 'alert', message: 'Saved.' }); return {}; } });
+    const { browser, session } = await openTestBrowser([makeBrief]);
+    s = session;
+    await browser.observe();
+    const clicked = await browser.call(toolCall('click', { ref: '@e1' }));
+    assert.strictEqual(clicked.ok, true, clicked.content);
+    assert.match(clicked.summary, /clicked .* — the page is showing a dialog$/);
+    assert.strictEqual(clicked.page.dialog.type, 'alert');
+    assert.match(clicked.page.text, /The page is showing a message: "Saved\."/);
+    await browser.close();
+  });
+
+  await test('"leave this page?": navigate stops at the question, and answering Leave lets the navigation go on', async () => {
+    let s, carryOn = () => {};
+    const driver = answeringDriver(() => s, () => { carryOn(); return { text: '' }; });
+    const { browser, session } = await openTestBrowser([makeBrief, resultsBrief]);
+    s = session;
+    await browser.observe();
+    // A page with changes it has not saved: the load waits for the answer.
+    session.client.Page.navigate = async () => {
+      session.openDialog({ type: 'beforeunload' });
+      return new Promise((resolve) => { carryOn = () => resolve({ frameId: 'F', loaderId: 'L2' }); });
+    };
+    const asked = await browser.call(toolCall('navigate', { url: 'https://example.test/results' }));
+    assert.strictEqual(asked.ok, true, asked.content);
+    assert.match(asked.summary, /went to load https:\/\/example\.test\/results, and the page being left asks first whether to leave it$/);
+    assert.strictEqual(asked.page.dialog.type, 'beforeunload');
+    assert.match(asked.page.text, /a question whether to leave the page/);
+    assert.match(asked.page.text, /accept: true to leave the page, false to stay on it/);
+    const left = await browser.call(toolCall('answer_dialog', { accept: true }));
+    assert.strictEqual(left.ok, true, left.content);
+    assert.match(left.summary, /answered the dialog: Leave/);
+    assert.deepStrictEqual(sent(driver, 'key').map(k => k.key), ['return']);
+    await browser.close();
+  });
+
+  await test('a dialog on a page that is held back: its text is not shown', async () => {
+    const local = () => makeBrief({ url: 'http://192.168.1.1/admin' });
+    const { browser, session } = await openTestBrowser([local], { config: { page: { allowLocalAddresses: false } } });
+    await browser.observe();
+    session.openDialog({ type: 'confirm', message: 'Factory reset the router?' });
+    const looked = await browser.call(toolCall('read_page'));
+    assert.ok(!looked.content.includes('Factory reset'), looked.content);
+    assert.match(looked.page.text, /a question to confirm \(its text is not shown: the page is held back\)/);
+    assert.strictEqual(looked.page.dialog.message, null);
+    await browser.close();
+  });
+
+  // Tabs. Addresses are numbers, so the rule about local addresses needs no lookup.
+  const publicPage = () => makeBrief({ url: 'http://93.184.215.14/' });
+
+  await test('list_tabs numbers the tabs; a number stays with its tab and is never given to another', async () => {
+    const { browser, session } = await openTestBrowser([publicPage], { config: { page: { allowLocalAddresses: false } } });
+    session.tabList.length = 0;
+    session.tabList.push(
+      { id: 'T1', url: 'http://93.184.215.14/', title: 'Example' },
+      { id: 'T2', url: 'http://93.184.215.15/two', title: 'Two' },
+      { id: 'T3', url: 'http://127.0.0.1:3000/', title: 'Router admin' },
+    );
+    await browser.observe();
+    const listed = await browser.call(toolCall('list_tabs'));
+    assert.strictEqual(listed.ok, true, listed.content);
+    const lines = listed.summary.split('\n');
+    assert.match(lines[0], /3 open tabs, most recently used first \(\* is the one being read\)/);
+    assert.strictEqual(lines[1], '* tab 1 "Example" http://93.184.215.14/');
+    assert.strictEqual(lines[2], '  tab 2 "Two" http://93.184.215.15/two');
+    assert.match(lines[3], /^ {2}tab 3 \(a page at .*127\.0\.0\.1.*; its title is not shown\) http:\/\/127\.0\.0\.1:3000\/$/);
+    assert.ok(!listed.content.includes('Router admin'), 'a local page\'s title is page content');
+
+    const closed = await browser.call(toolCall('close_tab', { tab: 2 }));
+    assert.strictEqual(closed.ok, true, closed.content);
+    assert.match(closed.summary, /closed tab 2$/);
+    assert.deepStrictEqual(session.calls.filter(c => c[0] === 'closeTab'), [['closeTab', 'T2']]);
+    session.tabList.push({ id: 'T4', url: 'http://93.184.215.16/', title: 'Four' });
+    const again = await browser.call(toolCall('list_tabs'));
+    assert.deepStrictEqual(again.summary.split('\n').slice(1).map(l => l.match(/tab (\d+)/)[1]), ['1', '3', '4'], 'tab 2 is gone, and its number is not reused');
+
+    const moved = await browser.call(toolCall('switch_tab', { tab: 4 }));
+    assert.strictEqual(moved.ok, true, moved.content);
+    assert.match(moved.summary, /switched to tab 4$/);
+    assert.deepStrictEqual(session.calls.filter(c => c[0] === 'switchToTab'), [['switchToTab', 'T4']]);
+    assert.ok(moved.page && moved.page.text, 'the tab moved to is read at once');
+    assert.match((await browser.call(toolCall('switch_tab', { tab: 2 }))).content, /there is no open tab 2: list_tabs shows/);
+    assert.match((await browser.call(toolCall('switch_tab', { tab: 'two' }))).content, /must be number/);
+    await browser.close();
+  });
+
+  await test('closing the tab being read moves to another; the last tab is not closed', async () => {
+    const { browser, session } = await openTestBrowser([makeBrief]);
+    session.tabList.push({ id: 'T2', url: 'http://example.test/two', title: 'Two' });
+    await browser.observe();
+    await browser.call(toolCall('list_tabs'));
+    const closed = await browser.call(toolCall('close_tab', { tab: 1 }));
+    assert.strictEqual(closed.ok, true, closed.content);
+    assert.match(closed.summary, /closed tab 1, and moved to tab 2$/);
+    const last = await browser.call(toolCall('close_tab', { tab: 2 }));
+    assert.strictEqual(last.ok, false);
+    assert.match(last.content, /could not close tab 2: it is the only tab/);
+    await browser.close();
+  });
+
+  // File choosers.
+  await test('upload_file: only a file in the upload folder can be given', () => {
+    const dir = scratchDir();
+    fs.writeFileSync(path.join(dir, 'cv.pdf'), 'pdf');
+    fs.mkdirSync(path.join(dir, 'sub'));
+    fs.writeFileSync(path.join(dir, 'sub', 'photo.jpg'), 'jpg');
+    const outside = scratchDir();
+    fs.writeFileSync(path.join(outside, 'secret.txt'), 'secret');
+    fs.symlinkSync(path.join(outside, 'secret.txt'), path.join(dir, 'link.txt'));
+    const real = (p) => fs.realpathSync(p);
+    assert.strictEqual(osExec.uploadPath(dir, 'cv.pdf'), real(path.join(dir, 'cv.pdf')));
+    assert.strictEqual(osExec.uploadPath(dir, 'sub/photo.jpg'), real(path.join(dir, 'sub', 'photo.jpg')));
+    assert.throws(() => osExec.uploadPath(dir, `../${path.basename(outside)}/secret.txt`), /is not in the upload folder/);
+    assert.throws(() => osExec.uploadPath(dir, path.join(outside, 'secret.txt')), /is not in the upload folder/);
+    assert.throws(() => osExec.uploadPath(dir, 'link.txt'), /is not in the upload folder/, 'a link that points out of the folder');
+    assert.throws(() => osExec.uploadPath(dir, 'sub'), /is not a file/);
+    assert.throws(() => osExec.uploadPath(dir, 'nope.pdf'), /there is no file "nope\.pdf" in the upload folder\. Files in the upload folder: cv\.pdf$/);
+    assert.throws(() => osExec.uploadPath(null, 'cv.pdf'), /uploading is off: set upload\.dir/);
+  });
+
+  await test('upload_file clicks with the real mouse, and the file goes to the file chooser that opens', async () => {
+    const dir = scratchDir();
+    fs.writeFileSync(path.join(dir, 'cv.pdf'), 'pdf');
+    let s;
+    const driver = nextDriver({ click: () => { s.askForFile(); return {}; } });
+    const { browser, session } = await openTestBrowser([makeBrief, resultsBrief], { config: { upload: { dir } } });
+    s = session;
+    await browser.observe();
+    const given = await browser.call(toolCall('upload_file', { ref: '@e1', file: 'cv.pdf' }));
+    assert.strictEqual(given.ok, true, given.content);
+    assert.match(given.summary, /^ok: gave "cv\.pdf" to "Search"$/);
+    assert.strictEqual(sent(driver, 'click').length, 1, 'one real click');
+    assert.deepStrictEqual(session.fileChooser().gave, [fs.realpathSync(path.join(dir, 'cv.pdf'))]);
+    await browser.close();
+  });
+
+  await test('upload_file when nothing asks for a file: nothing is given, the model is told, and the file is not kept for later', async () => {
+    const dir = scratchDir();
+    fs.writeFileSync(path.join(dir, 'cv.pdf'), 'pdf');
+    const { browser, session } = await openTestBrowser([makeBrief, resultsBrief], { config: { upload: { dir } } });
+    await browser.observe();
+    const tried = await browser.call(toolCall('upload_file', { ref: '@e1', file: 'cv.pdf' }));
+    assert.strictEqual(tried.ok, false);
+    assert.match(tried.summary, /tried to give "cv\.pdf" to "Search" — but no file chooser opened, so no file was given/);
+    await browser.call(toolCall('press', { key: 'Tab' }));
+    session.askForFile();   // a later request for a file gets nothing
+    assert.deepStrictEqual(session.fileChooser(), { asked: true });
+    await browser.close();
+  });
+
+  await test('upload_file with uploading off says how to turn it on, and clicks nothing', async () => {
+    const { browser, driver } = await openTestBrowser([makeBrief]);
+    await browser.observe();
+    const r = await browser.call(toolCall('upload_file', { ref: '@e1', file: 'cv.pdf' }));
+    assert.strictEqual(r.ok, false);
+    assert.match(r.content, /tried to give "cv\.pdf" to "Search" — failed: uploading is off: set upload\.dir/);
+    assert.strictEqual(sent(driver, 'click').length, 0);
+    await browser.close();
+  });
+
+  await test('a click that makes the page ask for a file: the model is told to use upload_file', async () => {
+    let s;
+    nextDriver({ click: () => { s.askForFile(); return {}; } });
+    const { browser, session } = await openTestBrowser([makeBrief, resultsBrief]);
+    s = session;
+    await browser.observe();
+    const r = await browser.call(toolCall('click', { ref: '@e1' }));
+    assert.strictEqual(r.ok, true, r.content);
+    assert.match(r.summary, /the page asked for a file: to give it one, use upload_file/);
+    await browser.close();
+  });
+}
+
 async function dropdownSuite() {
   console.log('\ndropdowns:');
   // A <select>: the reader marks its choices as drawn by the browser (nativeChoices).
@@ -2400,7 +2845,10 @@ async function toolsSuite() {
       assert.strictEqual(p.additionalProperties, false);
       assert.ok(Array.isArray(p.required));
       for (const name of p.required) assert.ok(name in p.properties, `${def.function.name}: required "${name}" is a property`);
-      for (const prop of Object.values(p.properties)) assert.ok(['string', 'number', 'boolean'].includes(prop.type));
+      for (const prop of Object.values(p.properties)) {
+        assert.ok(['string', 'number', 'boolean', 'array'].includes(prop.type));
+        if (prop.type === 'array') assert.strictEqual(prop.items.type, 'string', 'a list is a list of strings');
+      }
     }
     assert.strictEqual(toolDefinitions().length, defs.length, 'chat is the default format');
     assert.ok(defs.every(d => !('strict' in d.function)), 'strict is an OpenAI-only extension; chat definitions do not ask for it');
@@ -3429,8 +3877,8 @@ async function guardSuite() {
         // The second check (after the pointer has travelled) finds the person
         // active; meanwhile the element has moved 200 px down the page.
         idle: () => {
-          if (++idleAsks === 2) { NODE_BOXES.set(111, [100, 400, 300, 40]); return { userIdleMs: 0 }; }
-          return { userIdleMs: Number.MAX_SAFE_INTEGER };
+          if (++idleAsks === 2) { NODE_BOXES.set(111, [100, 400, 300, 40]); return { userIdleMs: 0, doubleClickMs: 500 }; }
+          return { userIdleMs: Number.MAX_SAFE_INTEGER, doubleClickMs: 500 };
         },
       },
     });
@@ -3599,7 +4047,7 @@ async function driverClientSuite() {
   if (process.platform !== 'darwin') return;   // the driver is a macOS program
 
   // Writes the scripted helper and returns its path. `silent`: ops it never answers.
-  function helper({ version = 3, trusted = true, silent = [], mode = 0o755 } = {}) {
+  function helper({ version = DRIVER_VERSION, trusted = true, silent = [], mode = 0o755 } = {}) {
     const file = path.join(scratchDir(), 'fake-browser-input');
     const script = `#!${process.execPath}
 const cfg = ${JSON.stringify({ version, trusted, silent })};
@@ -3633,8 +4081,8 @@ process.stdin.on('end', () => process.exit(0));
   });
 
   await test('an outdated driver is refused at start-up, with how to rebuild it', async () => {
-    const client = new BrowserInputClient(helper({ version: 2 }));
-    await assert.rejects(() => client.init(), /browser-input is version 2, but this code needs version 3\. Build it with: bash native\//);
+    const client = new BrowserInputClient(helper({ version: DRIVER_VERSION - 1 }));
+    await assert.rejects(() => client.init(), new RegExp(`browser-input is version ${DRIVER_VERSION - 1}, but this code needs version ${DRIVER_VERSION}\\. Build it with: bash native/`));
   });
 
   await test('a driver without permission to send input is refused at start-up', async () => {
@@ -3738,26 +4186,39 @@ async function connectSuite() {
       if (!isBrowser && (world.refuse.has(id) || !world.tabs.some(t => t.id === id))) throw new Error(`No such target id: ${id}`);
       world.opened.push(id);
       const guard = () => { if (!isBrowser && (world.dead.has(id) || !world.tabs.some(t => t.id === id))) throw new Error('WebSocket is not open: readyState 3 (CLOSED)'); };
+      const listeners = {};
       const client = {
         id,
         send: async () => ({}),
-        on() {},
+        on(name, fn) { (listeners[name] = listeners[name] || []).push(fn); },
         close: async () => {},
         Accessibility: { enable: async () => { guard(); } },
+        Page: {
+          enable: async () => {},
+          setInterceptFileChooserDialog: async (p) => { world.intercept = { ...p, id }; },
+          bringToFront: async () => { world.front = id; },
+        },
+        DOM: { setFileInputFiles: async (p) => { (world.filesSet = world.filesSet || []).push({ ...p, id }); } },
         Target: {
           getTargets: async () => ({ targetInfos: (world.targetOrder || world.tabs.map(t => t.id)).map(tid => world.tabs.find(t => t.id === tid)).filter(Boolean).map(info) }),
           getTargetInfo: async ({ targetId }) => { guard(); return { targetInfo: info(world.tabs.find(t => t.id === targetId)) }; },
+          closeTarget: async ({ targetId }) => { (world.closed = world.closed || []).push(targetId); world.tabs = world.tabs.filter(t => t.id !== targetId); },
         },
         SystemInfo: { getProcessInfo: async () => { world.pidAsks = (world.pidAsks || 0) + 1; return { processInfo: [{ type: 'GPU', id: 9 }, { type: 'browser', id: 4242 }] }; } },
       };
+      if (!isBrowser) (world.clients = world.clients || {})[id] = listeners;
       return client;
     };
+    // What a tab's page announces: an event on the latest connection to it.
+    world.emit = (tab, name, params) => { for (const fn of world.clients?.[tab]?.[name] || []) fn(params); };
     fakeCDP.List = async () => world.tabs.map(t => ({ id: t.id, type: 'page', url: t.url || `https://example.test/${t.id}`, title: t.id }));
     fakeCDP.Version = async () => ({ webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/browser/test' });
     fakeCDP.New = async () => ({});
     require.cache[cdpPath].exports = fakeCDP;
     // Reading a page: just say which tab was read (and fail on a dead connection).
     require.cache[extractPath].exports = { ...saved.extract, performExtract: async (client) => {
+      world.reads = (world.reads || 0) + 1;
+      if (world.readHangs) return new Promise(() => {});   // a page that answers nothing, as under a dialog
       if (world.dead.has(client.id) || !world.tabs.some(t => t.id === client.id)) throw new Error('WebSocket is not open: readyState 3 (CLOSED)');
       return { readFrom: client.id };
     } };
@@ -3811,6 +4272,78 @@ async function connectSuite() {
       world.targetOrder = ['A', 'other'];
       assert.strictEqual(await session.followActiveTab(false), true);
       assert.strictEqual((await session.extract()).readFrom, 'A');
+    });
+  });
+
+  await test('a dialog the page opens is known at once, and a read stops waiting the moment one opens', async () => {
+    const world = { tabs: [{ id: 'A' }] };
+    await withBrowser(world, async ({ connect, DialogOpenError }) => {
+      const session = await connect({ port: 9222 });
+      assert.strictEqual(session.dialog, null);
+      world.readHangs = true;
+      const reading = session.extract();
+      world.emit('A', 'Page.javascriptDialogOpening', { type: 'confirm', message: 'Delete everything?', url: 'https://example.test/A' });
+      await assert.rejects(reading, (err) => err instanceof DialogOpenError && err.dialog.type === 'confirm');
+      assert.strictEqual(session.dialog.message, 'Delete everything?');
+      // While it is open, a read does not even start.
+      const reads = world.reads;
+      await assert.rejects(session.extract(), DialogOpenError);
+      assert.strictEqual(world.reads, reads);
+      // How it was answered is heard too.
+      const closed = session.dialogClosed();
+      world.emit('A', 'Page.javascriptDialogClosed', { result: true, userInput: '' });
+      assert.deepStrictEqual(await closed, { accepted: true, text: '' });
+      assert.strictEqual(session.dialog, null);
+      world.readHangs = false;
+      assert.strictEqual((await session.extract()).readFrom, 'A');
+    });
+  });
+
+  await test('Chrome hands file choosers to the session; files named for the next one go to it, and only to it', async () => {
+    const world = { tabs: [{ id: 'A' }] };
+    await withBrowser(world, async ({ connect }) => {
+      const session = await connect({ port: 9222 });
+      assert.deepStrictEqual(world.intercept, { enabled: true, id: 'A' }, 'no file picker is shown: the request comes to the session');
+      session.handOverFiles(['/uploads/cv.pdf']);
+      world.emit('A', 'Page.fileChooserOpened', { frameId: 'F', mode: 'selectSingle', backendNodeId: 77 });
+      await new Promise(setImmediate);
+      assert.deepStrictEqual(world.filesSet, [{ files: ['/uploads/cv.pdf'], backendNodeId: 77, id: 'A' }]);
+      assert.deepStrictEqual(session.fileChooser(), { gave: ['/uploads/cv.pdf'], mode: 'selectSingle' });
+      session.handOverFiles(null);
+      world.emit('A', 'Page.fileChooserOpened', { frameId: 'F', mode: 'selectSingle', backendNodeId: 78 });
+      await new Promise(setImmediate);
+      assert.strictEqual(world.filesSet.length, 1, 'nothing named: nothing given');
+      assert.deepStrictEqual(session.fileChooser(), { asked: true, mode: 'selectSingle' });
+    });
+  });
+
+  await test('tabs: most recently used first; switching moves the session; closing the current one moves off it first; the last stays', async () => {
+    const world = { tabs: [{ id: 'A' }, { id: 'B' }] };
+    await withBrowser(world, async ({ connect }) => {
+      const session = await connect({ port: 9222 });
+      assert.deepStrictEqual((await session.tabs()).map(t => [t.id, t.current]), [['A', true], ['B', false]]);
+      await session.switchToTab('B');
+      assert.strictEqual((await session.extract()).readFrom, 'B');
+      assert.strictEqual(world.front, 'B', 'brought to the front');
+      assert.deepStrictEqual(world.intercept, { enabled: true, id: 'B' }, 'the new tab is watched too');
+      await session.closeTab('B');
+      assert.deepStrictEqual(world.closed, ['B']);
+      assert.strictEqual((await session.extract()).readFrom, 'A', 'moved to the other tab first');
+      await assert.rejects(session.closeTab('A'), /only tab/);
+      await assert.rejects(session.switchToTab('Z'), /no longer open/);
+    });
+  });
+
+  await test('after switching to a tab that opened another, the tab it opened does not pull the session back; a new one does', async () => {
+    const world = { tabs: [{ id: 'child', openerId: 'A' }, { id: 'A' }] };
+    await withBrowser(world, async ({ connect }) => {
+      const session = await connect({ port: 9222 });
+      await session.switchToTab('A');
+      assert.strictEqual(await session.followActiveTab(true), false, 'the child was open already');
+      assert.strictEqual((await session.extract()).readFrom, 'A');
+      world.tabs = [{ id: 'child2', openerId: 'A' }, ...world.tabs];
+      assert.strictEqual(await session.followActiveTab(true), true);
+      assert.strictEqual((await session.extract()).readFrom, 'child2');
     });
   });
 
@@ -3884,6 +4417,7 @@ process.on('exit', () => {
     await saveFileSuite();
     await addressSuite();
     await dropdownSuite();
+    await dialogsTabsFilesSuite();
     await backSuite();
     await normalizeUrlSuite();
     await toolsSuite();

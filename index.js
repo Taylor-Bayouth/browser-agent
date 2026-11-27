@@ -1,7 +1,7 @@
 'use strict';
 
 const { launch, isRunning } = require('./lib/launch');
-const { connect, Session } = require('./lib/connect');
+const { connect, Session, DialogOpenError } = require('./lib/connect');
 const { openBrowser, Browser } = require('./lib/browser');
 const { toolDefinitions } = require('./lib/tools');
 const { ConfigError } = require('./lib/config');
@@ -34,6 +34,7 @@ module.exports = {
   // The classes behind openBrowser() and connect(), for instanceof and typing.
   Browser,
   Session,
+  DialogOpenError,    // what Session.extract() rejects with while the page shows a dialog
 
   ConfigError,
   // Loaded on first use: preflight carries interactive setup code.

@@ -65,7 +65,7 @@ import Carbon.HIToolbox
 //   3: frontapp is live and reports the pid; input ops take "pid" (the guard)
 //      and click/scroll take x/y; keys follow the keyboard layout; typed
 //      characters carry their own key codes; type reports how far it got.
-let DRIVER_VERSION = 3
+let DRIVER_VERSION = 4
 
 // ─── JSON I/O ────────────────────────────────────────────────────────────────
 
@@ -736,6 +736,15 @@ func postScroll(dx: Int32, dy: Int32) {
 // `stillSafe` is asked before every frame; when it returns a refusal the
 // gesture is closed properly (so the page is not left mid-gesture) and the
 // fraction already sent is returned with it.
+// A step of a scroll gesture, varied by up to jitterPx, but kept to the
+// direction of the whole gesture (`total`): no step on an axis the gesture does
+// not move along, and none that points back.
+func alongOnly(_ step: Double, total: Int32, jitterPx: Double) -> Double {
+    guard total != 0 else { return 0 }
+    let varied = step + Double.random(in: -jitterPx...jitterPx)
+    return total < 0 ? min(0, varied) : max(0, varied)
+}
+
 func postScrollGesture(dx: Int32, dy: Int32, durationMs: Double, jitterPx: Double,
                        stillSafe: () -> Refusal?) -> (done: Double, stopped: Refusal?) {
     let frameMs: Double = 16.0
@@ -773,8 +782,14 @@ func postScrollGesture(dx: Int32, dy: Int32, durationMs: Double, jitterPx: Doubl
         var dw2 = Double(dx) * (cur - prev)
         prev = cur
         if jitterPx > 0 {
-            dw1 += Double.random(in: -jitterPx...jitterPx)
-            dw2 += Double.random(in: -jitterPx...jitterPx)
+            // Each step's size varies a little, as a hand's does — but only
+            // along the way the gesture goes, and never back. A step that
+            // pointed elsewhere (sideways, or the other way) makes Chrome give
+            // the whole gesture to another scroller: measured, a frame at its
+            // top then did not scroll half the time, because a first step that
+            // pointed up went to the page around it.
+            dw1 = alongOnly(dw1, total: dy, jitterPx: jitterPx)
+            dw2 = alongOnly(dw2, total: dx, jitterPx: jitterPx)
         }
         make(2, Int32(dw1.rounded()), Int32(dw2.rounded()))?.post(tap: .cghidEventTap)
         markSelfInput()
@@ -993,6 +1008,11 @@ func handle(_ cmd: [String: Any]) {
             "userIdleMs": userActive ? toMs(sysIdle) : 86_400_000,
             "sysIdleMs": toMs(sysIdle),
             "selfIdleMs": toMs(selfIdle),
+            // The longest pause the Mac itself counts as one action (two clicks
+            // closer than this are a double-click): the person's own setting,
+            // in System Settings. The executor waits this long after the last
+            // human input before it carries on. (Version 4.)
+            "doubleClickMs": Int((NSEvent.doubleClickInterval * 1000).rounded()),
         ])
 
     default:

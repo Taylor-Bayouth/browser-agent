@@ -38,6 +38,16 @@ function macSuite() {
     assert.deepStrictEqual(ask({ id: '1', op: 'version' })[0].data, { version: DRIVER_VERSION });
   });
 
+  test('idle reports the Mac\'s double-click interval, the person\'s own setting', () => {
+    const { doubleClickMs } = ask({ id: '1', op: 'idle' })[0].data;
+    assert.ok(Number.isInteger(doubleClickMs) && doubleClickMs > 0, `doubleClickMs = ${doubleClickMs}`);
+    // When the slider in System Settings has been moved, the setting is stored
+    // here, in seconds; untouched, the Mac uses its own default (not stored).
+    let stored = null;
+    try { stored = Number(execFileSync('defaults', ['read', '-g', 'com.apple.mouse.doubleClickThreshold'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })); } catch {}
+    if (Number.isFinite(stored)) assert.strictEqual(doubleClickMs, Math.round(stored * 1000));
+  });
+
   test('frontapp agrees with macOS about which process is in front', () => {
     const asn = execFileSync('lsappinfo', ['front'], { encoding: 'utf8' }).trim();
     const pid = Number((execFileSync('lsappinfo', ['info', asn], { encoding: 'utf8' }).match(/\bpid = (\d+)/) || [])[1]);

@@ -327,6 +327,25 @@ export declare class Session {
   currentAddress(): Promise<string>;
   /** Re-pin to the tab the last action landed on. Resolves true if it switched. */
   followActiveTab(allowFresh?: boolean): Promise<boolean>;
+  /**
+   * The JavaScript dialog the page is showing, or null. While one is open the
+   * page answers nothing, so extract() rejects with a DialogOpenError.
+   */
+  readonly dialog: { type: string; message: string; defaultPrompt: string; url: string | null } | null;
+  /** Wait for a promise, but not past the moment the page opens a dialog. */
+  untilDialog<T>(work: Promise<T>): Promise<{ value: T } | { dialog: NonNullable<Session['dialog']> }>;
+  /** How the open dialog was answered, once it has closed (call before answering). */
+  dialogClosed(limitMs?: number): Promise<{ accepted: boolean; text: string } | null>;
+  /** Give these files to the next file chooser the page asks for; null takes them back. */
+  handOverFiles(files: string[] | null): void;
+  /** What became of the last file chooser since handOverFiles was called, or null. */
+  fileChooser(): { gave?: string[]; asked?: true; error?: string; mode?: string } | null;
+  /** The open tabs, most recently used first. */
+  tabs(): Promise<Array<{ id: string; url: string; title: string; current: boolean }>>;
+  /** Read and act on another tab from now on, and bring it to the front. */
+  switchToTab(id: string): Promise<void>;
+  /** Close a tab (moving off it first when it is the current one); the last tab is not closed. */
+  closeTab(id: string): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -368,14 +387,18 @@ export interface ExecutorOptions {
   binPath?: string | null;
   /** Pause input while the human uses mouse/keyboard. Default: true. */
   pauseOnUserInput?: boolean;
-  /** Resume input only after the human is idle this long. Default: 600. */
-  userIdleMs?: number;
+  /**
+   * Resume input only after the human is idle this long (ms). Default: null —
+   * the Mac's double-click interval, the person's own setting.
+   */
+  userIdleMs?: number | null;
   /** Foreground the agent Chrome at start. Default: true. */
   raiseChromeOnStart?: boolean;
   /**
-   * Stop with a fatal error if input cannot reach the browser for this long
-   * (ms): it is not the frontmost app, or its window is covered where the
-   * input is aimed. 0 waits forever. Default: 300000.
+   * While input cannot reach the browser (it is not the frontmost app, or its
+   * window is covered where the input is aimed), wait this long (ms) at most
+   * before a fatal error. Default: 0 — wait for as long as it takes; the run
+   * ends only when the browser has quit.
    */
   frontmostTimeoutMs?: number;
   /** Humanlike motion / timing knobs. */
@@ -414,6 +437,8 @@ export interface Config {
   executor?: ExecutorOptions;
   screenshot?: { format?: 'jpeg' | 'png'; quality?: number; croppedQuality?: number };
   output?: { dir?: string };
+  /** The folder upload_file may give files from; null (the default) leaves uploading off. */
+  upload?: { dir?: string | null };
 }
 
 // ─── Browser control, in OpenAI's tool schema ────────────────────────────────
@@ -494,6 +519,14 @@ export interface PageView {
    * read_page are carried out.
    */
   blocked?: true;
+  /**
+   * Set while the page shows a JavaScript dialog: the page cannot be read, so
+   * `listing` is empty and `text` describes the dialog and how to answer it
+   * (answer_dialog). `type` is Chrome's: alert, confirm, prompt or
+   * beforeunload. `message` and `defaultPrompt` are null on a page that is held
+   * back.
+   */
+  dialog?: { type: 'alert' | 'confirm' | 'prompt' | 'beforeunload' | null; message: string | null; defaultPrompt: string | null };
 }
 
 export interface ToolResult<Answer extends ToolAnswer = ToolAnswer> {
@@ -568,6 +601,11 @@ export declare function toolDefinitions(format: 'responses'): ResponsesToolDefin
 
 /** Open a persistent CDP session on an already-running Chrome. Reuse for multiple extract() calls. */
 export declare function connect(opts?: ExtractOptions & LaunchOptions): Promise<Session>;
+
+/** What Session.extract() rejects with while the page shows a JavaScript dialog. */
+export declare class DialogOpenError extends Error {
+  readonly dialog: NonNullable<Session['dialog']>;
+}
 
 /** One-shot: connect, extract, disconnect. */
 export declare function extract(opts?: ExtractOptions & LaunchOptions): Promise<ExtractionResult>;

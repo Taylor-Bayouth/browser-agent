@@ -64,7 +64,7 @@ function buildPage(kids, opts = {}) {
   const frameQuads = {};   // backendNodeId of a frame's <html> → quad, or an Error
   const frameWindows = {}; // backendNodeId of an <iframe> → the quad of its inside
 
-  function buildDoc(rootKids, { frameId, url }) {
+  function buildDoc(rootKids, { frameId, url, htmlStyle = {} }) {
     const doc = {
       documentURL: intern(url), frameId: intern(frameId),
       nodes: { nodeName: [], nodeType: [], parentIndex: [], backendNodeId: [], attributes: [], contentDocumentIndex: { index: [], value: [] } },
@@ -95,7 +95,7 @@ function buildPage(kids, opts = {}) {
 
     const d = addDom('#document', -1, {}, null, null, 9);
     addDom('html', d.index, {}, null, null, 10);                        // the doctype: a node NAMED html
-    const html = addDom('HTML', d.index, {}, [0, 0, 1000, 3000], {});
+    const html = addDom('HTML', d.index, {}, [0, 0, 1000, 3000], htmlStyle);
     const rootAx = { nodeId: String(nextAx++), role: { value: 'RootWebArea' }, name: { value: 'page' }, childIds: [], backendDOMNodeId: d.backend, ignored: false };
     ax.push(rootAx);
 
@@ -128,7 +128,13 @@ function buildPage(kids, opts = {}) {
         ax.push(axNode);
       }
       if (n.frame) {
-        const child = buildDoc(n.frame.kids || [], { frameId: n.frame.id, url: n.frame.url || 'https://example.test/frame' });
+        const child = buildDoc(n.frame.kids || [], { frameId: n.frame.id, url: n.frame.url || 'https://example.test/frame', htmlStyle: n.frame.htmlStyle });
+        // How far the frame is scrolled, and how tall its content is (CSS px), as
+        // the snapshot reports them for every document.
+        if (n.frame.contentHeight != null) {
+          documents[child.docIndex].scrollOffsetY = n.frame.scrollY || 0;
+          documents[child.docIndex].contentHeight = n.frame.contentHeight;
+        }
         doc.nodes.contentDocumentIndex.index.push(dom.index);
         doc.nodes.contentDocumentIndex.value.push(child.docIndex);
         const [x, y] = n.frame.at;
@@ -185,7 +191,8 @@ function buildPage(kids, opts = {}) {
     Page: {
       getLayoutMetrics: async () => ({
         cssLayoutViewport: { clientWidth: viewport.width, clientHeight: viewport.height, pageX: viewport.scrollX, pageY: viewport.scrollY },
-        cssVisualViewport: { clientWidth: viewport.width, clientHeight: viewport.height, pageX: origin[0], pageY: origin[1], scale: 1, zoom: 1 },
+        // opts.visual: the size of the part on screen when the page is pinch-zoomed.
+        cssVisualViewport: { clientWidth: opts.visual?.[0] ?? viewport.width, clientHeight: opts.visual?.[1] ?? viewport.height, pageX: origin[0], pageY: origin[1], scale: opts.visual ? viewport.width / opts.visual[0] : 1, zoom: 1 },
         cssContentSize: { width: viewport.width, height: opts.contentHeight ?? 3000 },
       }),
     },
@@ -223,6 +230,15 @@ const field = (name, box, value, extra = {}) => ({
   // What is typed in a field is a text node inside it.
   kids: value ? [{ role: 'generic', name: '', kids: [textIn(extra.inner ?? value, box)] }] : [],
 });
+
+// A page with a frame whose text runs past its window, and a frame one pixel square.
+const FRAMES_MORE_PAGE = `<!doctype html><html><head><title>Frames</title></head><body style="font:16px sans-serif;margin:20px">
+<p>Above the frames</p>
+<iframe id="terms" src="/long-frame" style="display:block;width:320px;height:120px;border:1px solid #888"></iframe>
+<iframe id="tiny" src="/tiny" style="width:1px;height:1px;border:0"></iframe>
+<p>Below the frames</p>
+</body></html>`;
+const LONG_FRAME_PAGE = `<!doctype html><html><body style="font:14px sans-serif;margin:8px">${Array.from({ length: 20 }, (_, i) => `<p>Clause ${i + 1}</p>`).join('')}</body></html>`;
 
 // A page for the refs test: things that are added, relabelled and reused, a
 // frame, and enough height to scroll something out of the listing.
@@ -360,10 +376,10 @@ async function offlineSuite() {
 
   await test('text inside a link that the link\'s own name does not say is kept', async () => {
     const { lines } = await read([
-      { tag: 'A', role: 'link', name: 'Open profile', box: [10, 10, 200, 20], props: { focusable: true }, kids: [textIn('Taylor B.', [10, 10, 80, 20])] },
+      { tag: 'A', role: 'link', name: 'Open profile', box: [10, 10, 200, 20], props: { focusable: true }, kids: [textIn('Sam K.', [10, 10, 80, 20])] },
     ]);
     assert.strictEqual(lines.length, 2);
-    assert.match(lines[1], /^\[@t\d+\] "Taylor B\."$/);
+    assert.match(lines[1], /^\[@t\d+\] "Sam K\."$/);
   });
 
   await test('text hidden by a shortened name is not lost', async () => {
@@ -727,6 +743,49 @@ async function offlineSuite() {
     assert.deepStrictEqual(mute.brief.documents, ['', '']);
     assert.deepStrictEqual(documentTokens({ documents: [{ frameId: 'A' }], strings: [] }, new Map([['A', 'L']]), new Map([['A', 'L']])), ['A:L']);
     assert.deepStrictEqual(documentTokens({ documents: [{ frameId: 'A' }], strings: [] }, new Map([['A', 'L']]), null), ['']);
+  });
+
+  await test('a frame too small to show one line of its own text is not read (a frame one pixel square)', async () => {
+    const { brief, client } = await read([
+      button('Save', [20, 20, 80, 24]),
+      { tag: 'IFRAME', role: 'Iframe', name: '', box: [40, 100, 1, 1], frame: { id: 'TINY', at: [40, 100], kids: [button('Hidden pay', [0, 0, 80, 24])] } },
+      { tag: 'IFRAME', role: 'Iframe', name: '', box: [40, 200, 300, 6], frame: { id: 'STRIP', at: [40, 200], kids: [button('Strip pay', [0, 0, 80, 24])] } },
+    ]);
+    assert.ok(!brief.elements.some(e => /pay/.test(e.name)), JSON.stringify(brief.elements.map(e => e.name)));
+    assert.ok(!client.asked.includes('tree:TINY') && !client.asked.includes('tree:STRIP'), 'not even asked for what is in them');
+    assert.ok(brief.elements.some(e => e.name === 'Save'));
+  });
+
+  await test('a frame whose content reaches past its window says so after its lines, and which way', async () => {
+    const terms = (scrollY, extra = {}) => [
+      textIn('Before the frame', [20, 20, 200, 20]),
+      { tag: 'IFRAME', role: 'Iframe', name: '', box: [40, 100, 314, 120], frame: { id: 'TERMS', at: [40, 100 - scrollY], contentHeight: 900, scrollY, kids: [
+        textIn('Clause 1', [8, 8, 200, 18]), textIn('Clause 2', [8, 40, 200, 18]), textIn('Clause 9', [8, 300, 200, 18]),
+      ], ...extra } },
+      textIn('After the frame', [20, 400, 200, 20]),
+    ];
+    const strip = (lines) => lines.map(l => l.replace(/^\[@\w+\] /, ''));
+    const top = strip((await read(terms(0))).lines);
+    assert.deepStrictEqual(top.slice(0, 3), ['"Before the frame"', '"Clause 1"', '"Clause 2"']);
+    assert.ok(top.includes('(more of this frame below: scroll down with one of its refs)'), top.join('\n'));
+    assert.strictEqual(top[top.indexOf('(more of this frame below: scroll down with one of its refs)') + 1], '"After the frame"', 'right after the frame\'s own lines');
+    const middle = strip((await read(terms(300))).lines);
+    assert.ok(middle.includes('(more of this frame above and below: scroll with one of its refs)'), middle.join('\n'));
+    const end = strip((await read(terms(780))).lines);
+    assert.ok(end.includes('(more of this frame above: scroll up with one of its refs)'), end.join('\n'));
+    // A frame whose page cannot be scrolled has nothing more to offer.
+    const fixed = strip((await read(terms(0, { htmlStyle: { overflow: 'hidden' } }))).lines);
+    assert.ok(!fixed.some(l => l.startsWith('(more of this frame')), fixed.join('\n'));
+  });
+
+  await test('on a pinch-zoomed page, "on screen" is the zoomed-in part', async () => {
+    const { brief } = await read([
+      button('Left top', [100, 150, 80, 24]),
+      button('In the zoom', [600, 500, 80, 24]),
+    ], { viewport: { width: 1000, height: 700, scrollX: 0, scrollY: 100 }, screenOrigin: [400, 350], visual: [500, 350] });
+    assert.deepStrictEqual([brief.viewport.width, brief.viewport.height, brief.viewport.scrollX, brief.viewport.scrollY], [500, 350, 400, 350]);
+    assert.strictEqual(brief.elements.find(e => e.name === 'Left top').inViewport, false, 'on the page, but outside what the zoom shows');
+    assert.strictEqual(brief.elements.find(e => e.name === 'In the zoom').inViewport, true);
   });
 
   await test('a frame inside a frame is read too', async () => {
@@ -1216,6 +1275,9 @@ async function browserSuite() {
     if (req.url === '/inner') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(INNER_PAGE); }
     if (req.url === '/files') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(FILES_PAGE); }
     if (req.url === '/refs') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(REFS_PAGE); }
+    if (req.url === '/frames-more') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(FRAMES_MORE_PAGE); }
+    if (req.url === '/long-frame') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(LONG_FRAME_PAGE); }
+    if (req.url === '/tiny') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end('<!doctype html><body style="margin:0"><button>Tiny frame button</button></body>'); }
     res.writeHead(404); res.end();
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -1416,6 +1478,29 @@ async function browserSuite() {
       for (const ref of Object.keys(again.lookup)) assert.ok(!before.has(ref), `${ref} was used on the page before the reload`);
       assert.strictEqual(await documentStillOpen(session, again, refOf(again, 'button', 'Add row')), true);
       assert.notStrictEqual(again.briefHash, first.briefHash, 'a page loaded again counts as changed');
+    });
+
+    await test('frames: more past a frame\'s window is said after its lines; a frame one pixel square is not read; pinch-zoom shrinks what is on screen', async () => {
+      await session.client.Page.navigate({ url: `${origin}/frames-more` });
+      await new Promise(r => setTimeout(r, 900));
+      const listing = async () => reduce(await session.extract({ format: 'lean', inViewportOnly: true }), {}).listing;
+      const first = await listing();
+      assert.match(first, /"Clause 1"/);
+      assert.match(first, /\(more of this frame below: scroll down with one of its refs\)/);
+      assert.ok(!/Tiny frame button/.test(first), 'nothing from the frame one pixel square');
+      await session.client.Runtime.evaluate({ expression: 'document.getElementById("terms").contentWindow.scrollTo(0, 200)' });
+      await new Promise(r => setTimeout(r, 200));
+      assert.match(await listing(), /\(more of this frame above and below: scroll with one of its refs\)/);
+      const before = (await session.extract({ format: 'lean' })).viewport;
+      await session.client.Emulation.setPageScaleFactor({ pageScaleFactor: 2 });
+      try {
+        await new Promise(r => setTimeout(r, 300));
+        const zoomed = (await session.extract({ format: 'lean' })).viewport;
+        assert.strictEqual(Math.round(zoomed.width), Math.round(before.width / 2), 'pinched 2×: half as wide is on screen');
+        assert.strictEqual(Math.round(zoomed.height), Math.round(before.height / 2));
+      } finally {
+        await session.client.Emulation.setPageScaleFactor({ pageScaleFactor: 1 });
+      }
     });
 
     await test('the same page read twice gives the same listing', async () => {

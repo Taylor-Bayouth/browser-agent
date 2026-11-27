@@ -7,7 +7,7 @@ const fs = require('fs');
 const CDP = require('chrome-remote-interface');
 
 const { flattenProperties, isInViewport, isInPerceptionBand, isLeanVisible, isCursorClickable, isInvalid, popupKind, safeValue, bboxArr } = require('../lib/extract');
-const { connect, chooseTab } = require('../lib/connect');
+const { connect, chooseTab, DialogOpenError } = require('../lib/connect');
 const { startHiddenChrome } = require('./helpers/hidden-chrome');
 
 // ─── Test runner ──────────────────────────────────────────────────────────────
@@ -336,9 +336,11 @@ test('chooseTab: stays put when nothing changed', () => {
   // Serve fixture.html locally
   const fixturePath = path.resolve(__dirname, 'fixture.html');
   const html = fs.readFileSync(fixturePath, 'utf8');
+  // Pages a test adds (by path); everything else is the fixture.
+  const extraPages = new Map();
   const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html' });
-    res.end(html);
+    res.end(extraPages.get(req.url) ?? html);
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const { port: serverPort } = server.address();
@@ -656,6 +658,72 @@ test('chooseTab: stays put when nothing changed', () => {
         assert.ok(Math.abs((w / h) - (b.width / b.height)) < 0.1, 'crop preserved the canvas aspect ratio');
       } finally {
         await session.client.Emulation.clearDeviceMetricsOverride().catch(() => {});
+      }
+    });
+
+    // ── What Chrome draws over a page: dialogs and file choosers; and tabs ──
+    // Answered here with Chrome's own command (test-only): answering with the
+    // real keyboard is tested in test/input.test.js.
+    const event = (name) => new Promise(r => session.client.once(name, r));
+    // A page of the test's own, served from the local server (tabs on data:
+    // addresses are not ones the session works with).
+    const serve = (name, body) => {
+      extraPages.set(`/${name}`, `<!doctype html><html><head><meta charset="utf-8"><title>${name}</title></head><body>${body}</body></html>`);
+      return `${fixtureUrl}${name}`;
+    };
+
+    await testAsync('a dialog the page opens: the session knows it, a read gives way at once, and reads work again once it is answered', async () => {
+      await session.client.Page.navigate({ url: serve('dialog', '<p id="out">before</p><script>window.ask = () => setTimeout(() => { document.getElementById("out").textContent = "answer: " + confirm("Delete everything?"); }, 0);</script>') });
+      await new Promise(r => setTimeout(r, 300));
+      const opened = event('Page.javascriptDialogOpening');
+      await session.client.Runtime.evaluate({ expression: 'ask()' });
+      await opened;
+      assert.strictEqual(session.dialog?.type, 'confirm');
+      assert.strictEqual(session.dialog?.message, 'Delete everything?');
+      const started = Date.now();
+      await assert.rejects(session.extract({ format: 'lean' }), (err) => err instanceof DialogOpenError && err.dialog.type === 'confirm');
+      assert.ok(Date.now() - started < 1000, `the read gave way at once (${Date.now() - started} ms), instead of waiting for the page`);
+      const closed = session.dialogClosed();
+      await session.client.Page.handleJavaScriptDialog({ accept: true });
+      assert.deepStrictEqual(await closed, { accepted: true, text: '' });
+      assert.strictEqual(session.dialog, null);
+      const brief = await session.extract({ format: 'lean' });
+      assert.ok(brief.text.some(t => t.name === 'answer: true'), 'the page went on, and can be read again');
+    });
+
+    await testAsync('a file chooser: the page\'s request comes to the session, and the file named for it is given', async () => {
+      const file = path.join(fs.mkdtempSync(path.join(require('os').tmpdir(), 'browser-agent-upload-')), 'note.txt');
+      fs.writeFileSync(file, 'hello upload\n');
+      await session.client.Page.navigate({ url: serve('upload', '<input type="file" id="f"><p id="out">none</p><script>document.getElementById("f").onchange = (e) => { document.getElementById("out").textContent = [...e.target.files].map(x => x.name + ":" + x.size).join(",") + " trusted=" + e.isTrusted; };</script>') });
+      await new Promise(r => setTimeout(r, 300));
+      session.handOverFiles([file]);
+      const asked = event('Page.fileChooserOpened');
+      // (A test-only stand-in for the real click that opens it.)
+      await session.client.Runtime.evaluate({ expression: 'document.getElementById("f").click()', userGesture: true });
+      await asked;
+      await new Promise(r => setTimeout(r, 200));
+      assert.deepStrictEqual(session.fileChooser()?.gave, [file]);
+      const { result } = await session.client.Runtime.evaluate({ expression: 'document.getElementById("out").textContent' });
+      assert.strictEqual(result.value, 'note.txt:13 trusted=true', 'the page got the file, as from its own file picker');
+    });
+
+    await testAsync('tabs: a second tab is listed; the session can move to it, and close it again', async () => {
+      const before = await session.tabs();
+      const second = await CDP.New({ port: chromePort, url: serve('second', '<p>the second tab</p>') });
+      try {
+        await new Promise(r => setTimeout(r, 400));
+        const tabs = await session.tabs();
+        assert.strictEqual(tabs.length, before.length + 1);
+        assert.ok(tabs.some(t => t.id === second.id && !t.current), 'listed, and not the one being read');
+        const home = tabs.find(t => t.current).id;
+        await session.switchToTab(second.id);
+        const brief = await session.extract({ format: 'lean' });
+        assert.ok(brief.text.some(t => t.name === 'the second tab'), 'the session reads the tab it moved to');
+        await session.closeTab(second.id);
+        assert.ok(!(await session.tabs()).some(t => t.id === second.id), 'closed');
+        assert.strictEqual((await session.tabs()).find(t => t.current).id, home, 'and the session is back on a tab that is open');
+      } finally {
+        if ((await CDP.List({ port: chromePort })).some(t => t.id === second.id)) await CDP.Close({ port: chromePort, id: second.id });
       }
     });
 

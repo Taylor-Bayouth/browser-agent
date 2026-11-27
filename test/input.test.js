@@ -96,6 +96,42 @@ const FIXTURE = `<!doctype html>
   </script>
 </body></html>`;
 
+// A second page, for the tools that came with dialogs, tabs and files: a menu
+// that opens on hover, buttons that ask a question, two fields, a file field,
+// and a page that asks before it is left (window.guard).
+const TOOLS_PAGE = `<!doctype html>
+<html><head><meta charset="utf-8"><title>browser-agent tools test</title><style>
+  html, body { margin: 0; }
+  body { font: 16px/1.6 sans-serif; padding: 40px; }
+  #menu { display: inline-block; position: relative; padding: 8px 16px; border: 1px solid #888; }
+  #menu .items { display: none; position: absolute; left: 0; top: 100%; background: #fff; border: 1px solid #888; padding: 8px 16px; white-space: nowrap; }
+  #menu:hover .items { display: block; }
+  button, input { display: block; margin: 18px 0; font-size: 16px; }
+</style></head><body>
+  <div id="menu">Products<div class="items"><a href="#widgets" id="widgets">Widgets</a></div></div>
+  <button id="ask">Delete everything</button>
+  <button id="name">Change name</button>
+  <input id="first" aria-label="First field">
+  <input id="second" aria-label="Second field">
+  <input type="file" id="file" aria-label="Attachment">
+  <button id="pinch">Pinch target</button>
+  <iframe id="terms" style="display:block;width:320px;height:120px;border:1px solid #888"
+    srcdoc="<body style='font:14px sans-serif;margin:8px'>${Array.from({ length: 20 }, (_, i) => `<p>Clause ${i + 1}</p>`).join('')}</body>"></iframe>
+  <p id="out">nothing yet</p>
+  <script>
+    const log = window.__tools = { untrusted: 0 };
+    const seen = (e) => { if (!e.isTrusted) log.untrusted++; };
+    for (const type of ['mousemove', 'mousedown', 'click', 'keydown', 'change', 'input']) addEventListener(type, seen, true);
+    const out = (text) => { document.getElementById('out').textContent = text; };
+    document.getElementById('ask').onclick = () => out('confirm -> ' + confirm('Delete everything?'));
+    document.getElementById('name').onclick = () => out('prompt -> ' + JSON.stringify(prompt('Your name?', 'guest')));
+    document.getElementById('widgets').onclick = (e) => { e.preventDefault(); out('clicked Widgets'); };
+    document.getElementById('pinch').onclick = () => out('clicked the pinch target');
+    document.getElementById('file').onchange = (e) => out('file -> ' + [...e.target.files].map(f => f.name + ':' + f.size).join(','));
+    addEventListener('beforeunload', (e) => { if (window.guard) { e.preventDefault(); e.returnValue = ''; } });
+  </script>
+</body></html>`;
+
 const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 const act = (verb, ref, args = {}) => ({ kind: 'action', verb, ref, args });
 
@@ -200,7 +236,7 @@ const bboxOf = (node) => {
   const cfg = loadConfig();
   const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html' });
-    res.end(FIXTURE);
+    res.end(req.url.startsWith('/tools') ? TOOLS_PAGE : FIXTURE);
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const fixtureUrl = `http://127.0.0.1:${server.address().port}/`;
@@ -554,6 +590,165 @@ const bboxOf = (node) => {
       assert.strictEqual(st.log.untrusted, 0, 'the page saw untrusted events');
       assert.deepStrictEqual(cdpInputUsed, [], 'the CDP Input domain was used');
     });
+    // ── Dialogs, hover, key combinations, files and tabs, through the whole
+    // controller, on the tools page. ──
+    const toolsUrl = `${fixtureUrl}tools`;
+    const toolsState = async () => {
+      const { result } = await session.client.Runtime.evaluate({
+        expression: `JSON.stringify({ out: document.getElementById('out')?.textContent, active: document.activeElement?.id || null,
+          first: document.getElementById('first')?.value, untrusted: window.__tools?.untrusted, path: location.pathname })`,
+        returnByValue: true,
+      });
+      return JSON.parse(result.value);
+    };
+    await session.client.Page.navigate({ url: toolsUrl });
+    await until(toolsState, s => s.out === 'nothing yet', cfg.settle);
+    const uploads = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-agent-uploads-'));
+    fs.writeFileSync(path.join(uploads, 'note.txt'), 'hello upload\n');
+    const tools = await openBrowser({
+      session, preflight: false,
+      outputDir: fs.mkdtempSync(path.join(os.tmpdir(), 'browser-agent-input-')),
+      config: { page: { allowLocalAddresses: true }, upload: { dir: uploads } },
+    });
+    const use = (name, args = {}) => {
+      if (!oursInFront()) throw new Error('stopped: the browser-agent Chrome is no longer the frontmost app');
+      return tools.call({ id: `call_${name}`, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+    };
+    const refIn = (text, role, name) => {
+      const m = new RegExp(`\\[(@e\\d+)\\] ${role} "${name}"`).exec(text);
+      assert.ok(m, `${role} "${name}" is not in the listing:\n${text}`);
+      return m[1];
+    };
+    try {
+      await testAsync('dialogs: a real click opens a confirmation, and answer_dialog answers it with the real keyboard', async () => {
+        const page = await tools.observe();
+        const clicked = await use('click', { ref: refIn(page.text, 'button', 'Delete everything') });
+        assert.strictEqual(clicked.ok, true, clicked.content);
+        assert.strictEqual(clicked.page?.dialog?.type, 'confirm', clicked.content);
+        assert.match(clicked.page.text, /a question to confirm: "Delete everything\?"/);
+        const answered = await use('answer_dialog', { accept: false });
+        assert.strictEqual(answered.ok, true, answered.content);
+        assert.match(answered.summary, /answered the dialog: Cancel/);
+        assert.strictEqual((await toolsState()).out, 'confirm -> false');
+      });
+
+      await testAsync('dialogs: a question is answered with typed text, then OK', async () => {
+        const page = await tools.observe();
+        const clicked = await use('click', { ref: refIn(page.text, 'button', 'Change name') });
+        assert.strictEqual(clicked.page?.dialog?.type, 'prompt', clicked.content);
+        const answered = await use('answer_dialog', { accept: true, text: 'Ada Lovelace' });
+        assert.strictEqual(answered.ok, true, answered.content);
+        assert.match(answered.summary, /OK, with "Ada Lovelace"/);
+        assert.strictEqual((await toolsState()).out, 'prompt -> "Ada Lovelace"');
+      });
+
+      await testAsync('hover: the real pointer rests on a menu, the menu opens, and its item can then be clicked', async () => {
+        const page = await tools.observe();
+        assert.ok(!/link "Widgets"/.test(page.text), 'the menu is closed to begin with');
+        const hovered = await use('hover', { ref: page.text.match(/\[(@t\d+)\] "Products"/)?.[1] });
+        assert.strictEqual(hovered.ok, true, hovered.content);
+        const widgets = refIn(hovered.page.text, 'link', 'Widgets');
+        const clicked = await use('click', { ref: widgets });
+        assert.strictEqual(clicked.ok, true, clicked.content);
+        assert.strictEqual((await until(toolsState, s => s.out === 'clicked Widgets', cfg.settle)).out, 'clicked Widgets');
+      });
+
+      await testAsync('keys: Shift+Tab moves back a field; Command+a selects all; a command to Chrome is refused', async () => {
+        const page = await tools.observe();
+        assert.strictEqual((await use('type', { ref: refIn(page.text, 'textbox', 'First field'), text: 'one' })).ok, true);
+        assert.strictEqual((await use('type', { ref: refIn(page.text, 'textbox', 'Second field'), text: 'two' })).ok, true);
+        const back = await use('press', { key: 'Tab', modifiers: ['Shift'] });
+        assert.strictEqual(back.ok, true, back.content);
+        assert.strictEqual((await until(toolsState, s => s.active === 'first', cfg.settle)).active, 'first');
+        assert.strictEqual((await use('press', { key: 'a', modifiers: ['Command'] })).ok, true);
+        assert.strictEqual((await use('press', { key: 'Backspace' })).ok, true);
+        assert.strictEqual((await until(toolsState, s => s.first === '', cfg.settle)).first, '', 'select all, then delete, emptied the field');
+        const quit = await use('press', { key: 'q', modifiers: ['Command'] });
+        assert.strictEqual(quit.ok, false);
+        assert.match(quit.content, /not to the page/);
+        assert.ok(await session.browserPid(), 'Chrome is still running');
+      });
+
+      await testAsync('upload: a real click on a file field, and the file from the upload folder is given', async () => {
+        const page = await tools.observe();
+        const field = refIn(page.text, 'button', 'Attachment');
+        const given = await use('upload_file', { ref: field, file: 'note.txt' });
+        assert.strictEqual(given.ok, true, given.content);
+        assert.match(given.summary, /gave "note\.txt" to/);
+        assert.strictEqual((await until(toolsState, s => s.out.startsWith('file'), cfg.settle)).out, 'file -> note.txt:13');
+        const outside = await use('upload_file', { ref: field, file: '../../etc/hosts' });
+        assert.strictEqual(outside.ok, false);
+        assert.match(outside.content, /not in the upload folder|no file/);
+      });
+
+      await testAsync('scroll with a ref inside a frame scrolls the frame, not the page', async () => {
+        const page = await tools.observe();
+        assert.match(page.text, /\(more of this frame below: scroll down with one of its refs\)/);
+        const clause = page.text.match(/\[(@t\d+)\] "Clause 1"/)?.[1];
+        assert.ok(clause, page.text);
+        const pageY = async () => (await session.client.Runtime.evaluate({ expression: 'window.scrollY', returnByValue: true })).result.value;
+        const frameY = async () => (await session.client.Runtime.evaluate({ expression: 'document.getElementById("terms").contentWindow.scrollY', returnByValue: true })).result.value;
+        const before = await pageY();
+        const scrolled = await use('scroll', { ref: clause, direction: 'down' });
+        assert.strictEqual(scrolled.ok, true, scrolled.content);
+        assert.ok((await until(frameY, y => y > 0, cfg.settle)) > 0, 'the frame scrolled');
+        assert.strictEqual(await pageY(), before, 'the page did not');
+        assert.match(scrolled.page.text, /\(more of this frame above/);
+      });
+
+      await testAsync('pinch-zoom: a real click still lands on its target', async () => {
+        await session.client.Runtime.evaluate({ expression: 'window.scrollTo(0, 0)' });
+        await session.client.Emulation.setPageScaleFactor({ pageScaleFactor: 1.6 });
+        try {
+          await new Promise(r => setTimeout(r, 300));
+          const page = await tools.observe();
+          const clicked = await use('click', { ref: refIn(page.text, 'button', 'Pinch target') });
+          assert.strictEqual(clicked.ok, true, clicked.content);
+          assert.strictEqual((await until(toolsState, s => s.out === 'clicked the pinch target', cfg.settle)).out, 'clicked the pinch target');
+        } finally {
+          await session.client.Emulation.setPageScaleFactor({ pageScaleFactor: 1 });
+        }
+      });
+
+      await testAsync('every event the tools page received was real input', async () => {
+        assert.strictEqual((await toolsState()).untrusted, 0);
+      });
+
+      await testAsync('tabs: list the tabs, switch to a second one, and close it again', async () => {
+        const second = await CDP.New({ port, url: `${toolsUrl}-second` });
+        try {
+          await new Promise(r => setTimeout(r, 500));
+          const listed = await use('list_tabs');
+          assert.strictEqual(listed.ok, true, listed.content);
+          const line = listed.summary.split('\n').find(l => l.includes('/tools-second'));
+          assert.ok(line && !line.startsWith('*'), `the new tab is listed, and not the one being read:\n${listed.summary}`);
+          const number = Number(line.match(/tab (\d+)/)[1]);
+          const moved = await use('switch_tab', { tab: number });
+          assert.strictEqual(moved.ok, true, moved.content);
+          assert.match(moved.page.text, /\/tools-second/);
+          const closed = await use('close_tab', { tab: number });
+          assert.strictEqual(closed.ok, true, closed.content);
+          assert.match(closed.summary, /closed tab \d+, and moved to tab \d+/);
+          assert.ok(!(await CDP.List({ port })).some(t => t.id === second.id), 'the tab is gone');
+        } finally {
+          if ((await CDP.List({ port })).some(t => t.id === second.id)) await CDP.Close({ port, id: second.id });
+        }
+      });
+
+      await testAsync('"leave this page?": navigate stops at the question, and Leave lets it go on', async () => {
+        await tools.observe();
+        await session.client.Runtime.evaluate({ expression: 'window.guard = true' });
+        const asked = await use('navigate', { url: fixtureUrl });
+        assert.strictEqual(asked.page?.dialog?.type, 'beforeunload', asked.content);
+        const left = await use('answer_dialog', { accept: true });
+        assert.strictEqual(left.ok, true, left.content);
+        assert.match(left.summary, /answered the dialog: Leave/);
+        assert.strictEqual((await until(toolsState, s => s.path === '/', cfg.settle)).path, '/', 'the browser went on to the page asked for');
+      });
+    } finally {
+      await tools.close();
+    }
+
   } finally {
     // Chrome remembers zoom per site, so put it back (Cmd+0) — but only by
     // sending a key to our own Chrome; the driver refuses otherwise.

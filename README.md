@@ -211,11 +211,17 @@ Things worth knowing:
 |---|---|
 | `read_page` | The current page listing. |
 | `click` | Real mouse click on a node, aimed at where it is now. Refuses if it is gone, off the page or covered. On a dropdown, opens its choices and says how to pick one. |
+| `hover` | Moves the real pointer onto a node and leaves it there, without clicking: for menus and tips that open on hover. |
+| `upload_file` | Clicks a file field (or the button that opens the file chooser) and gives it a file from the upload folder. Off until `upload.dir` is set. |
 | `type` | Clicks a field, then types into it key by key. Replaces by default; `submit` presses Enter. A line break is the Enter key, so text with line breaks needs a multi-line field. |
-| `press` | One key: Enter, Tab, Escape, Backspace, Space, arrows, Home, End, PageUp, PageDown. |
-| `scroll` | Real wheel scroll: up, down, left, right. |
-| `navigate` | Loads a URL, or a path on the current site as the listing shows links (http and https only; local and private addresses only when allowed). |
+| `press` | One key, or a combination: Enter, Tab, Escape, Backspace, Space, arrows, Home, End, PageUp, PageDown or one character, with Shift, Control, Option or Command held. Combinations that are commands to Chrome or the Mac (quit, close, paste…) are refused. |
+| `answer_dialog` | Answers the alert, confirmation, question or "leave this page?" the page is showing, with the real keyboard. While one is open, the page cannot be read or used. |
+| `scroll` | Real wheel scroll: up, down, left, right. With a ref, the frame or the scrolling box under that node scrolls instead of the page. |
+| `navigate` | Loads a URL, or a path on the current site as the listing shows links (http and https only; local and private addresses only when allowed). Stops at a "leave this page?" question. |
 | `back` | The browser Back button. |
+| `list_tabs` | The open tabs, by number; the one being read is marked. |
+| `switch_tab` | Reads and acts on another tab from now on, and brings it to the front. |
+| `close_tab` | Closes a tab. The last one is not closed. |
 | `wait` | Pauses for an animation or a slow update. |
 | `read_text` | The full text of one node (listing lines are shortened). |
 | `take_screenshot` | Saves a picture of the page or of one node; offered to the host as `result.image`. |
@@ -256,11 +262,15 @@ are settings for how the page is read (`page`, `view`), for the driver
 (`executor`), for screenshots, and for where files go (`output`). There are no
 model settings. The full table is in [`DESIGN.md`](DESIGN.md).
 
-Two settings name a program to run — `executor.binPath` and
-`chrome.executablePath`. From a settings file that is merely found in the
+Five settings are taken only from a settings file that is yours: the two that
+name a program to run (`executor.binPath`, `chrome.executablePath`), the folder
+files are written to (`output.dir`), the switch for local addresses
+(`page.allowLocalAddresses`), and the folder files may be uploaded from
+(`upload.dir`; uploading is off until it is set, and only files in that folder
+can be given to a page). From a settings file that is merely found in the
 working directory they are honored only if the file and its folder belong to you
-and nobody else can write to them. A file you name with `BROWSER_AGENT_CONFIG`
-is taken as yours.
+and nobody else can write to them; otherwise they are ignored, with a warning.
+A file you name with `BROWSER_AGENT_CONFIG` is taken as yours.
 
 `page.allowLocalAddresses` is off by default: `navigate` and `save_file` refuse
 addresses on this computer and its network (`localhost`, `192.168.x.x`, …), and
