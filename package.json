@@ -11,7 +11,7 @@
     "launch": "node launch.js",
     "extract": "node cli.js --tree --pretty",
     "example": "node examples/openai/agent.js",
-    "test": "node test/control.test.js && node test/test.js",
+    "test": "node test/control.test.js && node test/test.js && node test/driver.test.js",
     "test:e2e": "BROWSER_AGENT_E2E=1 node test/test.js && BROWSER_AGENT_E2E=1 node test/input.test.js",
     "test:unit": "node test/control.test.js"
   },
@@ -31,7 +31,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/taylorbayouth/browser-agent.git"
+    "url": "https://github.com/Taylor-Bayouth/browser-agent.git"
   },
   "engines": {
     "node": ">=18"

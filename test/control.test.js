@@ -36,10 +36,16 @@ async function test(name, fn) {
 
 // ─── fixtures ────────────────────────────────────────────────────────────────
 
+// Where each node is on the fake page (document coordinates), by its
+// backendNodeId. makeBrief fills it in; the fake browser session answers
+// geometry questions from it, the way a real page knows where its elements are
+// regardless of what any snapshot said.
+const NODE_BOXES = new Map();
+
 // A fresh brief each call so refs stay valid every turn. bbox uses the array
 // form to also exercise bboxArr→obj normalization.
 function makeBrief(overrides = {}) {
-  return {
+  const brief = {
     schemaVersion: '2.0',
     url: 'http://example.test/',
     title: 'Example',
@@ -51,6 +57,19 @@ function makeBrief(overrides = {}) {
     stats: {},
     ...overrides,
   };
+  return placeNodes(brief);
+}
+
+// Put a brief's nodes on the fake page (the latest call wins for a given id).
+function placeNodes(brief) {
+  for (const list of ['elements', 'text']) {
+    for (const node of brief[list] || []) {
+      const id = brief.lookup?.[node.ref];
+      const b = node.bbox;
+      if (typeof id === 'number' && b) NODE_BOXES.set(id, Array.isArray(b) ? b : [b.x, b.y, b.width, b.height]);
+    }
+  }
+  return brief;
 }
 
 // ─── fake browser-input driver ───────────────────────────────────────────────
@@ -60,19 +79,29 @@ function makeBrief(overrides = {}) {
 // key, scroll, …); `probes` records the read-only safety checks (frontapp,
 // idle, webarea). Pass `{ [op]: fn }` to make one op answer differently or throw.
 const PROBE_OPS = new Set(['ping', 'version', 'frontapp', 'idle', 'webarea', 'pos', 'axtrusted']);
+// The process id of "our" Chrome in these tests: what the fake session says the
+// browser's process is, and what the fake driver says is frontmost.
+const CHROME_PID = 4242;
+// A refusal as the real driver reports one (see "The guard" in the driver source).
+function refusal(code, message, data = {}) {
+  return Object.assign(new Error(message), { code, data: { done: 0, ...data } });
+}
 function makeFakeDriver(overrides = {}) {
   const ops = [];
   const probes = [];
   return {
     ops,
     probes,
+    gatePollMs: 100,   // how long the executor waits between checks while held back
     async init() {},
     async close() {},
     async send(cmd) {
       (PROBE_OPS.has(cmd.op) ? probes : ops).push(cmd);
       if (overrides[cmd.op]) return overrides[cmd.op](cmd);
-      if (cmd.op === 'frontapp') return { bundleId: 'com.google.Chrome', name: 'Google Chrome' };
+      if (cmd.op === 'frontapp') return { pid: CHROME_PID, bundleId: 'com.google.Chrome', name: 'Google Chrome' };
       if (cmd.op === 'idle') return { userIdleMs: Number.MAX_SAFE_INTEGER };  // nobody at the keyboard
+      if (cmd.op === 'webarea') throw new Error('no web area');               // the page is located from window bounds
+      if (cmd.op === 'type') return { typed: [...String(cmd.text)].length, total: [...String(cmd.text)].length };
       return {};
     },
   };
@@ -102,34 +131,84 @@ const sent = (driver, op) => driver.ops.filter(o => o.op === op);
 const TEST_EXECUTOR = { humanize: { enabled: false } };
 
 // Fake CDP session. It carries only what the os executor READS to aim input —
-// viewport metrics and window bounds, set so a viewport point maps to the same
-// screen point — and it has no CDP `Input` domain at all: input must reach the
-// page through the driver, never through CDP.
+// viewport metrics, window bounds and the live geometry of the page's nodes —
+// and it has no CDP `Input` domain at all: input must reach the page through
+// the driver, never through CDP.
+//
+// `session.page` is the fake page's state, which a test can change:
+//   scrollX/scrollY   how far it is scrolled
+//   width/height      the visible page, in CSS pixels
+//   zoom              page zoom (1.25 = 125%)
+//   contentHeight     the whole document's height
+//   gone              ids of nodes that no longer exist
+//   fixed             ids of nodes pinned to the window (they do not scroll)
+// The window is exactly the size of the visible page at the screen origin, so
+// with zoom 1 a point on the page maps to the same point on the screen.
 function makeFakeSession(briefQueue) {
   const calls = [];
   const settleArgs = [];
   let extractCount = 0;
+  const page = {
+    scrollX: 0, scrollY: 0, width: 1000, height: 800, zoom: 1,
+    contentWidth: 1000, contentHeight: 4000,
+    gone: new Set(), fixed: new Set(),
+  };
+  const boxOf = (id) => {
+    if (page.gone.has(id) || !NODE_BOXES.has(id)) throw new Error('No node with given id found');
+    return NODE_BOXES.get(id);
+  };
+  const listeners = {};
   const client = {
     DOM: {
       enable: async () => {},
       getDocument: async () => {},
+      // Scrolls just far enough to bring the node inside the visible page, as
+      // the browser does; a node pinned to the window cannot be scrolled.
+      scrollIntoViewIfNeeded: async ({ backendNodeId }) => {
+        const [, y, , h] = boxOf(backendNodeId);
+        if (page.fixed.has(backendNodeId)) return;
+        const maxScroll = Math.max(0, page.contentHeight - page.height);
+        if (y < page.scrollY) page.scrollY = Math.max(0, y);
+        else if (y + h > page.scrollY + page.height) page.scrollY = Math.min(maxScroll, y + h - page.height);
+      },
+      // Where the node is NOW, relative to the visible page.
+      getContentQuads: async ({ backendNodeId }) => {
+        const [x, y, w, h] = boxOf(backendNodeId);
+        const pinned = page.fixed.has(backendNodeId);
+        const l = x - (pinned ? 0 : page.scrollX), t = y - (pinned ? 0 : page.scrollY);
+        return { quads: [[l, t, l + w, t, l + w, t + h, l, t + h]] };
+      },
     },
+    // Events, as the CDP client offers them.
+    on(name, fn) { (listeners[name] = listeners[name] || []).push(fn); },
+    removeListener(name, fn) { listeners[name] = (listeners[name] || []).filter(f => f !== fn); },
     Page: {
-      bringToFront: async () => {},
+      enable: async () => {},
+      bringToFront: async () => { calls.push(['bringToFront']); },
+      // Loads at once, unless page.loadError says the load fails.
+      navigate: async ({ url }) => {
+        calls.push(['navigate', url]);
+        if (page.loadError) return { frameId: 'F', errorText: page.loadError };
+        setImmediate(() => { for (const fn of listeners['Page.loadEventFired'] || []) fn({}); });
+        return { frameId: 'F', loaderId: 'L' };
+      },
       getLayoutMetrics: async () => ({
-        cssLayoutViewport: { pageX: 0, pageY: 0, clientWidth: 1000, clientHeight: 800 },
-        cssVisualViewport: { clientWidth: 1000, clientHeight: 800 },
+        cssLayoutViewport: { pageX: page.scrollX, pageY: page.scrollY, clientWidth: page.width, clientHeight: page.height },
+        cssVisualViewport: { pageX: page.scrollX, pageY: page.scrollY, clientWidth: page.width, clientHeight: page.height, scale: 1, zoom: page.zoom },
+        cssContentSize: { width: page.contentWidth, height: page.contentHeight },
       }),
     },
     Target: { getTargets: async () => ({ targetInfos: [{ targetId: 'T1', type: 'page' }] }) },
     Browser: {
       getWindowForTarget: async () => ({ windowId: 1 }),
-      // A window exactly the size of the viewport at the screen origin: no
-      // browser-chrome offset, so screen coordinates equal viewport coordinates.
-      getWindowBounds: async () => ({ bounds: { left: 0, top: 0, width: 1000, height: 800 } }),
+      getWindowBounds: async () => ({ bounds: { left: 0, top: 0, width: page.width * page.zoom, height: page.height * page.zoom } }),
     },
     Runtime: {
-      evaluate: async (p) => { calls.push(['evaluate', p]); return { result: {} }; },
+      // The fake page has always finished loading.
+      evaluate: async (p) => {
+        calls.push(['evaluate', p]);
+        return { result: p?.expression === 'document.readyState' ? { value: 'complete' } : {} };
+      },
     },
   };
   return {
@@ -137,7 +216,10 @@ function makeFakeSession(briefQueue) {
     client,
     calls,
     settleArgs,
+    page,
     get extractCount() { return extractCount; },
+    // What Chrome reports as its own process: the one input is tied to.
+    async browserPid() { return CHROME_PID; },
     async extract() {
       const b = briefQueue[Math.min(extractCount, briefQueue.length - 1)];
       extractCount++;
@@ -575,37 +657,76 @@ async function screenshotSuite() {
 
 async function osGateSuite() {
   console.log('\nos backend (input gate):');
-  const { ensureInputSafe, pageToScreen } = require('../lib/executors/os');
+  const { ensureInputSafe, pageToScreen, pageOnScreen } = require('../lib/executors/os');
 
   // Minimal fake of the browser-input helper client: send() answers the gate
   // probes. Deliberately NO `Page` domain — the real helper is a JSON-RPC client
-  // over the Swift binary, not a CDP client, so ensureInputSafe must never reach
+  // over the native binary, not a CDP client, so ensureInputSafe must never reach
   // for `.Page` (foregrounding lives in pageToScreen, which holds the CDP client).
   const fakeClient = (overrides = {}) => ({
     idleGuard: { enabled: false, thresholdMs: 0 },
-    send: async ({ op }) => (op === 'frontapp' ? { bundleId: 'com.google.Chrome' } : {}),
+    send: async ({ op }) => (op === 'frontapp' ? { pid: CHROME_PID, bundleId: 'com.google.Chrome' } : {}),
     ...overrides,
   });
 
-  await test('passes once Chrome is frontmost, using only the helper protocol (no CDP Page)', async () => {
+  await test('passes at once when our Chrome process is frontmost, using only the helper protocol', async () => {
     const calls = [];
     const client = fakeClient({
-      send: async ({ op }) => { calls.push(op); return op === 'frontapp' ? { bundleId: 'com.google.Chrome' } : {}; },
+      send: async ({ op }) => { calls.push(op); return op === 'frontapp' ? { pid: CHROME_PID } : {}; },
     });
-    await ensureInputSafe(client);   // must resolve without ever touching client.Page
-    assert.ok(calls.includes('frontapp'), 'checked Chrome is frontmost');
+    const waited = await ensureInputSafe(client, { pid: CHROME_PID });   // must resolve without ever touching client.Page
+    assert.ok(calls.includes('frontapp'), 'checked which process is frontmost');
+    assert.strictEqual(waited, false, 'did not have to wait');
   });
 
-  await test('aborts (wait:false) when Chrome is not the frontmost app', async () => {
+  await test('aborts (wait:false) when another app is frontmost', async () => {
     const client = fakeClient({
-      send: async ({ op }) => (op === 'frontapp' ? { bundleId: 'com.apple.Terminal', name: 'Terminal' } : {}),
+      send: async ({ op }) => (op === 'frontapp' ? { pid: 77, bundleId: 'com.apple.Terminal', name: 'Terminal' } : {}),
     });
-    await assert.rejects(() => ensureInputSafe(client, { wait: false }), /not the frontmost app/);
+    await assert.rejects(() => ensureInputSafe(client, { pid: CHROME_PID, wait: false }), /not the frontmost app \(foreground: Terminal, process 77\)/);
   });
 
-  // Foregrounding the followed tab moved here from the input gate: pageToScreen
-  // holds the CDP client (session.client, with a real Page domain), so this is
-  // where the pinned target's window is actually raised before input lands.
+  await test('ANOTHER Chrome in front does not count: the process id decides, not the app name', async () => {
+    // A personal Chrome in the same login session: same name, same bundle id.
+    const client = fakeClient({
+      send: async ({ op }) => (op === 'frontapp' ? { pid: 506, bundleId: 'com.google.Chrome', name: 'Google Chrome' } : {}),
+    });
+    await assert.rejects(
+      () => ensureInputSafe(client, { pid: CHROME_PID, wait: false }),
+      (err) => err.fatal === true && /not the frontmost app \(foreground: Google Chrome, process 506\)/.test(err.message)
+    );
+  });
+
+  await test('the gate refuses to run without the browser process id', async () => {
+    await assert.rejects(() => ensureInputSafe(fakeClient(), {}), (err) => err.fatal === true && /which browser process/.test(err.message));
+  });
+
+  await test('it waits while another app is in front, then reports that it waited', async () => {
+    let asks = 0;
+    const client = fakeClient({
+      send: async ({ op }) => (op === 'frontapp' ? { pid: ++asks < 3 ? 77 : CHROME_PID, name: 'Finder' } : {}),
+    });
+    const waited = await ensureInputSafe(client, { pid: CHROME_PID, pollMs: 100 });
+    assert.strictEqual(waited, true);
+    assert.strictEqual(asks, 3);
+  });
+
+  await test('it waits while a person is using the machine, then reports that it waited', async () => {
+    let asks = 0;
+    const client = fakeClient({
+      idleGuard: { enabled: true, thresholdMs: 600 },
+      send: async ({ op }) => {
+        if (op === 'frontapp') return { pid: CHROME_PID };
+        if (op === 'idle') return { userIdleMs: ++asks < 2 ? 50 : 5000 };
+        return {};
+      },
+    });
+    assert.strictEqual(await ensureInputSafe(client, { pid: CHROME_PID, pollMs: 100 }), true);
+  });
+
+  // Foregrounding the followed tab lives in the coordinate mapping: it holds the
+  // CDP client (session.client, with a real Page domain), so this is where the
+  // pinned target's window is actually raised before input lands.
   const screenSession = (over = {}) => ({
     _target: { id: 'T1' },
     client: {
@@ -613,13 +734,13 @@ async function osGateSuite() {
         bringToFront: over.bringToFront || (async () => {}),
         getLayoutMetrics: async () => ({
           cssLayoutViewport: { pageX: 0, pageY: 0, clientWidth: 1000, clientHeight: 800 },
-          cssVisualViewport: { clientWidth: 1000, clientHeight: 800 },
+          cssVisualViewport: { clientWidth: 1000, clientHeight: 800, scale: 1, zoom: 1, ...(over.visual || {}) },
         }),
       },
       Target: { getTargets: async () => ({ targetInfos: [{ targetId: 'T1', type: 'page' }] }) },
       Browser: {
         getWindowForTarget: async () => ({ windowId: 1 }),
-        getWindowBounds: async () => ({ bounds: { left: 0, top: 0, width: 1000, height: 900 } }),
+        getWindowBounds: async () => ({ bounds: over.bounds || { left: 0, top: 0, width: 1000, height: 900 } }),
       },
     },
   });
@@ -627,31 +748,72 @@ async function osGateSuite() {
   await test('pageToScreen raises the pinned target window before converting coords', async () => {
     let raised = false;
     const session = screenSession({ bringToFront: async () => { raised = true; } });
-    await pageToScreen(session, 100, 100, { viewportRelative: true });
+    await pageToScreen(session, 100, 100);
     assert.ok(raised, 'brought the pinned target window to front so input lands on it');
   });
 
   await test('pageToScreen still maps coords when the raise fails (best-effort)', async () => {
     const session = screenSession({ bringToFront: async () => { throw new Error('detached target'); } });
-    const screen = await pageToScreen(session, 100, 100, { viewportRelative: true });
+    const screen = await pageToScreen(session, 100, 100);
     assert.ok(Number.isFinite(screen.x) && Number.isFinite(screen.y), 'coordinate mapping proceeds despite a failed raise');
   });
 
-  await test('pageToScreen falls back when native viewport origin is unavailable', async () => {
+  await test('pageToScreen falls back to the window bounds when the driver cannot locate the page', async () => {
     const session = screenSession();
     const inputClient = { send: async () => { throw new Error('old helper'); } };
-    const screen = await pageToScreen(session, 100, 100, { viewportRelative: true, inputClient });
+    const screen = await pageToScreen(session, 100, 100, { inputClient, pid: CHROME_PID });
+    // The window is 900 tall and the page 800: the 100 above it is toolbar.
     assert.deepStrictEqual(screen, { x: 100, y: 200 });
   });
 
+  await test('a point that is not on the visible page is refused, not aimed at', async () => {
+    const session = screenSession();
+    await assert.rejects(() => pageToScreen(session, 500, 801), /outside the visible page/);   // below the bottom edge
+    await assert.rejects(() => pageToScreen(session, -1, 10), /outside the visible page/);
+    await assert.rejects(() => pageToScreen(session, 1001, 10), /outside the visible page/);
+    await assert.rejects(() => pageToScreen(session, NaN, 10), /outside the visible page/);
+    assert.ok(await pageToScreen(session, 1000, 800), 'the edges themselves are on the page');
+  });
+
+  await test('page zoom scales the mapping: at 125% a page point is 1.25 screen points from the corner', async () => {
+    // Zoomed to 125%, the same 1000×800-point area shows 800×640 CSS pixels.
+    const session = screenSession({ visual: { clientWidth: 800, clientHeight: 640, zoom: 1.25 } });
+    const screen = await pageToScreen(session, 400, 320);   // the middle of the page
+    assert.deepStrictEqual(screen, { x: 500, y: 100 + 400 });   // the middle of the area, below 100 of toolbar
+  });
+
+  await test('a vertical scrollbar does not shift the mapping sideways', async () => {
+    // The page is 15 px narrower than the window: that is a scrollbar on the
+    // right, not an inset on the left.
+    const session = screenSession({ visual: { clientWidth: 985 } });
+    assert.strictEqual((await pageToScreen(session, 100, 100)).x, 100);
+  });
+
+  await test('the page corner comes with the size and zoom it was measured with', async () => {
+    const g = await pageOnScreen(screenSession({ bounds: { left: 30, top: 40, width: 1000, height: 900 } }));
+    assert.deepStrictEqual({ origin: { x: g.origin.x, y: g.origin.y }, width: g.width, height: g.height, zoom: g.zoom },
+      { origin: { x: 30, y: 140 }, width: 1000, height: 800, zoom: 1 });
+  });
+
   if (process.platform === 'darwin') {
-    await test('pageToScreen prefers macOS AXWebArea origin when available', async () => {
+    await test('on macOS the page is located through the driver, for our process', async () => {
       const session = screenSession();
-      const inputClient = { send: async ({ op }) => {
-        assert.strictEqual(op, 'webarea');
-        return { x: 10, y: 20, width: 1000, height: 800, source: 'macos-ax-webarea' };
+      const inputClient = { send: async (cmd) => {
+        assert.strictEqual(cmd.op, 'webarea');
+        assert.strictEqual(cmd.pid, CHROME_PID, 'asked about OUR Chrome, not "whichever Chrome is in front"');
+        return { areas: [{ x: 10, y: 20, width: 1000, height: 800 }], source: 'macos-ax-webarea' };
       } };
-      const screen = await pageToScreen(session, 100, 100, { viewportRelative: true, inputClient });
+      const screen = await pageToScreen(session, 100, 100, { inputClient, pid: CHROME_PID });
+      assert.deepStrictEqual(screen, { x: 110, y: 120 });
+    });
+
+    await test('with two web areas (DevTools docked) the one the size of the page is used', async () => {
+      const session = screenSession();
+      const inputClient = { send: async () => ({ areas: [
+        { x: 1010, y: 20, width: 400, height: 800 },     // DevTools
+        { x: 10, y: 20, width: 1000, height: 800 },      // the page
+      ] }) };
+      const screen = await pageToScreen(session, 100, 100, { inputClient, pid: CHROME_PID });
       assert.deepStrictEqual(screen, { x: 110, y: 120 });
     });
   }
@@ -1023,7 +1185,7 @@ async function executeSuite() {
     const exec = createExecutor(TEST_EXECUTOR, {});
     const [obs] = await exec.execute([action('click', { ref: '@e9' })], session, makeBrief());
     assert.strictEqual(obs.status, 'error');
-    assert.match(obs.error, /not found in brief/);
+    assert.match(obs.error, /@e9 cannot be located on the page/);
     assert.strictEqual(lastDriver.ops.length, 0);
   });
 
@@ -1086,13 +1248,38 @@ async function targetingSuite() {
     assert.strictEqual(pt.y, 30);  // 10 + 40/2
   });
 
-  await test('clickablePoint falls back to bbox center when quads unavailable', async () => {
-    // No Page domain ⇒ precise path is skipped, bbox-center fallback is used.
-    const session = { client: { DOM: { enable: async () => {}, getDocument: async () => {} } } };
+  await test('an element that no longer exists is an error — the snapshot position is NOT clicked instead', async () => {
+    const session = quadSession({ quads: [], layout: layout1k });
+    session.client.DOM.getContentQuads = async () => { throw new Error('No node with given id found'); };
+    await assert.rejects(
+      () => clickablePoint({ session, brief: makeBrief(), ref: '@e1' }),
+      /@e1 is no longer on the page.*Read the page again/
+    );
+  });
+
+  await test('an element with no part on the visible page is an error, not a point outside it', async () => {
+    // Still 300 px below the bottom edge after "scrolling it into view" failed.
+    const below = [10, 1100, 110, 1100, 110, 1140, 10, 1140];
+    const session = quadSession({ quads: [below], layout: layout1k });
+    await assert.rejects(
+      () => clickablePoint({ session, brief: makeBrief(), ref: '@e1' }),
+      /@e1 is not on the visible part of the page/
+    );
+  });
+
+  await test('an element cut off by the bottom edge is aimed at inside its visible part', async () => {
+    // 60 px tall, straddling the bottom edge of an 800 px page: 780…840.
+    const straddling = [100, 780, 300, 780, 300, 840, 100, 840];
+    const session = quadSession({ quads: [straddling], layout: layout1k });
     const pt = await clickablePoint({ session, brief: makeBrief(), ref: '@e1' });
-    assert.strictEqual(pt.source, 'bbox');
-    assert.strictEqual(pt.x, 250); // 100 + 300/2 - scroll(0)
-    assert.strictEqual(pt.y, 220); // 200 + 40/2 - scroll(0)
+    assert.deepStrictEqual(pt.rect, { x: 100, y: 780, width: 200, height: 20 }, 'only the part above the edge counts');
+    assert.strictEqual(pt.y, 790, 'the middle of the visible part');
+    assert.ok(pt.y < 800, 'never below the bottom edge');
+  });
+
+  await test('a ref with no node behind it is an error', async () => {
+    const session = quadSession({ quads: [], layout: layout1k });
+    await assert.rejects(() => clickablePoint({ session, brief: makeBrief({ lookup: {} }), ref: '@e1' }), /@e1 cannot be located/);
   });
 
   // A CDP client for the occlusion probe folded into clickablePoint: getContentQuads
@@ -1122,6 +1309,21 @@ async function targetingSuite() {
     const pt = await clickablePoint({ session, brief: makeBrief(), ref: '@e1' });
     assert.strictEqual(pt.x, 60);
     assert.strictEqual(pt.y, 30);
+  });
+
+  await test('the covered check asks about the document position on a scrolled page', async () => {
+    // The page is scrolled 1,400 px. The target shows at (60, 30) on screen,
+    // which is (60, 1430) in the document — the coordinates the hit-test takes.
+    const asked = [];
+    const session = occlusionSession({
+      quads: [oneQuad],
+      layout: { cssLayoutViewport: { pageX: 0, pageY: 1400, clientWidth: 1000, clientHeight: 800 } },
+      topmostAt: (x, y) => { asked.push([x, y]); return 111; },
+      trees: {},
+    });
+    const pt = await clickablePoint({ session, brief: makeBrief(), ref: '@e1' });
+    assert.deepStrictEqual(asked[0], [60, 1430]);
+    assert.deepStrictEqual([pt.x, pt.y], [60, 30], 'the aim point itself stays relative to the visible page');
   });
 
   await test('clickablePoint accepts a descendant of the target as the hit', async () => {
@@ -1211,42 +1413,109 @@ async function targetingSuite() {
   });
 }
 
-async function withLaunchMocks({ pids = [], commands = {}, livePorts = [] }, fn) {
+// Runs `fn` against a freshly loaded lib/launch.js in a made-up machine:
+//
+//   lock        what the profile's SingletonLock points at ("host-101"), or null
+//   alive       pids that are running and belong to this account
+//   commands    pid → command line (`ps`)
+//   browsers    port → the pid the browser on that port reports for itself
+//   tabs        port → the tab list (/json/list) that browser serves
+//   readyAfter  port → how many times the port is asked before it answers
+//   spawnError  make starting Chrome fail with this error
+//
+// Nothing real is touched: the file system, the process table, `ps`, the
+// debugging protocol and — above all — starting a program are all stand-ins.
+// `world.spawned` and `world.signals` record what launch.js tried to do.
+async function withLaunchMocks(world, fn) {
   const childProcess = require('child_process');
-  const CDP = require('chrome-remote-interface');
+  const fsMod = require('fs');
+  const { EventEmitter } = require('events');
   const launchPath = require.resolve('../lib/launch');
-  const oldExecFileSync = childProcess.execFileSync;
-  const oldList = CDP.List;
-  delete require.cache[launchPath];
+  const cdpPath = require.resolve('chrome-remote-interface');
+  const realCDP = require('chrome-remote-interface');
+  const saved = {
+    execFileSync: childProcess.execFileSync, spawn: childProcess.spawn,
+    readlinkSync: fsMod.readlinkSync, mkdirSync: fsMod.mkdirSync, existsSync: fsMod.existsSync,
+    kill: process.kill, cdp: require.cache[cdpPath].exports,
+  };
+  world.spawned = [];
+  world.signals = [];
+  const asked = {};
+  const answers = (port) => {
+    port = Number(port);
+    if (!(world.browsers && port in world.browsers)) return false;
+    asked[port] = (asked[port] || 0) + 1;
+    return asked[port] > ((world.readyAfter || {})[port] || 0);
+  };
 
-  childProcess.execFileSync = (cmd, args, opts) => {
-    if (cmd === 'pgrep') {
-      if (!pids.length) throw new Error('no process');
-      return `${pids.join('\n')}\n`;
-    }
+  childProcess.execFileSync = (cmd, args) => {
     if (cmd === 'ps') {
       const pid = args[args.indexOf('-p') + 1];
-      if (commands[pid]) return commands[pid];
+      if (world.commands && world.commands[pid]) return world.commands[pid];
       throw new Error(`unknown pid ${pid}`);
     }
-    return oldExecFileSync(cmd, args, opts);
+    if (cmd === 'mdfind') return '';
+    throw new Error(`test: unexpected command ${cmd}`);
   };
-  CDP.List = async ({ port }) => {
-    if (livePorts.includes(Number(port))) return [];
-    throw new Error(`no CDP on ${port}`);
+  childProcess.spawn = (file, args) => {
+    world.spawned.push({ file, args });
+    const child = new EventEmitter();
+    child.unref = () => {};
+    if (world.spawnError) setImmediate(() => child.emit('error', world.spawnError));
+    else if (world.onSpawn) world.onSpawn({ file, args });
+    return child;
   };
+  fsMod.readlinkSync = (file) => {
+    if (String(file).endsWith('SingletonLock') && world.lock) return world.lock;
+    throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+  };
+  fsMod.mkdirSync = () => {};
+  fsMod.existsSync = (file) => (world.exists ? world.exists(String(file)) : true);
+  process.kill = (pid, signal) => {
+    if (signal === 0) {
+      if ((world.alive || []).includes(pid)) return true;
+      throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' });
+    }
+    world.signals.push({ pid, signal });
+    if (world.onSignal) world.onSignal(pid, signal);
+    return true;
+  };
+  // The debugging protocol: only what launch.js asks of it.
+  const fakeCDP = async ({ port }) => {
+    if (!answers(port)) throw new Error(`no CDP on ${port}`);
+    return {
+      SystemInfo: { getProcessInfo: async () => ({ processInfo: [{ type: 'renderer', id: 1 }, { type: 'browser', id: world.browsers[port] }] }) },
+      close: async () => {},
+    };
+  };
+  fakeCDP.List = async ({ port }) => {
+    if (!answers(port)) throw new Error(`no CDP on ${port}`);
+    return (world.tabs || {})[port] || [];
+  };
+  fakeCDP.Version = async ({ port }) => {
+    if (!answers(port)) throw new Error(`no CDP on ${port}`);
+    return { webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/browser/test` };
+  };
+  fakeCDP.New = async () => ({});
+  require.cache[cdpPath].exports = fakeCDP;
+  delete require.cache[launchPath];
 
   try {
-    return await fn(require('../lib/launch'));
+    return await fn(require('../lib/launch'), world);
   } finally {
-    childProcess.execFileSync = oldExecFileSync;
-    CDP.List = oldList;
+    Object.assign(childProcess, { execFileSync: saved.execFileSync, spawn: saved.spawn });
+    Object.assign(fsMod, { readlinkSync: saved.readlinkSync, mkdirSync: saved.mkdirSync, existsSync: saved.existsSync });
+    process.kill = saved.kill;
+    require.cache[cdpPath].exports = saved.cdp;
     delete require.cache[launchPath];
+    assert.strictEqual(require('chrome-remote-interface'), realCDP, 'the real protocol library is back in place');
   }
 }
 
 async function launchSuite() {
   console.log('\nlaunch:');
+  const PROFILE = '/tmp/browser-agent-profile';
+  const chrome = (port, extra = '') => `Google Chrome --remote-debugging-port=${port} --user-data-dir=${PROFILE}${extra}`;
 
   await test('remoteDebuggingPortFromCommand parses Chrome command lines', () => {
     const { remoteDebuggingPortFromCommand } = require('../lib/launch');
@@ -1256,32 +1525,125 @@ async function launchSuite() {
     assert.strictEqual(remoteDebuggingPortFromCommand('chrome'), null);
   });
 
-  await test('profile ownership is tied to the same debug port', async () => {
-    if (process.platform === 'win32') return;
-    await withLaunchMocks({
-      pids: ['101', '102'],
-      commands: {
-        101: 'Google Chrome --user-data-dir=/tmp/browser-agent-profile --remote-debugging-port=9223',
-        102: 'Google Chrome --type=renderer --user-data-dir=/tmp/browser-agent-profile --remote-debugging-port=9223',
-      },
-      livePorts: [9222, 9223],
-    }, async ({ isOwnChrome, debugPortForProfile }) => {
-      assert.strictEqual(await debugPortForProfile('/tmp/browser-agent-profile'), 9223);
-      assert.strictEqual(await isOwnChrome(9223, '/tmp/browser-agent-profile'), true);
-      assert.strictEqual(await isOwnChrome(9222, '/tmp/browser-agent-profile'), false);
+  await test('a command line is "our browser" only for the exact profile, and never a helper process', () => {
+    const { isBrowserCommandFor } = require('../lib/launch');
+    assert.strictEqual(isBrowserCommandFor(chrome(9222), PROFILE), true);
+    assert.strictEqual(isBrowserCommandFor(chrome(9222, ' --no-first-run'), PROFILE), true);
+    assert.strictEqual(isBrowserCommandFor(`Google Chrome --user-data-dir=${PROFILE}-2`, PROFILE), false, 'a longer path is another profile');
+    assert.strictEqual(isBrowserCommandFor(`Google Chrome Helper --type=renderer --user-data-dir=${PROFILE}`, PROFILE), false);
+    assert.strictEqual(isBrowserCommandFor('Google Chrome', PROFILE), false);
+  });
+
+  if (process.platform === 'win32') return;
+
+  await test('our Chrome is the one the profile lock names, and its port must answer as that process', async () => {
+    await withLaunchMocks({ lock: 'host-101', alive: [101], commands: { 101: chrome(9223) }, browsers: { 9222: 506, 9223: 101 } },
+      async ({ isOwnChrome, debugPortForProfile, mainChromePid }) => {
+        assert.strictEqual(mainChromePid(PROFILE), '101');
+        assert.strictEqual(await debugPortForProfile(PROFILE), 9223);
+        assert.strictEqual(await isOwnChrome(9223, PROFILE), true);
+        assert.strictEqual(await isOwnChrome(9222, PROFILE), false, 'another Chrome on the default port is not ours');
+      });
+  });
+
+  await test('no profile lock means no Chrome of ours — whatever else is running', async () => {
+    // Other programs mention the profile path on their command lines; they are
+    // never even looked at, because nothing in the profile folder names them.
+    await withLaunchMocks({ lock: null, alive: [900], commands: { 900: `node decoy.js --user-data-dir=${PROFILE} --remote-debugging-port=9555` }, browsers: { 9555: 900 } },
+      async ({ debugPortForProfile, mainChromePid }) => {
+        assert.strictEqual(mainChromePid(PROFILE), null);
+        assert.strictEqual(await debugPortForProfile(PROFILE), null);
+      });
+  });
+
+  await test('a lock left behind by a Chrome that is gone is ignored', async () => {
+    await withLaunchMocks({ lock: 'host-101', alive: [], commands: {} }, async ({ mainChromePid }) => {
+      assert.strictEqual(mainChromePid(PROFILE), null);
     });
   });
 
+  await test('a stale lock whose number now belongs to some other program is ignored', async () => {
+    await withLaunchMocks({ lock: 'host-101', alive: [101], commands: { 101: '/usr/bin/some-editor notes.txt' } }, async ({ mainChromePid }) => {
+      assert.strictEqual(mainChromePid(PROFILE), null);
+    });
+  });
+
+  await test('a port that answers as a different process is not ours', async () => {
+    // Our Chrome was told to use 9223, but what answers there says it is process 777.
+    await withLaunchMocks({ lock: 'host-101', alive: [101], commands: { 101: chrome(9223) }, browsers: { 9223: 777 } },
+      async ({ debugPortForProfile }) => {
+        assert.strictEqual(await debugPortForProfile(PROFILE), null);
+      });
+  });
+
   await test('launch reuses an existing browser-agent profile on a non-default port', async () => {
-    if (process.platform === 'win32') return;
-    await withLaunchMocks({
-      pids: ['201'],
-      commands: {
-        201: 'Google Chrome --user-data-dir=/tmp/browser-agent-profile --remote-debugging-port=9224',
-      },
-      livePorts: [9224],
-    }, async ({ launch }) => {
-      assert.strictEqual(await launch({ port: 9222, userDataDir: '/tmp/browser-agent-profile' }), 9224);
+    await withLaunchMocks({ lock: 'host-201', alive: [201], commands: { 201: chrome(9224) }, browsers: { 9224: 201 } },
+      async ({ launch }, world) => {
+        assert.strictEqual(await launch({ port: 9222, userDataDir: PROFILE }), 9224);
+        assert.strictEqual(world.spawned.length, 0, 'no second Chrome was started');
+      });
+  });
+
+  await test('launch waits for a Chrome that is still starting instead of killing it', async () => {
+    // The lock is there and the process was started with a port; the port just
+    // does not answer for the first few tries.
+    await withLaunchMocks({ lock: 'host-301', alive: [301], commands: { 301: chrome(9222) }, browsers: { 9222: 301 }, readyAfter: { 9222: 4 } },
+      async ({ launch }, world) => {
+        assert.strictEqual(await launch({ port: 9222, userDataDir: PROFILE, timeout: 5000 }), 9222);
+        assert.deepStrictEqual(world.signals, [], 'it was not sent a quit signal');
+        assert.strictEqual(world.spawned.length, 0);
+      });
+  });
+
+  await test('launch restarts a Chrome of ours that was started without a debugging port', async () => {
+    const world = {
+      lock: 'host-401', alive: [401], commands: { 401: `Google Chrome --user-data-dir=${PROFILE}` }, browsers: {},
+      onSignal(pid) { this.alive = []; this.lock = null; },             // it quits when asked
+      onSpawn() { this.browsers = { 9222: 402 }; },                      // the new one comes up
+    };
+    await withLaunchMocks(world, async ({ launch }) => {
+      // The stand-in for "is this port free" is the real one; pick a port nothing uses.
+      const port = await launch({ port: 9222, userDataDir: PROFILE, timeout: 5000 });
+      assert.deepStrictEqual(world.signals, [{ pid: 401, signal: 'SIGTERM' }], 'only our own Chrome was asked to quit');
+      assert.strictEqual(world.spawned.length, 1);
+      assert.ok(world.spawned[0].args.includes(`--remote-debugging-port=${port}`));
+    });
+  });
+
+  await test('Chrome is started without --remote-allow-origins', async () => {
+    const world = { lock: null, browsers: {}, onSpawn({ args }) { const p = Number(args.find(a => a.startsWith('--remote-debugging-port=')).split('=')[1]); this.browsers = { [p]: 500 }; } };
+    await withLaunchMocks(world, async ({ launch }) => {
+      await launch({ port: 9222, userDataDir: PROFILE, timeout: 5000 });
+      const args = world.spawned[0].args;
+      assert.ok(!args.some(a => a.startsWith('--remote-allow-origins')), 'the flag that lets web pages onto the debugging port is gone');
+      assert.ok(args.includes(`--user-data-dir=${PROFILE}`));
+    });
+  });
+
+  await test('a Chrome path that cannot be started is an ordinary error, not a crash', async () => {
+    const world = { lock: null, browsers: {}, spawnError: Object.assign(new Error('spawn /nope/Chrome ENOENT'), { code: 'ENOENT' }) };
+    await withLaunchMocks(world, async ({ launch }) => {
+      await assert.rejects(
+        () => launch({ port: 9222, userDataDir: PROFILE, executablePath: '/nope/Chrome', timeout: 5000 }),
+        /Could not start Chrome at \/nope\/Chrome: spawn \/nope\/Chrome ENOENT/
+      );
+    });
+  });
+
+  await test('with several tabs open, the one used most recently is chosen', async () => {
+    // Chrome lists tabs most recently used first.
+    const tabs = [
+      { id: 'C', type: 'page', url: 'https://example.test/c' },
+      { id: 'B', type: 'page', url: 'https://example.test/b' },
+      { id: 'A', type: 'page', url: 'https://example.test/a' },
+    ];
+    await withLaunchMocks({ browsers: { 9222: 1 }, tabs: { 9222: tabs } }, async ({ getTarget }) => {
+      const quiet = process.stderr.write;
+      process.stderr.write = () => true;
+      try {
+        assert.strictEqual((await getTarget({ port: 9222 })).id, 'C');
+        assert.strictEqual((await getTarget({ port: 9222, url: 'example.test/a' })).id, 'A', 'an explicit URL still wins');
+      } finally { process.stderr.write = quiet; }
     });
   });
 }
@@ -2269,7 +2631,540 @@ async function safetySuite() {
   });
 }
 
+// What the executor does with the process id, and when anything gets between
+// aiming and sending.
+async function guardSuite() {
+  console.log('\ninput guard (which process, aiming again, driver refusals):');
+
+  // Run one action through the real executor against a fake driver + session.
+  async function run(act, { driver, session, executor = {}, brief } = {}) {
+    brief = placeNodes(brief || makeBrief());   // the fake page shows exactly this brief's nodes
+    session = session || makeFakeSession([brief]);
+    if (driver) nextDriver(driver);
+    const exec = createExecutor({ ...TEST_EXECUTOR, ...executor }, { afterActionMs: 0, maxMs: 0 });
+    const [obs] = await exec.execute([act], session, brief);
+    return { obs, driver: lastDriver, session };
+  }
+  const wheels = (driver) => driver.ops.filter(o => o.op === 'scroll' || o.op === 'scrollGesture');
+
+  await test('every piece of input names the browser process; click and wheel also name their point', async () => {
+    let r = await run(action('click', { ref: '@e1' }));
+    assert.deepStrictEqual(r.driver.ops.map(o => [o.op, o.pid]), [['move', CHROME_PID], ['click', CHROME_PID]]);
+    assert.deepStrictEqual([sent(r.driver, 'click')[0].x, sent(r.driver, 'click')[0].y], [250, 220], 'the click says where, not "wherever the pointer is"');
+
+    r = await run(action('type', { ref: '@e1', args: { text: 'hi', submit: true } }));
+    assert.ok(r.driver.ops.every(o => o.pid === CHROME_PID), 'move, click, select-all, type and Enter');
+    assert.deepStrictEqual(r.driver.ops.map(o => o.op), ['move', 'click', 'key', 'type', 'key']);
+
+    r = await run(action('scroll', { args: { direction: 'down' } }));
+    const [wheel] = wheels(r.driver);
+    assert.deepStrictEqual([wheel.x, wheel.y, wheel.pid], [500, 400, CHROME_PID]);
+
+    r = await run(action('press', { args: { key: 'Enter' } }));
+    assert.strictEqual(r.driver.ops[0].pid, CHROME_PID);
+  });
+
+  await test('the process id comes from the browser the session is connected to; without it nothing is sent', async () => {
+    const session = makeFakeSession([makeBrief()]);
+    session.browserPid = async () => { throw new Error('SystemInfo not available'); };
+    const exec = createExecutor(TEST_EXECUTOR, {});
+    for (const act of [action('click', { ref: '@e1' }), action('press', { args: { key: 'Enter' } }), action('scroll', { args: { direction: 'down' } })]) {
+      await assert.rejects(
+        () => exec.execute([act], session, makeBrief()),
+        (err) => err.fatal === true && /could not identify the browser process .*SystemInfo not available/.test(err.message)
+      );
+    }
+    assert.strictEqual(lastDriver.ops.length, 0);
+  });
+
+  await test('a click on an element that has vanished is an error, and no input is sent', async () => {
+    const session = makeFakeSession([makeBrief()]);
+    session.page.gone.add(111);   // @e1 was removed after the page was read
+    const { obs, driver } = await run(action('click', { ref: '@e1' }), { session });
+    assert.strictEqual(obs.status, 'error');
+    assert.match(obs.error, /@e1 is no longer on the page/);
+    assert.strictEqual(driver.ops.length, 0, 'the place where it used to be was not clicked');
+  });
+
+  await test('an element below the fold is scrolled into view and clicked where it then is', async () => {
+    const brief = makeBrief({ elements: [{ ref: '@e1', role: 'button', name: 'Far', bbox: [100, 1500, 200, 40] }] });
+    const { obs, driver, session } = await run(action('click', { ref: '@e1' }), { brief });
+    assert.strictEqual(obs.status, 'ok', obs.error);
+    assert.strictEqual(session.page.scrollY, 740, 'scrolled just far enough to show all of it');
+    assert.deepStrictEqual([sent(driver, 'click')[0].x, sent(driver, 'click')[0].y], [200, 780]);
+  });
+
+  await test('an element cut off by the bottom edge that cannot scroll is clicked inside its visible part', async () => {
+    // A bar pinned to the window, 60 px tall, half of it below the bottom edge.
+    const brief = makeBrief({ elements: [{ ref: '@e1', role: 'button', name: 'Accept', bbox: [100, 770, 200, 60] }] });
+    const session = makeFakeSession([brief]);
+    session.page.fixed.add(111);
+    const { obs, driver } = await run(action('click', { ref: '@e1' }), { session, brief });
+    assert.strictEqual(obs.status, 'ok', obs.error);
+    const click = sent(driver, 'click')[0];
+    assert.deepStrictEqual([click.x, click.y], [200, 785], 'the middle of the 30 px that show');
+    assert.ok(click.y < 800, 'not below the bottom edge of the page');
+  });
+
+  await test('with humanize on, the aim is nudged but never leaves the visible part', async () => {
+    const brief = makeBrief({ elements: [{ ref: '@e1', role: 'button', name: 'Accept', bbox: [100, 796, 200, 60] }] });   // 4 px show
+    for (let i = 0; i < 25; i++) {
+      const session = makeFakeSession([brief]);
+      session.page.fixed.add(111);
+      const { obs, driver } = await run(action('click', { ref: '@e1' }), {
+        session, brief,
+        executor: { humanize: { enabled: true, preClickPauseMsMin: 0, preClickPauseMsMax: 0 } },
+      });
+      assert.strictEqual(obs.status, 'ok', obs.error);
+      const { x, y } = sent(driver, 'click')[0];
+      assert.ok(y >= 796 && y <= 800 && x >= 100 && x <= 300, `aimed at (${x}, ${y})`);
+    }
+  });
+
+  await test('if a person uses the mouse between the aim and the press, the click is aimed again from scratch', async () => {
+    let idleAsks = 0;
+    const { obs, driver } = await run(action('click', { ref: '@e1' }), {
+      driver: {
+        // The second check (after the pointer has travelled) finds the person
+        // active; meanwhile the element has moved 200 px down the page.
+        idle: () => {
+          if (++idleAsks === 2) { NODE_BOXES.set(111, [100, 400, 300, 40]); return { userIdleMs: 0 }; }
+          return { userIdleMs: Number.MAX_SAFE_INTEGER };
+        },
+      },
+    });
+    assert.strictEqual(obs.status, 'ok', obs.error);
+    assert.deepStrictEqual(driver.ops.map(o => o.op), ['move', 'move', 'click']);
+    assert.deepStrictEqual(sent(driver, 'move').map(m => [m.x, m.y]), [[250, 220], [250, 420]]);
+    assert.deepStrictEqual([sent(driver, 'click')[0].x, sent(driver, 'click')[0].y], [250, 420], 'pressed where the element is now');
+  });
+
+  await test('a last-instant refusal by the driver is waited out and tried again, never sent blind', async () => {
+    let clicks = 0;
+    const { obs, driver } = await run(action('click', { ref: '@e1' }), {
+      driver: { click: () => { if (++clicks === 1) throw refusal('not-frontmost', 'process 4242 is not the frontmost app (in front: Finder)'); return {}; } },
+    });
+    assert.strictEqual(obs.status, 'ok', obs.error);
+    assert.deepStrictEqual(driver.ops.map(o => o.op), ['move', 'click', 'move', 'click']);
+  });
+
+  await test('when input cannot reach the browser for the configured time, the session ends', async () => {
+    nextDriver({ click: () => { throw refusal('not-over-window', 'the window at (250, 220) belongs to Finder, not to process 4242'); } });
+    const exec = createExecutor({ ...TEST_EXECUTOR, frontmostTimeoutMs: 1 }, { afterActionMs: 0, maxMs: 0 });
+    await assert.rejects(
+      () => exec.execute([action('click', { ref: '@e1' })], makeFakeSession([makeBrief()]), makeBrief()),
+      (err) => err.fatal === true && /input could not reach the browser .*belongs to Finder/.test(err.message)
+    );
+  });
+
+  await test('typing that was cut short says how far it got, and is not typed again', async () => {
+    const { obs, driver } = await run(action('type', { ref: '@e1', args: { text: 'abcdefgh' } }), {
+      driver: { type: () => { throw refusal('not-frontmost', 'the app changed', { done: 3, typed: 3, total: 8, front: { pid: 77, name: 'Finder' } }); } },
+    });
+    assert.strictEqual(obs.status, 'error');
+    assert.match(obs.error, /typing stopped after 3 of 8 characters .*Finder came forward.*Read the page/);
+    assert.strictEqual(sent(driver, 'type').length, 1, 'no second attempt on a half-filled field');
+  });
+
+  await test('typing refused before the first character starts again from the click', async () => {
+    let types = 0;
+    const { obs, driver } = await run(action('type', { ref: '@e1', args: { text: 'hi' } }), {
+      driver: { type: (cmd) => { if (++types === 1) throw refusal('not-frontmost', 'the app changed', { typed: 0, total: 2 }); return { typed: 2, total: 2 }; } },
+    });
+    assert.strictEqual(obs.status, 'ok', obs.error);
+    assert.deepStrictEqual(driver.ops.map(o => o.op), ['move', 'click', 'key', 'type', 'move', 'click', 'key', 'type']);
+  });
+
+  await test('a line break is refused in a single-line field before anything is typed, and typed in a multi-line one', async () => {
+    let r = await run(action('type', { ref: '@e1', args: { text: 'first\nsecond' } }));
+    assert.strictEqual(r.obs.status, 'error');
+    assert.match(r.obs.error, /line break.*not a multi-line field/);
+    assert.strictEqual(r.driver.ops.length, 0, 'not even the focus click');
+
+    const brief = makeBrief({ elements: [{ ref: '@e1', role: 'textbox', name: 'Message', multiline: true, bbox: [100, 200, 300, 40] }] });
+    r = await run(action('type', { ref: '@e1', args: { text: 'first\nsecond' } }), { brief });
+    assert.strictEqual(r.obs.status, 'ok', r.obs.error);
+    assert.strictEqual(sent(r.driver, 'type')[0].text, 'first\nsecond');
+  });
+
+  await test('scroll: the amount must be a positive number; one larger than the document is cut back to it', async () => {
+    for (const amount of [-300, 0, Infinity]) {
+      const { obs, driver } = await run(action('scroll', { args: { direction: 'down', amount } }));
+      assert.strictEqual(obs.status, 'error', `amount ${amount}`);
+      assert.match(obs.error, /positive number of pixels/);
+      assert.strictEqual(driver.ops.length, 0, 'nothing was sent, not even the pointer move');
+    }
+    const { obs, driver } = await run(action('scroll', { args: { direction: 'down', amount: 1e12 } }));   // the fake document is 4,000 px tall
+    assert.strictEqual(obs.status, 'ok', obs.error);
+    assert.strictEqual(wheels(driver)[0].dy, -4000);
+  });
+
+  await test('scroll: all four directions, by most of a screen when no amount is given', async () => {
+    const expected = { down: [0, -680], up: [0, 680], right: [-850, 0], left: [850, 0] };
+    for (const [direction, [dx, dy]] of Object.entries(expected)) {
+      const { driver } = await run(action('scroll', { args: { direction } }));
+      assert.deepStrictEqual([wheels(driver)[0].dx, wheels(driver)[0].dy], [dx, dy], direction);
+    }
+  });
+
+  await test('scroll: distance and aim follow the page zoom', async () => {
+    // At 125% the same window area shows 800×640 CSS pixels.
+    const session = makeFakeSession([makeBrief()]);
+    Object.assign(session.page, { zoom: 1.25, width: 800, height: 640 });
+    const { obs, driver } = await run(action('scroll', { args: { direction: 'down', amount: 400 } }), { session });
+    assert.strictEqual(obs.status, 'ok', obs.error);
+    assert.strictEqual(wheels(driver)[0].dy, -500, '400 CSS pixels are 500 screen points at 125%');
+    assert.deepStrictEqual([sent(driver, 'move')[0].x, sent(driver, 'move')[0].y], [500, 400], 'the middle of the area on screen');
+  });
+
+  await test('click: the aim follows the page zoom', async () => {
+    const session = makeFakeSession([makeBrief()]);
+    Object.assign(session.page, { zoom: 1.25, width: 800, height: 640 });
+    const { obs, driver } = await run(action('click', { ref: '@e1' }), { session });
+    assert.strictEqual(obs.status, 'ok', obs.error);
+    // @e1's middle is (250, 220) on the page: 1.25× that on screen.
+    assert.deepStrictEqual([sent(driver, 'click')[0].x, sent(driver, 'click')[0].y], [312.5, 275]);
+  });
+
+  await test('a scroll the driver stopped part-way is not an error: the page has moved', async () => {
+    const { obs } = await run(action('scroll', { args: { direction: 'down' } }), {
+      driver: { scroll: () => { throw refusal('pointer-moved', 'the pointer was moved during the scroll', { done: 0.4 }); } },
+    });
+    assert.strictEqual(obs.status, 'ok', obs.error);
+  });
+
+  await test('press hands the keyboard focus to the page before the key goes out', async () => {
+    const session = makeFakeSession([makeBrief()]);
+    const { obs } = await run(action('press', { args: { key: 'ArrowDown' } }), {
+      session, driver: { key: () => { session.calls.push(['key']); return {}; } },
+    });
+    assert.strictEqual(obs.status, 'ok', obs.error);
+    assert.deepStrictEqual(session.calls.map(c => c[0]), ['bringToFront', 'key']);
+  });
+
+  await test('navigate loads the page and then gives it the keyboard focus', async () => {
+    const { obs, session, driver } = await run(action('navigate', { args: { url: 'example.test/start' } }));
+    assert.strictEqual(obs.status, 'ok', obs.error);
+    assert.deepStrictEqual(session.calls.map(c => c[0]), ['navigate', 'bringToFront']);
+    assert.strictEqual(session.calls[0][1], 'https://example.test/start');
+    assert.strictEqual(driver.ops.length, 0, 'loading a page is not mouse or keyboard input');
+  });
+
+  await test('navigate: a load that failed is an error, not "loaded"', async () => {
+    const session = makeFakeSession([makeBrief()]);
+    session.page.loadError = 'net::ERR_NAME_NOT_RESOLVED';
+    let r = await run(action('navigate', { args: { url: 'https://nope.invalid/' } }), { session });
+    assert.strictEqual(r.obs.status, 'error');
+    assert.match(r.obs.error, /could not load https:\/\/nope\.invalid\/: net::ERR_NAME_NOT_RESOLVED/);
+
+    session.page.loadError = 'net::ERR_ABORTED';
+    r = await run(action('navigate', { args: { url: 'https://example.test/report.zip' } }), { session });
+    assert.match(r.obs.error, /did not open as a page .*download/);
+  });
+
+  await test('navigate with address-bar typing: the URL is typed for our process, then the page gets the focus back', async () => {
+    const session = makeFakeSession([makeBrief()]);
+    const quick = { enabled: true, typeOmnibox: true, keystrokeDelayMsMin: 0, keystrokeDelayMsMax: 0, mouseSpeedPxPerSec: 1e9, mouseJitterPx: 0 };
+    const { obs, driver } = await run(action('navigate', { args: { url: 'https://example.test/' } }), {
+      session, executor: { humanize: quick },
+      driver: { type: (cmd) => { session.calls.push(['typed-url']); return { typed: cmd.text.length, total: cmd.text.length }; } },
+    });
+    assert.strictEqual(obs.status, 'ok', obs.error);
+    assert.deepStrictEqual(driver.ops.map(o => o.op), ['move', 'key', 'type']);
+    assert.ok(driver.ops.every(o => o.pid === CHROME_PID));
+    assert.strictEqual(sent(driver, 'type')[0].text, 'https://example.test/');
+    const order = session.calls.map(c => c[0]);
+    assert.strictEqual(order[order.length - 1], 'bringToFront', 'the last thing: focus back from the address bar to the page');
+    assert.ok(order.indexOf('typed-url') < order.lastIndexOf('bringToFront'));
+  });
+
+  await test('navigate with address-bar typing: a refusal of the cosmetic typing does not stop the load', async () => {
+    const session = makeFakeSession([makeBrief()]);
+    const quick = { enabled: true, typeOmnibox: true, keystrokeDelayMsMin: 0, keystrokeDelayMsMax: 0, mouseSpeedPxPerSec: 1e9, mouseJitterPx: 0 };
+    const { obs } = await run(action('navigate', { args: { url: 'https://example.test/' } }), {
+      session, executor: { humanize: quick },
+      driver: { key: () => { throw refusal('not-frontmost', 'the app changed'); } },
+    });
+    assert.strictEqual(obs.status, 'ok', obs.error);
+    assert.ok(session.calls.some(c => c[0] === 'navigate'));
+  });
+}
+
+// The real client that talks to the driver process, against a scripted helper:
+// a small program that speaks the driver's protocol and sends no input.
+async function driverClientSuite() {
+  console.log('\ndriver client (the helper process):');
+  const { BrowserInputClient, expectedWorkMs, REPLY_GRACE_MS } = osExec;
+  if (process.platform !== 'darwin' && process.platform !== 'linux') return;
+
+  // Writes the scripted helper and returns its path. `silent`: ops it never answers.
+  function helper({ version = 3, trusted = true, silent = [], mode = 0o755 } = {}) {
+    const file = path.join(scratchDir(), 'fake-browser-input');
+    const script = `#!${process.execPath}
+const cfg = ${JSON.stringify({ version, trusted, silent })};
+let buf = '';
+process.stdin.on('data', (d) => {
+  buf += d;
+  let i;
+  while ((i = buf.indexOf('\\n')) >= 0) {
+    const line = buf.slice(0, i); buf = buf.slice(i + 1);
+    if (!line.trim()) continue;
+    const m = JSON.parse(line);
+    if (cfg.silent.includes(m.op)) continue;
+    if (m.op === 'die') process.exit(3);
+    if (m.op === 'refuse') { process.stdout.write(JSON.stringify({ id: m.id, ok: false, error: 'no', code: 'not-frontmost', data: { done: 0 } }) + '\\n'); continue; }
+    const data = m.op === 'version' ? { version: cfg.version } : m.op === 'axtrusted' ? { trusted: cfg.trusted } : {};
+    process.stdout.write(JSON.stringify({ id: m.id, ok: true, data }) + '\\n');
+  }
+});
+process.stdin.on('end', () => process.exit(0));
+`;
+    fs.writeFileSync(file, script, { mode });
+    return file;
+  }
+
+  await test('starts, checks version and permission, answers, and closes', async () => {
+    const client = new BrowserInputClient(helper());
+    await client.init();
+    assert.deepStrictEqual(await client.send({ op: 'ping' }), {});
+    await client.close();
+    await assert.rejects(() => client.send({ op: 'ping' }), /closed/);
+  });
+
+  await test('an outdated driver is refused at start-up, with how to rebuild it', async () => {
+    const client = new BrowserInputClient(helper({ version: 2 }));
+    await assert.rejects(() => client.init(), /browser-input is version 2, but this code needs version 3\. Build it with: bash native\//);
+  });
+
+  await test('a driver without permission to send input is refused at start-up', async () => {
+    const client = new BrowserInputClient(helper({ trusted: false }));
+    await assert.rejects(() => client.init(), /not allowed to send input|cannot send input in this session/);
+  });
+
+  await test('a driver file that cannot be executed is an ordinary error, not a crash', async () => {
+    const client = new BrowserInputClient(helper({ mode: 0o644 }));
+    await assert.rejects(() => client.init(), /browser-input could not be started/);
+  });
+
+  await test('a missing driver says how to build it', async () => {
+    const client = new BrowserInputClient(path.join(scratchDir(), 'nope'));
+    await assert.rejects(() => client.init(), /binary not found .*Build it with: bash native\//);
+  });
+
+  await test('a driver that dies fails what was waiting on it, and later sends, without crashing', async () => {
+    const client = new BrowserInputClient(helper());
+    await client.init();
+    await assert.rejects(() => client.send({ op: 'die' }), /browser-input exited \(code 3\)/);
+    await assert.rejects(() => client.send({ op: 'ping' }), /closed/);
+  });
+
+  await test('a refusal carries its code and data to the caller', async () => {
+    const client = new BrowserInputClient(helper());
+    await client.init();
+    await assert.rejects(() => client.send({ op: 'refuse' }), (err) => err.code === 'not-frontmost' && err.data.done === 0);
+    await client.close();
+  });
+
+  await test('a driver that stops answering is stopped, and the failure ends the session', async () => {
+    const client = new BrowserInputClient(helper({ silent: ['move'] }));
+    await client.init();
+    client.replyGraceMs = 150;
+    const child = client.child;
+    await assert.rejects(
+      () => client.send({ op: 'move', x: 1, y: 1 }),
+      (err) => err.fatal === true && /did not answer within .*op=move.*the driver was stopped/.test(err.message)
+    );
+    assert.strictEqual(child.killed, true, 'so it cannot go on sending input nobody is waiting for');
+  });
+
+  await test('an optional lookup with its own short limit just gives up; the driver stays usable', async () => {
+    const client = new BrowserInputClient(helper({ silent: ['webarea'] }));
+    await client.init();
+    await assert.rejects(() => client.send({ op: 'webarea', pid: 1 }, 50), (err) => !err.fatal && /timed out after 50ms/.test(err.message));
+    assert.deepStrictEqual(await client.send({ op: 'ping' }), {});
+    await client.close();
+  });
+
+  await test('the time allowed for a reply grows with the work: long text is not cut off', () => {
+    // 5,000 characters at up to 60 ms each is five minutes of typing.
+    const typing = expectedWorkMs({ op: 'type', text: 'x'.repeat(5000), delayMsMax: 60 });
+    assert.ok(typing >= 5000 * 60, `allowed ${typing} ms`);
+    assert.strictEqual(expectedWorkMs({ op: 'click' }), 0);
+    assert.strictEqual(expectedWorkMs({ op: 'scrollGesture', durationMs: 400 }), 400);
+    assert.strictEqual(REPLY_GRACE_MS, 60000);
+  });
+}
+
+// The session's connection handling, against a made-up browser.
+async function connectSuite() {
+  console.log('\nconnection (tabs, reconnecting, deadlines):');
+  const { withDeadline } = require('../lib/connect');
+
+  await test('a command the browser never answers fails after its deadline instead of hanging', async () => {
+    const client = withDeadline({ send: () => new Promise(() => {}) }, 60);
+    // The deadline's timer does not keep the process alive by itself (a real
+    // connection does); this stands in for the open connection.
+    const connection = setInterval(() => {}, 1000);
+    try {
+      await assert.rejects(() => client.send('Runtime.evaluate', {}), /the browser did not answer Runtime\.evaluate within/);
+    } finally { clearInterval(connection); }
+  });
+
+  await test('answers and errors pass through the deadline wrapper unchanged', async () => {
+    const client = withDeadline({ send: async (method, params) => { if (method === 'bad') throw new Error('boom'); return { method, params }; } }, 1000);
+    assert.deepStrictEqual(await client.send('Page.enable', { a: 1 }), { method: 'Page.enable', params: { a: 1 } });
+    await assert.rejects(() => client.send('bad'), /boom/);
+  });
+
+  // A made-up browser for lib/connect.js. `world.tabs` is what exists (in the
+  // order /json/list gives: most recently used first); `world.targetOrder` is
+  // the order Target.getTargets gives (no useful order); `world.dead` holds tab
+  // ids whose connection fails; `world.refuse` holds tab ids that cannot be
+  // connected to at all.
+  async function withBrowser(world, fn) {
+    const connectPath = require.resolve('../lib/connect');
+    const launchPath = require.resolve('../lib/launch');
+    const extractPath = require.resolve('../lib/extract');
+    const cdpPath = require.resolve('chrome-remote-interface');
+    const saved = { cdp: require.cache[cdpPath].exports, extract: require.cache[extractPath].exports };
+    world.opened = [];
+    world.dead = world.dead || new Set();
+    world.refuse = world.refuse || new Set();
+    const info = (t) => ({ targetId: t.id, type: 'page', url: t.url || `https://example.test/${t.id}`, title: t.id, openerId: t.openerId });
+    const fakeCDP = async ({ target }) => {
+      const isBrowser = typeof target === 'string' && target.startsWith('ws://');
+      const id = isBrowser ? 'browser' : (typeof target === 'string' ? target : target.id);
+      if (!isBrowser && (world.refuse.has(id) || !world.tabs.some(t => t.id === id))) throw new Error(`No such target id: ${id}`);
+      world.opened.push(id);
+      const guard = () => { if (!isBrowser && (world.dead.has(id) || !world.tabs.some(t => t.id === id))) throw new Error('WebSocket is not open: readyState 3 (CLOSED)'); };
+      const client = {
+        id,
+        send: async () => ({}),
+        on() {},
+        close: async () => {},
+        Accessibility: { enable: async () => { guard(); } },
+        Target: {
+          getTargets: async () => ({ targetInfos: (world.targetOrder || world.tabs.map(t => t.id)).map(tid => world.tabs.find(t => t.id === tid)).filter(Boolean).map(info) }),
+          getTargetInfo: async ({ targetId }) => { guard(); return { targetInfo: info(world.tabs.find(t => t.id === targetId)) }; },
+        },
+        SystemInfo: { getProcessInfo: async () => { world.pidAsks = (world.pidAsks || 0) + 1; return { processInfo: [{ type: 'GPU', id: 9 }, { type: 'browser', id: 4242 }] }; } },
+      };
+      return client;
+    };
+    fakeCDP.List = async () => world.tabs.map(t => ({ id: t.id, type: 'page', url: t.url || `https://example.test/${t.id}`, title: t.id }));
+    fakeCDP.Version = async () => ({ webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/browser/test' });
+    fakeCDP.New = async () => ({});
+    require.cache[cdpPath].exports = fakeCDP;
+    // Reading a page: just say which tab was read (and fail on a dead connection).
+    require.cache[extractPath].exports = { ...saved.extract, performExtract: async (client) => {
+      if (world.dead.has(client.id) || !world.tabs.some(t => t.id === client.id)) throw new Error('WebSocket is not open: readyState 3 (CLOSED)');
+      return { readFrom: client.id };
+    } };
+    delete require.cache[connectPath];
+    delete require.cache[launchPath];
+    const quiet = process.stderr.write;
+    process.stderr.write = () => true;   // "N tabs open" notices
+    try {
+      return await fn(require('../lib/connect'), world);
+    } finally {
+      process.stderr.write = quiet;
+      require.cache[cdpPath].exports = saved.cdp;
+      require.cache[extractPath].exports = saved.extract;
+      delete require.cache[connectPath];
+      delete require.cache[launchPath];
+    }
+  }
+
+  await test('connect attaches to the tab used most recently', async () => {
+    await withBrowser({ tabs: [{ id: 'C' }, { id: 'B' }, { id: 'A' }] }, async ({ connect }) => {
+      const session = await connect({ port: 9222 });
+      assert.strictEqual((await session.extract()).readFrom, 'C');
+    });
+  });
+
+  await test('the browser\'s process id is asked of the browser itself, once', async () => {
+    await withBrowser({ tabs: [{ id: 'A' }] }, async ({ connect }, world) => {
+      const session = await connect({ port: 9222 });
+      assert.strictEqual(await session.browserPid(), 4242);
+      assert.strictEqual(await session.browserPid(), 4242);
+      assert.strictEqual(world.pidAsks, 1);
+      assert.ok(world.opened.includes('browser'), 'over a connection to the browser, not to a tab');
+    });
+  });
+
+  await test('a popup our tab opened is followed; when it closes the session returns to the tab that opened it', async () => {
+    // Target.getTargets lists in no useful order; /json/list (world.tabs) is by last use.
+    const world = { tabs: [{ id: 'A' }, { id: 'other' }], targetOrder: ['other', 'A'] };
+    await withBrowser(world, async ({ connect }) => {
+      const session = await connect({ port: 9222 });
+      await session.followActiveTab(false);                                  // baseline
+      world.tabs = [{ id: 'pop', openerId: 'A' }, { id: 'A' }, { id: 'other' }];
+      world.targetOrder = ['other', 'pop', 'A'];
+      assert.strictEqual(await session.followActiveTab(true), true);
+      assert.strictEqual((await session.extract()).readFrom, 'pop');
+
+      // The popup closes. Its own connection is dead — the list of tabs has to
+      // come from the browser connection — and the opener is where to go, even
+      // though another tab was used more recently.
+      world.tabs = [{ id: 'other' }, { id: 'A' }];
+      world.targetOrder = ['A', 'other'];
+      assert.strictEqual(await session.followActiveTab(false), true);
+      assert.strictEqual((await session.extract()).readFrom, 'A');
+    });
+  });
+
+  await test('a lost connection is re-made on the next read, starting with the very first call that fails', async () => {
+    const world = { tabs: [{ id: 'A' }] };
+    await withBrowser(world, async ({ connect }) => {
+      const session = await connect({ port: 9222 });
+      world.dead.add('A');                       // the connection drops before anything was read
+      world.reviveOnConnect = true;
+      const before = world.opened.length;
+      const reading = session.extract();
+      world.dead.delete('A');                    // (the tab itself is fine; only the old socket died)
+      assert.strictEqual((await reading).readFrom, 'A');
+      assert.ok(world.opened.length > before, 'a new connection was opened');
+    });
+  });
+
+  await test('one failed reconnect does not break the session for good', async () => {
+    const world = { tabs: [{ id: 'A' }] };
+    await withBrowser(world, async ({ connect }) => {
+      const session = await connect({ port: 9222 });
+      await session.extract();
+      // Chrome is restarting: the old connection is dead and nothing can be attached to.
+      world.dead.add('A');
+      world.refuse.add('A');
+      await assert.rejects(() => session.extract());
+      await assert.rejects(() => session.extract());
+      // It is back.
+      world.dead.delete('A');
+      world.refuse.delete('A');
+      assert.strictEqual((await session.extract()).readFrom, 'A', 'the session recovered by itself');
+    });
+  });
+
+  await test('when our tab is closed outright, the next read lands on the tab used most recently', async () => {
+    const world = { tabs: [{ id: 'A' }, { id: 'B' }, { id: 'C' }] };
+    await withBrowser(world, async ({ connect }) => {
+      const session = await connect({ port: 9222 });
+      await session.extract();
+      world.tabs = [{ id: 'C' }, { id: 'B' }];   // A is gone; C was used last
+      assert.strictEqual((await session.extract()).readFrom, 'C');
+    });
+  });
+}
+
 // ─── main ────────────────────────────────────────────────────────────────────
+
+// A run that stops before the summary must not look like a pass: if the event
+// loop empties while a test is still waiting, Node exits with code 0.
+let finished = false;
+process.on('exit', () => {
+  if (finished) return;
+  console.error(`\ntest run ended early, after ${passed + failed} tests — a test was left waiting on something that never happened`);
+  process.exitCode = 1;
+});
 
 (async () => {
   try {
@@ -2279,6 +3174,9 @@ async function safetySuite() {
     await osGateSuite();
     await validateSuite();
     await executeSuite();
+    await guardSuite();
+    await driverClientSuite();
+    await connectSuite();
     await targetingSuite();
     await configSuite();
     await launchSuite();
@@ -2293,6 +3191,7 @@ async function safetySuite() {
   } finally {
     for (const dir of scratchDirs) fs.rmSync(dir, { recursive: true, force: true });
   }
+  finished = true;
   console.log(`\n${passed + failed} tests: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exitCode = 1;
 })();

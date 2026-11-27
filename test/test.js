@@ -230,11 +230,13 @@ test('bboxArr: rounds floats and returns array', () => {
 // ─── chooseTab: tab-following policy (pure) ──────────────────────────────────
 // Models the OAuth/popup lifecycle: open a popup, then close it and return.
 
+// `pages` is given most recently used first — the order Session._pages puts
+// them in — so "the newest" is the first match.
 test('chooseTab: follows a popup our tab opened (openerId), newest wins', () => {
   const pages = [
-    { targetId: 'A', openerId: undefined },           // our tab
+    { targetId: 'pop2', openerId: 'A' },              // second popup (used last)
     { targetId: 'pop1', openerId: 'A' },              // first popup
-    { targetId: 'pop2', openerId: 'A' },              // second popup (newer)
+    { targetId: 'A', openerId: undefined },           // our tab
   ];
   const got = chooseTab({ pages, currentId: 'A', openerId: null, knownIds: new Set(['A']) });
   assert.strictEqual(got, 'pop2');
@@ -296,8 +298,8 @@ test('chooseTab: when our tab closes, returns to its opener (the OAuth round-tri
   assert.strictEqual(got, 'A');
 });
 
-test('chooseTab: closed tab with a vanished opener falls back to the newest page', () => {
-  const pages = [{ targetId: 'X', openerId: undefined }, { targetId: 'Y', openerId: undefined }];
+test('chooseTab: closed tab with a vanished opener falls back to the page used most recently', () => {
+  const pages = [{ targetId: 'Y', openerId: undefined }, { targetId: 'X', openerId: undefined }];
   const got = chooseTab({ pages, currentId: 'pop', openerId: 'gone', knownIds: new Set(['pop']) });
   assert.strictEqual(got, 'Y');
 });
