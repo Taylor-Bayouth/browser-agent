@@ -55,9 +55,8 @@ to notice the harness: headless hints, WebDriver flags, synthetic input,
 extension residue, strange timing, DOM mutation.
 
 Browser Agent uses the Chrome you already have and sends every click, keystroke
-and wheel scroll through the OS's own trusted input path — `CGEventPost` on
-macOS, XTEST on Linux — the same channel used by real mouse and keyboard
-hardware. There is no synthetic-input mode to fall back to. The driver humanizes
+and wheel scroll through the OS's own trusted input path — macOS's
+`CGEventPost`, the same channel used by real mouse and keyboard hardware. There is no synthetic-input mode to fall back to. The driver humanizes
 movement and typing, sends input only to the one Chrome it was started for, and
 pauses while you use the machine.
 
@@ -77,8 +76,7 @@ Prerequisites:
 
 - Node.js 22 or newer
 - Google Chrome or Chromium
-- macOS, or Linux in an X11 session (not Wayland) — input is real, so it needs a
-  real desktop that is awake and unlocked
+- macOS — input is real, so it needs a real desktop that is awake and unlocked
 
 ```bash
 git clone https://github.com/Taylor-Bayouth/browser-agent.git
@@ -108,31 +106,29 @@ model. Read [`examples/openai/`](examples/openai/) to see the whole wiring.
 The first run sets the machine up:
 
 - builds the `browser-input` helper, the driver every mouse and keyboard
-  action goes through, from the source in this checkout
-  - macOS: needs the Xcode command-line tools (`xcode-select --install`). On a
-    Mac without them, setup offers a signed helper from GitHub Releases instead;
-    it is used only if Apple's signature check says this project signed it and
-    it is the version this code expects
-  - Linux: needs a C compiler and the X11 development headers
-- checks OS input permission
-  - macOS: requests Accessibility permission and opens the correct System
-    Settings pane; grant access, then re-run if macOS has not reported it yet
-  - Linux: verifies it is an X11 session with a reachable display
+  action goes through, from the source in this checkout. That needs the Xcode
+  command-line tools (`xcode-select --install`). On a Mac without them, setup
+  offers a signed helper from GitHub Releases instead; it is used only if
+  Apple's signature check says this project signed it and it is the version
+  this code expects
+- checks OS input permission: requests Accessibility permission and opens the
+  correct System Settings pane; grant access, then re-run if macOS has not
+  reported it yet
 - launches regular Chrome with an isolated profile at `~/.browser-agent/profile`
   and brings it to the front
 
-The native helper binary is not committed to git; `native/*/browser-input/bin/`
-is a local build/download output. To build it yourself on macOS:
+The native helper binary is not committed to git; `native/macos/browser-input/bin/`
+is a local build/download output. To build it yourself:
 
 ```bash
 xcode-select --install
 bash native/macos/browser-input/build.sh
 ```
 
-Each helper reports a build version; preflight rebuilds an outdated one on its
-own, and the executor refuses to run with one. Bump `DRIVER_VERSION` in both
-native sources and in `lib/driver.js` together whenever the helper's behavior or
-protocol changes.
+The helper reports a build version; preflight rebuilds an outdated one on its
+own, and the executor refuses to run with one. Bump `DRIVER_VERSION` in
+`native/macos/browser-input/main.swift` and in `lib/driver.js` together whenever
+the helper's behavior or protocol changes.
 
 If Chrome is installed somewhere unusual, set `BROWSER_AGENT_CHROME_PATH` or
 `chrome.executablePath` in `browser-agent.config.json`.
@@ -216,18 +212,13 @@ Things worth knowing:
 
 Screenshots and downloads are written to `output/` (or `outputDir`).
 
-## Platforms
+## Platform
 
-Browser Agent has one input path: the `browser-input` driver. Every click,
-keystroke and wheel scroll is posted by the operating system, never synthesized
-over the DevTools connection.
-
-| Platform | Input channel | Status |
-|---|---|---|
-| macOS | `CGEventPost` | supported — needs Accessibility permission |
-| Linux, X11 session | `XTEST` | supported; see the note below |
-| Linux, Wayland session | — | not supported, Xwayland included: XTEST does not reach the desktop there |
-| Windows | — | not supported |
+macOS only. Browser Agent has one input path: the `browser-input` driver, a
+small macOS program. Every click, keystroke and wheel scroll is posted by the
+operating system (`CGEventPost`), never synthesized over the DevTools
+connection. It needs Accessibility permission. Linux and Windows are not
+supported.
 
 Because the input is real, it needs a real desktop: the browser-agent Chrome must
 be the frontmost app on a screen that is awake and unlocked. A running screen
@@ -239,12 +230,6 @@ and every click, key and scroll carries it: the executor waits for that process
 to be frontmost, and the driver checks again at the instant it sends — and, for
 a click or scroll, that the window under the pointer belongs to it. Another
 Chrome that happens to be in front, your everyday one included, does not count.
-
-The Linux driver's logic is tested against a stand-in for X11
-(`test/driver.test.js`), which runs on any machine. That is not the same as
-having been run on a Linux desktop; expect to verify it there. On Linux, Chrome must run as an X
-client (the default); launching it with `--ozone-platform=wayland` bypasses X11,
-so input cannot reach it.
 
 Reading the page uses Chrome DevTools Protocol, and so do three actions that are
 not mouse or keyboard input: loading a URL (the address-bar typing you see is
@@ -286,9 +271,8 @@ Guardrails today:
 - what is typed in a password field never reaches the model: fields of type
   password, fields the page marks as a password, and fields drawn as dots
 - reading the page, screenshots, file discovery and downloads inject no script
-  and change nothing in the page. The only JavaScript ever evaluated is two
-  read-only checks: `document.readyState` while waiting for a load, and
-  `window.devicePixelRatio` on Linux
+  and change nothing in the page. The only JavaScript ever evaluated is one
+  read-only check: `document.readyState` while waiting for a load
 - input goes only to the Chrome the session is connected to, identified by its
   process: it must be the frontmost app and own the window under the pointer,
   checked by the driver itself as each event is sent; input pauses while the
@@ -320,7 +304,7 @@ npm run test:input   # the real mouse-and-keyboard test alone
 ```
 
 `npm test` runs the real executor against a fake driver, the page reader against
-canned browser data, and the Linux driver's logic against a stand-in for X11. The
+canned browser data, and asks the built driver its read-only questions. The
 page-reading browser tests start their own hidden Chrome on a throwaway profile
 and touch nothing you have open. The real-input test (`test/input.test.js`)
 checks that clicks, typing, key presses and scrolling physically reach a page —
@@ -333,7 +317,6 @@ screen is missing.
 
 Good places to push:
 
-- Linux Wayland support in the input driver (it currently requires an X11 session)
 - reading and acting inside frames from other sites (same-site frames are read)
 - more examples: other clients, the Responses API, agent frameworks
 - better detector-facing measurements for humanized input

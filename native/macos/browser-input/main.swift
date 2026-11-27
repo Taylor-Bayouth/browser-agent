@@ -60,8 +60,7 @@ import Carbon.HIToolbox
 // Driver build version. Bump whenever the driver's input behavior or protocol
 // changes. preflight compares this against the version it expects and rebuilds
 // an outdated binary, so a `git pull` that updates this source actually reaches
-// the running driver. Keep in lockstep with EXPECTED_DRIVER_VERSION in
-// lib/preflight.js and DRIVER_VERSION in the Linux main.c.
+// the running driver. Keep in lockstep with DRIVER_VERSION in lib/driver.js.
 //
 //   3: frontapp is live and reports the pid; input ops take "pid" (the guard)
 //      and click/scroll take x/y; keys follow the keyboard layout; typed
@@ -800,8 +799,7 @@ func handle(_ cmd: [String: Any]) {
     case "version":
         // Build version, so preflight can detect an outdated binary and refresh
         // it (an older binary without this op replies ok:false → treated as v0).
-        // "wheel": this driver scrolls by an exact number of pixels.
-        ok(id, ["version": DRIVER_VERSION, "wheel": "pixels"])
+        ok(id, ["version": DRIVER_VERSION])
 
     case "axtrusted":
         // Reports whether this process holds Accessibility permission. Without

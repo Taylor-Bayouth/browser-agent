@@ -18,9 +18,8 @@
 // THIS MOVES THE REAL MOUSE AND TYPES ON THE REAL KEYBOARD for a few seconds.
 // It needs:
 //   - Chrome running on the browser-agent profile        (npm run launch)
-//   - the driver built      (native/<macos|linux>/browser-input/build.sh)
-//   - macOS: Accessibility permission for the app running this;
-//     Linux: a reachable X11 display
+//   - the driver built      (native/macos/browser-input/build.sh)
+//   - Accessibility permission for the app running this
 //   - a screen that is awake and unlocked, so Chrome can be the frontmost app
 //     (a running screen saver counts as locked, and ignores simulated input)
 // When one of these is missing it skips cleanly and says which.
@@ -149,10 +148,9 @@ async function chromeFrontmost(probe, pid) {
 }
 
 // PID of the frontmost application as macOS itself reports it — an answer that
-// does not come from the driver, to check the driver's against. macOS only, via
-// the system's own `lsappinfo`; null when it can't be determined.
+// does not come from the driver, to check the driver's against. Via the system's
+// own `lsappinfo`; null when it can't be determined.
 function frontmostPid() {
-  if (process.platform !== 'darwin') return null;
   try {
     const asn = execFileSync('lsappinfo', ['front'], { encoding: 'utf8' }).trim();
     const info = execFileSync('lsappinfo', ['info', asn], { encoding: 'utf8' });
@@ -182,8 +180,7 @@ const bboxOf = (node) => {
       'Run `npm run launch`, then `BROWSER_AGENT_E2E=1 node test/input.test.js`.');
   }
   if (!fs.existsSync(osExec.DEFAULT_BIN)) {
-    return skip('the browser-input driver is not built',
-      `Build it: bash native/${process.platform === 'linux' ? 'linux' : 'macos'}/browser-input/build.sh`);
+    return skip('the browser-input driver is not built', 'Build it: bash native/macos/browser-input/build.sh');
   }
 
   // A second connection to the driver that sends NO input: it answers the
@@ -194,8 +191,7 @@ const bboxOf = (node) => {
   const { trusted } = await probe.send({ op: 'axtrusted' });
   if (!trusted) {
     await probe.close();
-    return skip('the driver is not allowed to send input',
-      'macOS: grant Accessibility to the app running this. Linux: run inside an X11 session (not Wayland).');
+    return skip('the driver is not allowed to send input', 'Grant Accessibility to the app running this.');
   }
 
   const cfg = loadConfig();
@@ -225,9 +221,9 @@ const bboxOf = (node) => {
       return;
     }
 
-    // Belt and braces on macOS: the system's own answer to "which process is in
-    // front" must agree with the driver's — now, and before every action.
-    const oursInFront = () => process.platform !== 'darwin' || frontmostPid() === ourPid;
+    // Belt and braces: the system's own answer to "which process is in front"
+    // must agree with the driver's — now, and before every action.
+    const oursInFront = () => frontmostPid() === ourPid;
     if (!oursInFront()) {
       skip('macOS and the driver disagree about which app is in front',
         'Start Chrome with `npm run launch` and make sure no other window is in front, then re-run.');
@@ -451,7 +447,7 @@ const bboxOf = (node) => {
       const zoomKey = async (key) => {
         if (!oursInFront()) throw new Error('stopped: the browser-agent Chrome is no longer the frontmost app');
         await osExec.ensureInputSafe(probe, { pid: ourPid });
-        await probe.send({ op: 'key', key, modifiers: [process.platform === 'linux' ? 'ctrl' : 'cmd'], pid: ourPid });
+        await probe.send({ op: 'key', key, modifiers: ['cmd'], pid: ourPid });
       };
       const before = await zoom();
       zoomed = true;                      // reset in the finally block, whatever happens
@@ -471,7 +467,7 @@ const bboxOf = (node) => {
       assert.deepStrictEqual(st.log.clicks, ['btn'], `at zoom ${now} the click must land on the button`);
     });
 
-    if (process.platform === 'darwin') {
+    {
       await testAsync('the driver itself refuses input for a process that is not in front, or aimed outside its window', async () => {
         // Process 1 is never the frontmost app. Nothing may be sent.
         const keysBefore = (await state()).log.keys.length;
@@ -507,13 +503,13 @@ const bboxOf = (node) => {
       assert.deepStrictEqual(cdpInputUsed, [], 'the CDP Input domain was used');
     });
   } finally {
-    // Chrome remembers zoom per site, so put it back (Cmd/Ctrl+0) — but only by
+    // Chrome remembers zoom per site, so put it back (Cmd+0) — but only by
     // sending a key to our own Chrome; the driver refuses otherwise.
     if (zoomed && ourPid) {
       try {
         await probe.send({ op: 'raise', pid: ourPid });
         await osExec.ensureInputSafe(probe, { pid: ourPid });
-        await probe.send({ op: 'key', key: '0', modifiers: [process.platform === 'linux' ? 'ctrl' : 'cmd'], pid: ourPid });
+        await probe.send({ op: 'key', key: '0', modifiers: ['cmd'], pid: ourPid });
       } catch (err) {
         console.error(`  (could not reset the page zoom: ${err.message} — press Cmd+0 in the test Chrome)`);
       }

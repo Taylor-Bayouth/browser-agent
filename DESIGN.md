@@ -248,7 +248,7 @@ Adding an action is one registry entry plus one handler in `lib/executors/os.js`
 | `click` | Real mouse click on the node's hit-region | Everything is read from the live page at click time (`clickablePoint`): the element is scrolled into view, its real hit polygon comes from `DOM.getContentQuads` clamped to the visible page — so an element cut off by the window's edge is aimed at inside the part that shows — and `DOM.getNodeForLocation` (given *document* coordinates) verifies the aim point isn't covered by an unrelated overlay. It is an error, told to the model, when the element no longer exists, has no part on the visible page, or is covered at every candidate point; the snapshot's coordinates are never used instead. The click names its point to the driver, and is aimed again from scratch whenever something interrupts between aiming and pressing (see *Input goes to one process*). |
 | `type` | Click the field, then type the string key by key | Replaces the field's value by default (click → select-all → type); `clear:false` appends. Clearing is gated to text-input roles, so a stray clear on a non-text element can't trigger a page-wide select-all. Each character is the key that produces it on the current keyboard layout. A line break is the Enter key, so text containing one is refused, before anything is typed, unless the field is multi-line. `submit:true` presses Enter afterwards. If typing is cut short because another app came forward, the error says how many characters went in; it is not typed again. |
 | `press` | Press one key at the current focus | `Enter`, `Tab`, `Escape`, `Backspace`, `Space`, the four arrows, `Home`, `End`, `PageUp`, `PageDown`. The tool uses DOM key names; `os.js` maps them to the driver's. The page is given the keyboard focus first (`Page.bringToFront`), so the key does not go to the address bar. |
-| `scroll` | Real wheel scroll | `direction`: up, down, left, right. Optional `amount` in CSS pixels: a positive number, cut back to the document's size (default 85% of the visible page in that direction). The distance follows the page zoom. On X11, where the wheel only turns in whole notches, the first notch is sent alone and measured, and the rest is sent in notches of that size, rounded down. |
+| `scroll` | Real wheel scroll | `direction`: up, down, left, right. Optional `amount` in CSS pixels: a positive number, cut back to the document's size (default 85% of the visible page in that direction). The distance follows the page zoom. |
 | `navigate` | Load a URL | http/https only, and not a local or private address unless `page.allowLocalAddresses` is on. A load that fails (`Page.navigate`'s `errorText`) is an error, not "loaded". Afterwards the page is given the keyboard focus. Not input — see *What still goes over CDP*. |
 | `back` | Go back one history entry | Closes the tab instead when it has no history and other tabs are open. Not input. |
 | `wait` | Sleep for `ms` | For *deliberate* pauses; capped at 30000. Settle still runs after every action — `wait` is not the settle mechanism. |
@@ -299,7 +299,7 @@ A snapshot is only worth reading once the page has caught up. Three waits make t
 
 | Module | Mechanism | Runs on |
 |---|---|---|
-| `lib/executors/os.js` | OS-level input via the `browser-input` helper — `CGEventPost` (macOS) / XTEST (Linux X11) | macOS, Linux (X11 session) |
+| `lib/executors/os.js` | OS-level input via the `browser-input` helper — `CGEventPost` | macOS |
 
 **There is one input path and nothing to select.** Every mouse and keyboard action — `click`, `type`, `press`, `scroll` — goes through the driver. The project used to carry a second, synthetic backend (`cdp`: `Input.dispatchMouseEvent` / `Input.insertText` over DevTools) for CI and headless iteration. It was removed, together with the `executor.backend` key, the `--executor` flag and the `BROWSER_AGENT_EXECUTOR` env var. A leftover request for anything other than `os` is rejected with an explicit error (`assertDriverOnly` in `lib/config.js`) rather than ignored, so someone who asked for synthetic input never gets real cursor movement instead.
 
@@ -309,7 +309,7 @@ CDP input is convenient (zero dependencies, works headless) but synthesized: it 
 
 OS-level input via `CGEventPost` goes through the same kernel pipeline as a real mouse/keyboard, so in-page JS sees `isTrusted: true` events with real timing and (when humanize is on) Bezier motion. This is the path designed to avoid bot detection. As long as a synthetic backend existed, a run could end up on the detectable path by configuration; with it gone, that cannot happen.
 
-The cost is that a run needs a real desktop: the helper built for the platform, permission to post input (macOS Accessibility, or an X11 session on Linux), and the browser-agent Chrome frontmost on an unlocked screen. Headless and CI environments cannot send input, and Wayland sessions (Xwayland included) and Windows are unsupported.
+The cost is that a run needs a real desktop: the helper built, permission to post input (macOS Accessibility), and the browser-agent Chrome frontmost on an unlocked screen. Headless and CI environments cannot send input, and Linux and Windows are unsupported.
 
 ### Input goes to one process
 
@@ -357,7 +357,7 @@ None of these dispatch input events. CDP's `Input` domain is not used anywhere i
 
 Unit tests never spawn the helper. `lib/executors/os.js` builds its helper client through an exported factory (`createInputClient`), which `test/control.test.js` replaces with an in-process fake driver that records the ops it is sent, alongside a fake CDP session that models a small page: where each node is now, how far the page is scrolled, its zoom. The real executor code runs with no binary, no permission and no cursor movement — the gate, the process id on every op, coordinate translation, click targeting through content quads and the "is it covered" hit-test, aiming again after an interruption, clear-before-type. The helper client itself (`BrowserInputClient`) is tested against a scripted helper program, and the launcher against a made-up machine in which starting a program is a stand-in, so no test can open a real Chrome.
 
-`test/reader.test.js` gives the page reader what Chrome would report — an accessibility tree and a DOM snapshot built from a short description of a page — and, opt-in, reads a real page in a hidden Chrome. `test/driver.test.js` compiles the Linux driver against a stand-in for X11 (`test/native/`) that plays a scripted desktop and logs the input it is asked to send, and asks the macOS driver its read-only questions (which key a shortcut is on other keyboard layouts). Neither sends input.
+`test/reader.test.js` gives the page reader what Chrome would report — an accessibility tree and a DOM snapshot built from a short description of a page — and, opt-in, reads a real page in a hidden Chrome. `test/driver.test.js` asks the built driver its read-only questions (which key a shortcut is on other keyboard layouts, which app is in front) and checks that its guard refuses input for a process that is not in front. Neither sends input.
 
 `test/input.test.js` is the opt-in counterpart (`BROWSER_AGENT_E2E=1`): it drives the real driver against a live Chrome and reads the page back to confirm that clicks, typing, key presses and wheel scrolls physically arrived — at 125% zoom, inside a frame, on a button half cut off by the window's edge, in a dropdown — that typed characters carry their own key codes, and that the driver notices another app coming forward and refuses input for a process that is not in front. It moves the real mouse and keyboard, and skips with a reason when the driver, the permission, Chrome, or an unlocked screen is missing.
 
@@ -371,7 +371,6 @@ screen = origin + (x, y) × zoom
 
 - `zoom` — one CSS pixel in screen points: the page zoom (Cmd +/−) times any pinch zoom, both reported by `Page.getLayoutMetrics().cssVisualViewport` (`zoom`, `scale`).
 - `origin` — where the visible page's top-left corner is on screen. On macOS the driver reads the page's actual rectangle through the accessibility API (`webarea`, for our process id); with several web areas in the window (DevTools docked) the one whose size matches the viewport is the page. Otherwise it is derived from `Browser.getWindowBounds`: the page is taken to sit at the window's left edge, below everything in the window that is not page. A width difference is not attributed to the left — it is a scrollbar, and that is on the right. This fallback cannot see a panel docked to the left of or below the page.
-- On Linux the result is multiplied by the display's scale factor (XTEST takes physical pixels).
 
 A point that is not on the visible page is refused rather than converted: it would be the browser's own toolbar, another window, or the Dock.
 
@@ -464,7 +463,7 @@ There is no model, provider, API key, prompt or run-log setting: none of that ex
 
 ## Setup (`lib/preflight.js`)
 
-`openBrowser()` runs setup first unless told not to (`preflight: false`): the `browser-input` driver present and at the expected version (`DRIVER_VERSION` in `lib/driver.js`, bumped together with the constant of the same name in both native sources), input permission available (macOS Accessibility / an X11 session), the project's own Chrome running on its isolated profile (`~/.browser-agent/profile`), and that Chrome brought to the front. Each step is a no-op when already satisfied. Setup errors are `PreflightError`s whose message is meant to be shown as-is.
+`openBrowser()` runs setup first unless told not to (`preflight: false`): the `browser-input` driver present and at the expected version (`DRIVER_VERSION` in `lib/driver.js`, bumped together with the constant of the same name in the driver's source), input permission available (macOS Accessibility), the project's own Chrome running on its isolated profile (`~/.browser-agent/profile`), and that Chrome brought to the front. Each step is a no-op when already satisfied. Setup errors are `PreflightError`s whose message is meant to be shown as-is.
 
 The driver is built from the source in the checkout whenever a compiler is present. On a Mac without the developer tools, setup offers a release download instead; the downloaded binary is installed only if `codesign` verifies it against this project's Apple Developer ID team and it reports the expected version. An outdated driver is never a fallback: the executor refuses to start with one.
 
@@ -477,7 +476,6 @@ The driver is built from the source in the checkout whenever a compiler is prese
 - **Per-element interaction inside a cross-origin frame.** A cross-origin iframe is reported as one unreadable region. Reading and acting inside it needs multi-target stitching — deferred.
 - **Event-driven settle.** See *Settle*.
 - **Typing a URL for real.** `navigate` uses `Page.navigate`; the address-bar typing is cosmetic. Doing the load itself from the keyboard was tried and removed (dropped characters, stray tabs). Revisit only with a reliable way to hold off the first keystroke until the modifier is released.
-- **Running the Linux driver on a Linux desktop.** Its logic is tested against a stand-in for X11; the protocol changes of driver version 3 (the guard, named points, measured wheel notches) have not been exercised on a real X11 session.
 - **Local addresses reached by a link.** The rule in `lib/address.js` covers the addresses given to `navigate` and `save_file`, and keeps a local page from being shown. Stopping the request itself — a link, a redirect — needs interception at the network level (`Fetch`).
 - **Fixed waits.** The waits around a page load (`lib/executors/page.js`), the poll for a page change and the settle pause are fixed durations from config. Driving them from what the page is doing (the *Event-driven settle* above) would remove most of them.
 

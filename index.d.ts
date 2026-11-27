@@ -270,7 +270,7 @@ export interface LaunchOptions {
   userDataDir?: string;
   /** Launch Chrome in headless mode. Default: false */
   headless?: boolean;
-  /** Switch Chrome's sandbox off. Only needed where Chrome cannot run with it; it is done automatically as root on Linux. */
+  /** Switch Chrome's sandbox off. Only for an environment where Chrome cannot run with it. */
   noSandbox?: boolean;
   /** Maximum ms to wait for Chrome to become ready. Default: 30000 */
   timeout?: number;

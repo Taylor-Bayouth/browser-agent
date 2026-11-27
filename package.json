@@ -15,8 +15,6 @@
     "lib/",
     "native/macos/browser-input/main.swift",
     "native/macos/browser-input/build.sh",
-    "native/linux/browser-input/main.c",
-    "native/linux/browser-input/build.sh",
     "browser-agent.config.json",
     "README.md",
     "DESIGN.md",
@@ -52,6 +50,9 @@
   "engines": {
     "node": ">=22"
   },
+  "os": [
+    "darwin"
+  ],
   "type": "commonjs",
   "dependencies": {
     "chrome-remote-interface": "^0.34.0"

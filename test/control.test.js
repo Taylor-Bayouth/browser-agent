@@ -1384,9 +1384,9 @@ async function targetingSuite() {
     assert.strictEqual(pt.y, 30);
   });
 
-  // Select-all is the platform accelerator: Cmd+A on macOS, Ctrl+A elsewhere.
+  // Select-all is Cmd+A.
   const isSelectAll = (o) => o.op === 'key' && o.key === 'a'
-    && Array.isArray(o.modifiers) && (o.modifiers.includes('cmd') || o.modifiers.includes('ctrl'));
+    && Array.isArray(o.modifiers) && o.modifiers.includes('cmd');
 
   await test('type clears the field by default (select-all before typing)', async () => {
     const session = makeFakeSession([makeBrief()]); // @e1 role 'textbox'
@@ -3116,55 +3116,6 @@ async function guardSuite() {
     assert.deepStrictEqual([sent(driver, 'click')[0].x, sent(driver, 'click')[0].y], [312.5, 275]);
   });
 
-  // A driver whose wheel turns in whole notches (X11), and a page that each
-  // notch moves by `notch` pixels — a size the executor is not told.
-  function notchedWorld(notch) {
-    const session = makeFakeSession([makeBrief()]);
-    const turn = (cmd) => {
-      const d = cmd.dy || cmd.dx || 0;
-      // What the Linux driver does: whole notches, rounded down, at least one.
-      const count = d === 0 ? 0 : Math.max(1, Math.floor(Math.abs(d) / (cmd.notchPx || 53)));
-      const max = session.page.contentHeight - session.page.height;
-      session.page.scrollY = Math.min(max, Math.max(0, session.page.scrollY + (d < 0 ? 1 : -1) * count * notch));
-      return {};
-    };
-    return { session, driver: { scroll: turn, scrollGesture: turn } };
-  }
-  const withNotchedWheel = (exec) => { lastDriver.wheel = 'notches'; return exec; };
-
-  await test('a wheel that turns in notches is measured, so a scroll never goes further than asked', async () => {
-    for (const notch of [40, 53, 100, 120]) {
-      const { session, driver } = notchedWorld(notch);
-      nextDriver(driver);
-      const exec = withNotchedWheel(createExecutor(TEST_EXECUTOR, {}));
-      // The first scroll measures: one notch alone, then the rest.
-      let [obs] = await exec.execute([action('scroll', { args: { direction: 'down' } })], session, makeBrief());   // 680 px asked
-      assert.strictEqual(obs.status, 'ok', obs.error);
-      assert.ok(session.page.scrollY <= 680, `a ${notch}px notch: scrolled ${session.page.scrollY}, asked 680`);
-      assert.ok(session.page.scrollY > 680 - notch, `…and no more than one notch short (${session.page.scrollY})`);
-      const first = wheels(lastDriver);
-      assert.deepStrictEqual([first[0].dy, first[0].notchPx], [-1, undefined], 'the measuring notch');
-      assert.strictEqual(first[1].notchPx, notch, 'the rest is sent in notches of the measured size');
-
-      // The second one uses what was measured: a single wheel command.
-      const before = session.page.scrollY;
-      [obs] = await exec.execute([action('scroll', { args: { direction: 'down', amount: 300 } })], session, makeBrief());
-      assert.strictEqual(wheels(lastDriver).length, first.length + 1);
-      const moved = session.page.scrollY - before;
-      assert.ok(moved <= 300 && moved > 300 - notch, `second scroll moved ${moved}`);
-    }
-  });
-
-  await test('a notched wheel at the end of the page sends its measuring notch and stops', async () => {
-    const { session, driver } = notchedWorld(100);
-    session.page.scrollY = session.page.contentHeight - session.page.height;   // already at the bottom
-    nextDriver(driver);
-    const exec = withNotchedWheel(createExecutor(TEST_EXECUTOR, {}));
-    const [obs] = await exec.execute([action('scroll', { args: { direction: 'down' } })], session, makeBrief());
-    assert.strictEqual(obs.status, 'ok', obs.error);
-    assert.strictEqual(wheels(lastDriver).length, 1);
-  });
-
   await test('a scroll the driver stopped part-way is not an error: the page has moved', async () => {
     const { obs } = await run(action('scroll', { args: { direction: 'down' } }), {
       driver: { scroll: () => { throw refusal('pointer-moved', 'the pointer was moved during the scroll', { done: 0.4 }); } },
@@ -3234,7 +3185,7 @@ async function guardSuite() {
 async function driverClientSuite() {
   console.log('\ndriver client (the helper process):');
   const { BrowserInputClient, expectedWorkMs, REPLY_GRACE_MS } = osExec;
-  if (process.platform !== 'darwin' && process.platform !== 'linux') return;
+  if (process.platform !== 'darwin') return;   // the driver is a macOS program
 
   // Writes the scripted helper and returns its path. `silent`: ops it never answers.
   function helper({ version = 3, trusted = true, silent = [], mode = 0o755 } = {}) {
@@ -3277,7 +3228,7 @@ process.stdin.on('end', () => process.exit(0));
 
   await test('a driver without permission to send input is refused at start-up', async () => {
     const client = new BrowserInputClient(helper({ trusted: false }));
-    await assert.rejects(() => client.init(), /not allowed to send input|cannot send input in this session/);
+    await assert.rejects(() => client.init(), /not allowed to send input: grant Accessibility permission/);
   });
 
   await test('a driver file that cannot be executed is an ordinary error, not a crash', async () => {
