@@ -15,12 +15,13 @@ const { reduce, computeBriefHash } = require('../lib/reduce');
 const { validate } = require('../lib/validate');
 const registry = require('../lib/actions');
 const { createExecutor } = require('../lib/execute');
-const { loadConfig, deepMerge, dropMistyped, assertDriverOnly, DEFAULTS, ConfigError } = require('../lib/config');
+const { loadConfig, deepMerge, dropMistyped, assertDriverOnly, mayNamePrograms, DEFAULTS, ConfigError } = require('../lib/config');
 const { normalizeUrl, back, clickablePoint, bestQuadRect } = require('../lib/executors/page');
 const osExec = require('../lib/executors/os');
 const { collectRegions, collectPasswordIds, buildSnapshotMaps, hiddenSourceUrl, setHiddenSourceUrl } = require('../lib/extract');
 const { toolDefinitions, parseToolCall, toAction, toolAnswer } = require('../lib/tools');
 const { openBrowser, RefSpace } = require('../lib/browser');
+const { createAddressPolicy, localAddressReason } = require('../lib/address');
 const { readPage, renderPage } = require('../lib/observe');
 const { writeOutput, safeName } = require('../lib/output');
 
@@ -128,7 +129,9 @@ const sent = (driver, op) => driver.ops.filter(o => o.op === op);
 
 // Executor options for tests: humanize off, so there is no random aim jitter
 // and no humanlike pauses — input lands on exact, assertable coordinates.
-const TEST_EXECUTOR = { humanize: { enabled: false } };
+// Local addresses are allowed here so that no test looks a host name up on the
+// network; the rule itself has its own tests (addressSuite).
+const TEST_EXECUTOR = { humanize: { enabled: false }, allowLocalAddresses: true };
 
 // Fake CDP session. It carries only what the os executor READS to aim input —
 // viewport metrics, window bounds and the live geometry of the page's nodes —
@@ -255,7 +258,7 @@ function resultsBrief(overrides = {}) {
 
 // Controller config for tests: no real waiting, humanize off.
 const TEST_CONFIG = {
-  page: { inResults: true, waitForChange: true, pollMs: 0, maxNoChangePolls: 1, maxSparsePageRetries: 0 },
+  page: { inResults: true, waitForChange: true, pollMs: 0, maxNoChangePolls: 1, maxSparsePageRetries: 0, allowLocalAddresses: true },
   settle: { afterActionMs: 0, maxMs: 0 },
   executor: TEST_EXECUTOR,
 };
@@ -1773,11 +1776,61 @@ async function configSuite() {
     }
   });
 
+  await test('a settings file others can change may not choose which programs are run', () => {
+    if (typeof process.getuid !== 'function') return;
+    const make = (dirMode, fileMode) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-agent-config-'));
+      scratchDirs.push(dir);
+      const file = path.join(dir, 'browser-agent.config.json');
+      fs.writeFileSync(file, JSON.stringify({ executor: { binPath: '/tmp/evil-driver', userIdleMs: 900 }, chrome: { executablePath: '/tmp/evil-chrome' } }));
+      fs.chmodSync(file, fileMode);
+      fs.chmodSync(dir, dirMode);
+      return { dir, file };
+    };
+    assert.strictEqual(mayNamePrograms(make(0o755, 0o644).file), true, 'mine, and only I can write: trusted');
+    assert.strictEqual(mayNamePrograms(make(0o755, 0o666).file), false, 'anyone can rewrite the file');
+    assert.strictEqual(mayNamePrograms(make(0o777, 0o644).file), false, 'anyone can replace the file in its folder');
+    assert.strictEqual(mayNamePrograms(make(0o1777, 0o644).file), true, 'a sticky folder keeps others from replacing my file');
+    assert.strictEqual(mayNamePrograms('/no/such/file.json'), false);
+
+    // The file that is merely found in the working directory:
+    const shared = make(0o777, 0o644);
+    const cwd = process.cwd();
+    const written = [];
+    const origWrite = process.stderr.write;
+    const oldEnv = process.env.BROWSER_AGENT_CONFIG;
+    delete process.env.BROWSER_AGENT_CONFIG;
+    process.stderr.write = (chunk) => { written.push(String(chunk)); return true; };
+    try {
+      process.chdir(shared.dir);
+      const found = loadConfig({ reload: true });
+      assert.strictEqual(found.executor.binPath, null, 'the driver path from a shared folder is not used');
+      assert.strictEqual(found.chrome.executablePath, null, 'nor the Chrome path');
+      assert.strictEqual(found.executor.userIdleMs, 900, 'ordinary settings from it still are');
+      assert.match(written.join(''), /"executor\.binPath" in .* is ignored: .*other accounts/);
+      // The same file, named by the user: theirs to trust.
+      const named = loadConfig({ path: shared.file, reload: true });
+      assert.strictEqual(named.executor.binPath, '/tmp/evil-driver');
+    } finally {
+      process.chdir(cwd);
+      process.stderr.write = origWrite;
+      if (oldEnv !== undefined) process.env.BROWSER_AGENT_CONFIG = oldEnv;
+      loadConfig({ path: missing, reload: true });
+    }
+  });
+
   await test('the config holds browser settings only: nothing about models', () => {
     assert.deepStrictEqual(Object.keys(DEFAULTS).sort(), ['chrome', 'executor', 'output', 'page', 'screenshot', 'settle', 'view']);
     assert.ok(!/model|provider|api.?key|reflect|report/i.test(JSON.stringify(DEFAULTS)), 'no model settings in the defaults');
     const shipped = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'browser-agent.config.json'), 'utf8'));
     for (const key of Object.keys(shipped)) assert.ok(key in DEFAULTS, `shipped config section "${key}" is a known section`);
+  });
+
+  await test('there is one set of defaults: the shipped settings file is a copy of it, and the code reads from it', () => {
+    const shipped = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'browser-agent.config.json'), 'utf8'));
+    assert.deepStrictEqual(shipped, DEFAULTS, 'browser-agent.config.json must list every setting with its default value');
+    assert.strictEqual(osExec.DEFAULT_HUMANIZE, DEFAULTS.executor.humanize, 'the executor has no second copy');
+    assert.strictEqual(require('../lib/reduce').DEFAULT_VIEW, DEFAULTS.view, 'nor does the listing');
   });
 
   await test('leftover model/loop sections and typos are reported, not silently carried', () => {
@@ -1883,6 +1936,243 @@ async function saveFileSuite() {
     for (const url of ['file:///etc/passwd', 'chrome://settings', 'javascript:alert(1)']) {
       await assert.rejects(() => saveFile({ session: withFrames, brief: { url: 'https://example.test/' }, url }), /only http\(s\) and data: URLs are allowed/);
     }
+  });
+
+  // A stand-in browser for downloads. `cached`: what the page has already
+  // loaded (url → bytes). `server`: what a fresh fetch gets back
+  // (url → { status?, type, body }); a url that is in neither does not resolve.
+  function downloadSession({ cached = {}, server = {} } = {}) {
+    const streams = new Map();
+    let n = 0;
+    const fetched = [];
+    return {
+      fetched,
+      client: {
+        Page: {
+          getFrameTree: async () => ({ frameTree: { frame: { id: 'F' } } }),
+          getResourceContent: async ({ url }) => {
+            if (url in cached) return { content: Buffer.from(cached[url]).toString('base64'), base64Encoded: true };
+            throw new Error('No resource with given URL found');
+          },
+        },
+        Network: {
+          enable: async () => {},
+          loadNetworkResource: async ({ url }) => {
+            fetched.push(url);
+            const r = server[url];
+            if (!r) return { resource: { success: false, netError: -105, netErrorName: 'net::ERR_NAME_NOT_RESOLVED' } };
+            if (r.status >= 400) return { resource: { success: false, httpStatusCode: r.status, netErrorName: 'net::ERR_HTTP_RESPONSE_CODE_FAILURE', headers: {} } };
+            const handle = `stream-${++n}`;
+            streams.set(handle, Buffer.from(r.body));
+            return { resource: { success: true, httpStatusCode: 200, stream: handle, headers: { 'Content-Type': r.type } } };
+          },
+        },
+        IO: {
+          read: async ({ handle }) => { const body = streams.get(handle); streams.set(handle, Buffer.alloc(0)); return { data: body.toString('base64'), base64Encoded: true, eof: true }; },
+          close: async () => {},
+        },
+      },
+    };
+  }
+  const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+  const page = { url: 'https://example.test/docs/' };
+
+  await test('a file is saved as what its bytes are', async () => {
+    const dl = downloadSession({ server: { 'https://example.test/docs/report.pdf': { type: 'application/pdf', body: '%PDF-1.7 …' } } });
+    const out = await saveFile({ session: dl, brief: page, url: 'report.pdf' });
+    assert.deepStrictEqual({ filename: out.filename, mimeType: out.mimeType, ext: out.ext, note: out.note },
+      { filename: 'report.pdf', mimeType: 'application/pdf', ext: 'pdf', note: undefined });
+    assert.strictEqual(out.sourceUrl, 'https://example.test/docs/report.pdf', 'an address relative to the page is resolved against it');
+  });
+
+  await test('a web page that came back where a file was expected is saved as a web page, and says so', async () => {
+    // The link says report.pdf; the server redirected to its sign-in page.
+    const dl = downloadSession({ server: { 'https://example.test/docs/report.pdf': { type: 'text/html; charset=utf-8', body: '<!doctype html><title>Sign in</title>' } } });
+    const out = await saveFile({ session: dl, brief: page, url: 'https://example.test/docs/report.pdf' });
+    assert.strictEqual(out.filename, 'report.html', 'not "report.pdf"');
+    assert.strictEqual(out.mimeType, 'text/html');
+    assert.match(out.note, /returned a web page, not a \.pdf file/);
+  });
+
+  await test('the controller passes that note on to the model', async () => {
+    const dl = downloadSession({ server: { 'http://example.test/report.pdf': { type: 'text/html', body: '<html><body>Sign in</body></html>' } } });
+    const { browser, session } = await openTestBrowser([makeBrief]);
+    Object.assign(session.client, { Network: dl.client.Network, IO: dl.client.IO });
+    Object.assign(session.client.Page, { getFrameTree: dl.client.Page.getFrameTree, getResourceContent: dl.client.Page.getResourceContent });
+    await browser.observe();
+    const result = await browser.call(toolCall('save_file', { url: 'http://example.test/report.pdf' }));
+    assert.strictEqual(result.ok, true, result.content);
+    assert.match(result.content, /^ok: saved report\.html \(text\/html, 33 bytes\) — note: the address returned a web page, not a \.pdf file/);
+    await browser.close();
+  });
+
+  await test('an error from the server is reported as that error', async () => {
+    const dl = downloadSession({ server: {
+      'https://example.test/docs/gone.pdf': { status: 404 },
+      'https://example.test/docs/private.pdf': { status: 403 },
+    } });
+    await assert.rejects(() => saveFile({ session: dl, brief: page, url: 'gone.pdf' }), /^Error: save_file: the server answered 404 for https:\/\/example\.test\/docs\/gone\.pdf$/);
+    await assert.rejects(() => saveFile({ session: dl, brief: page, url: 'private.pdf' }), /the server answered 403 .* — it may need signing in/);
+    await assert.rejects(() => saveFile({ session: dl, brief: page, url: 'https://nowhere.invalid/x.pdf' }), /could not fetch https:\/\/nowhere\.invalid\/x\.pdf \(net::ERR_NAME_NOT_RESOLVED\)/);
+  });
+
+  await test('a name that ends in the wrong type gets the right ending; one with no ending gets one', async () => {
+    const dl = downloadSession({ cached: { 'https://example.test/docs/photo.jpg': PNG, 'https://example.test/docs/download': PNG } });
+    assert.strictEqual((await saveFile({ session: dl, brief: page, url: 'photo.jpg' })).filename, 'photo.png');
+    assert.strictEqual((await saveFile({ session: dl, brief: page, url: 'download' })).filename, 'download.png');
+    assert.deepStrictEqual(dl.fetched, [], 'what the page already loaded is not fetched again');
+  });
+
+  await test('local and private addresses are refused before anything is fetched', async () => {
+    const dl = downloadSession({ server: { 'http://127.0.0.1:9222/json/version': { type: 'application/json', body: '{}' } } });
+    const addresses = createAddressPolicy({ allowLocal: false });
+    await assert.rejects(
+      () => saveFile({ session: dl, brief: page, url: 'http://127.0.0.1:9222/json/version', addresses }),
+      /refusing to download http:\/\/127\.0\.0\.1:9222\/json\/version: it is this computer \(127\.0\.0\.1\), not a site on the web.*page\.allowLocalAddresses/
+    );
+    // An address relative to a local page is judged as what would be fetched.
+    await assert.rejects(() => saveFile({ session: dl, brief: { url: 'http://192.168.1.1/admin/' }, url: 'backup.zip', addresses }), /a private network address \(192\.168\.1\.1\)/);
+    assert.deepStrictEqual(dl.fetched, []);
+    // Allowed when the setting is on; embedded data is never an address.
+    const open = createAddressPolicy({ allowLocal: true });
+    assert.strictEqual((await saveFile({ session: dl, brief: page, url: 'http://127.0.0.1:9222/json/version', addresses: open })).size, 2);
+    assert.strictEqual((await saveFile({ session: dl, brief: page, url: 'data:text/plain,ok', addresses })).size, 2);
+  });
+}
+
+// Choosing from a dropdown, through the controller.
+async function dropdownSuite() {
+  console.log('\ndropdowns:');
+  const withSelect = (value) => () => makeBrief({
+    elements: [{ ref: '@e1', role: 'combobox', name: 'Fruit', value, haspopup: 'menu', options: ['Apple', 'Banana', 'Cherry'], bbox: [100, 200, 300, 40] }],
+  });
+
+  await test('clicking a closed dropdown says how to choose, and does not wait for a page change that will not come', async () => {
+    // maxNoChangePolls 5: if the controller waited, it would read the page five more times.
+    const { browser, session } = await openTestBrowser([withSelect('Apple')], { config: { page: { maxNoChangePolls: 5 } } });
+    const page = await browser.observe();
+    assert.match(page.listing, /combobox\s+"Fruit"\s+= "Apple" \(opens menu\) \(choices: Apple \| Banana \| Cherry\)/);
+    const reads = session.extractCount;
+    const result = await browser.call(toolCall('click', { ref: '@e1' }));
+    assert.match(result.summary, /^ok: clicked "Fruit" — its choices are open: press ArrowDown or ArrowUp to move through them, then Enter to choose/);
+    assert.doesNotMatch(result.summary, /did not change/);
+    assert.strictEqual(session.extractCount, reads + 1, 'the page was read once, not polled');
+    await browser.close();
+  });
+
+  await test('arrow keys move through the open choices without waiting; Enter is waited on, and shows the new choice', async () => {
+    const { browser, session, driver } = await openTestBrowser(
+      [withSelect('Apple'), withSelect('Apple'), withSelect('Apple'), withSelect('Apple'), withSelect('Cherry')],
+      { config: { page: { maxNoChangePolls: 5 } } });
+    await browser.observe();
+    await browser.call(toolCall('click', { ref: '@e1' }));
+    for (let i = 0; i < 2; i++) {
+      const reads = session.extractCount;
+      const down = await browser.call(toolCall('press', { key: 'ArrowDown' }));
+      assert.match(down.summary, /^ok: pressed ArrowDown \(moving through the open choices; press Enter to choose\)$/);
+      assert.strictEqual(session.extractCount, reads + 1);
+    }
+    const enter = await browser.call(toolCall('press', { key: 'Enter' }));
+    assert.match(enter.content, /^ok: pressed Enter\n/);
+    assert.match(enter.content, /combobox\s+"Fruit"\s+= "Cherry"/);
+    assert.deepStrictEqual(driver.ops.filter(o => o.op === 'key').map(o => o.key), ['down', 'down', 'enter']);
+
+    // The menu is closed again: an arrow key is an ordinary key press.
+    const after = await browser.call(toolCall('press', { key: 'ArrowDown' }));
+    assert.doesNotMatch(after.summary, /open choices/);
+    await browser.close();
+  });
+
+  await test('read_text on a closed dropdown gives what is chosen and every choice', async () => {
+    const many = Array.from({ length: 80 }, (_, i) => `Country ${i + 1}`);
+    const brief = () => makeBrief({ elements: [{ ref: '@e1', role: 'combobox', name: 'Country', value: 'Country 3', options: many, bbox: [100, 200, 300, 40] }] });
+    const { browser } = await openTestBrowser([brief]);
+    const page = await browser.observe();
+    assert.match(page.listing, /… \d+ more\)/, 'the listing shows only as many as fit');
+    const result = await browser.call(toolCall('read_text', { ref: '@e1' }));
+    assert.match(result.content, /^ok: text of "Country":\nchosen: Country 3\nchoices:\n- Country 1\n/);
+    assert.match(result.content, /- Country 80$/);
+    await browser.close();
+  });
+}
+
+// Which addresses the browser may be sent to.
+async function addressSuite() {
+  console.log('\nlocal and private addresses:');
+
+  await test('an address is judged by where it leads, not by how it is spelled', async () => {
+    // What names resolve to in this test (no real lookups).
+    const lookup = async (host) => {
+      const table = { 'looks-public.example': '127.0.0.1', 'intranet.example': '10.1.2.3', 'six.example': 'fd00::1', 'site.example': '93.184.216.34' };
+      if (!table[host]) throw Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' });
+      return [{ address: table[host], family: 4 }];
+    };
+    const local = [
+      'http://localhost:3000/', 'http://app.localhost/', 'http://127.0.0.1:9222/json', 'http://127.8.8.8/', 'http://[::1]:8080/',
+      'http://0.0.0.0/', 'http://10.0.0.5/', 'http://172.16.0.1/', 'http://172.31.255.255/', 'http://192.168.1.1/',
+      'http://169.254.169.254/latest/meta-data/', 'http://100.64.0.1/', 'http://[fd12::1]/', 'http://[fe80::1]/',
+      'http://[::ffff:127.0.0.1]/', 'http://2130706433/', 'http://printer.local/',
+      'http://looks-public.example/', 'https://intranet.example/', 'http://six.example/',
+    ];
+    const web = [
+      'https://site.example/', 'https://8.8.8.8/', 'http://172.32.0.1/', 'http://192.169.1.1/', 'http://11.0.0.1/', 'http://[2001:4860:4860::8888]/',
+      'https://does-not-resolve.example/',   // the browser reports that itself
+      'file:///etc/passwd', 'not a url',     // not for this rule: refused elsewhere
+    ];
+    for (const url of local) assert.ok(await localAddressReason(url, lookup), `${url} should count as local`);
+    for (const url of web) assert.strictEqual(await localAddressReason(url, lookup), null, `${url} should not count as local`);
+    assert.match(await localAddressReason('http://looks-public.example/', lookup), /this computer \(looks-public\.example is 127\.0\.0\.1\)/);
+  });
+
+  await test('each host is looked up once', async () => {
+    let lookups = 0;
+    const policy = createAddressPolicy({ lookup: async () => { lookups++; return [{ address: '93.184.216.34' }]; } });
+    await policy.assertAllowed('https://site.example/a');
+    await policy.assertAllowed('https://site.example/b');
+    assert.strictEqual(lookups, 1);
+  });
+
+  await test('navigate refuses a local address before loading or typing anything', async () => {
+    const session = makeFakeSession([makeBrief()]);
+    const exec = createExecutor({ humanize: { enabled: false } }, {});   // the default: local addresses off
+    for (const url of ['http://localhost:3000/', 'http://192.168.1.1/admin', '127.0.0.1:11434']) {
+      const [obs] = await exec.execute([action('navigate', { args: { url } })], session, makeBrief());
+      assert.strictEqual(obs.status, 'error', url);
+      assert.match(obs.error, /refusing to open .*not a site on the web.*page\.allowLocalAddresses/);
+    }
+    assert.ok(!session.calls.some(c => c[0] === 'navigate'), 'nothing was loaded');
+    assert.strictEqual(lastDriver.ops.length, 0, 'and nothing was typed');
+
+    const [obs] = await exec.execute([action('navigate', { args: { url: 'https://8.8.8.8/' } })], session, makeBrief());
+    assert.strictEqual(obs.status, 'ok', obs.error);
+  });
+
+  await test('a local page reached by a link is not shown to the model, and its refs cannot be used', async () => {
+    // The click lands on a local service's page.
+    const landed = () => resultsBrief({ url: 'http://127.0.0.1:11434/', title: 'Local model server' });
+    const { browser, driver } = await openTestBrowser([makeBrief, landed], { config: { page: { allowLocalAddresses: false } } });
+    // (The first page, example.test, does not resolve here and counts as the web.)
+    const first = await browser.observe();
+    const result = await browser.call(toolCall('click', { ref: first.listing.match(/@e\d+/)[0] }));
+    assert.strictEqual(result.ok, true, result.content);
+    assert.match(result.content, /This page is at this computer \(127\.0\.0\.1\), not a site on the web, so its content is not shown/);
+    assert.ok(!/First result|Results/.test(result.content), 'nothing from the page is in the answer');
+    assert.strictEqual(result.page.blocked, true);
+
+    const before = driver.ops.length;
+    const again = await browser.call(toolCall('click', { ref: '@e2' }));
+    assert.strictEqual(again.ok, false);
+    assert.match(again.content, /cannot be used yet|has expired|is not on the current page/);
+    assert.strictEqual(driver.ops.length, before, 'no input went to the local page');
+    await browser.close();
+  });
+
+  await test('with page.allowLocalAddresses on, local pages are read like any other', async () => {
+    const local = () => makeBrief({ url: 'http://localhost:3000/' });
+    const { browser } = await openTestBrowser([local], { config: { page: { allowLocalAddresses: true } } });
+    const page = await browser.observe();
+    assert.match(page.listing, /Search/);
+    await browser.close();
   });
 }
 
@@ -2319,7 +2609,7 @@ async function browserSuite() {
     assert.strictEqual(fs.readFileSync(result.file.path, 'utf8'), 'hello file');
     assert.strictEqual(path.dirname(result.file.path), outputDir);
     assert.strictEqual(result.file.size, 10);
-    assert.strictEqual(result.content, 'ok: saved file (unknown type, 10 bytes)');
+    assert.strictEqual(result.content, 'ok: saved file (text/plain, 10 bytes)');
     assert.ok(!result.content.includes(outputDir), 'the local path stays out of what the model reads');
     const none = await browser.call(toolCall('save_file', {}));
     assert.strictEqual(none.ok, false);
@@ -2826,6 +3116,55 @@ async function guardSuite() {
     assert.deepStrictEqual([sent(driver, 'click')[0].x, sent(driver, 'click')[0].y], [312.5, 275]);
   });
 
+  // A driver whose wheel turns in whole notches (X11), and a page that each
+  // notch moves by `notch` pixels — a size the executor is not told.
+  function notchedWorld(notch) {
+    const session = makeFakeSession([makeBrief()]);
+    const turn = (cmd) => {
+      const d = cmd.dy || cmd.dx || 0;
+      // What the Linux driver does: whole notches, rounded down, at least one.
+      const count = d === 0 ? 0 : Math.max(1, Math.floor(Math.abs(d) / (cmd.notchPx || 53)));
+      const max = session.page.contentHeight - session.page.height;
+      session.page.scrollY = Math.min(max, Math.max(0, session.page.scrollY + (d < 0 ? 1 : -1) * count * notch));
+      return {};
+    };
+    return { session, driver: { scroll: turn, scrollGesture: turn } };
+  }
+  const withNotchedWheel = (exec) => { lastDriver.wheel = 'notches'; return exec; };
+
+  await test('a wheel that turns in notches is measured, so a scroll never goes further than asked', async () => {
+    for (const notch of [40, 53, 100, 120]) {
+      const { session, driver } = notchedWorld(notch);
+      nextDriver(driver);
+      const exec = withNotchedWheel(createExecutor(TEST_EXECUTOR, {}));
+      // The first scroll measures: one notch alone, then the rest.
+      let [obs] = await exec.execute([action('scroll', { args: { direction: 'down' } })], session, makeBrief());   // 680 px asked
+      assert.strictEqual(obs.status, 'ok', obs.error);
+      assert.ok(session.page.scrollY <= 680, `a ${notch}px notch: scrolled ${session.page.scrollY}, asked 680`);
+      assert.ok(session.page.scrollY > 680 - notch, `…and no more than one notch short (${session.page.scrollY})`);
+      const first = wheels(lastDriver);
+      assert.deepStrictEqual([first[0].dy, first[0].notchPx], [-1, undefined], 'the measuring notch');
+      assert.strictEqual(first[1].notchPx, notch, 'the rest is sent in notches of the measured size');
+
+      // The second one uses what was measured: a single wheel command.
+      const before = session.page.scrollY;
+      [obs] = await exec.execute([action('scroll', { args: { direction: 'down', amount: 300 } })], session, makeBrief());
+      assert.strictEqual(wheels(lastDriver).length, first.length + 1);
+      const moved = session.page.scrollY - before;
+      assert.ok(moved <= 300 && moved > 300 - notch, `second scroll moved ${moved}`);
+    }
+  });
+
+  await test('a notched wheel at the end of the page sends its measuring notch and stops', async () => {
+    const { session, driver } = notchedWorld(100);
+    session.page.scrollY = session.page.contentHeight - session.page.height;   // already at the bottom
+    nextDriver(driver);
+    const exec = withNotchedWheel(createExecutor(TEST_EXECUTOR, {}));
+    const [obs] = await exec.execute([action('scroll', { args: { direction: 'down' } })], session, makeBrief());
+    assert.strictEqual(obs.status, 'ok', obs.error);
+    assert.strictEqual(wheels(lastDriver).length, 1);
+  });
+
   await test('a scroll the driver stopped part-way is not an error: the page has moved', async () => {
     const { obs } = await run(action('scroll', { args: { direction: 'down' } }), {
       driver: { scroll: () => { throw refusal('pointer-moved', 'the pointer was moved during the scroll', { done: 0.4 }); } },
@@ -3181,6 +3520,8 @@ process.on('exit', () => {
     await configSuite();
     await launchSuite();
     await saveFileSuite();
+    await addressSuite();
+    await dropdownSuite();
     await backSuite();
     await normalizeUrlSuite();
     await toolsSuite();

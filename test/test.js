@@ -7,8 +7,8 @@ const fs = require('fs');
 const CDP = require('chrome-remote-interface');
 
 const { flattenProperties, isInViewport, isInPerceptionBand, isLeanVisible, isCursorClickable, isInvalid, popupKind, safeValue, bboxArr } = require('../lib/extract');
-const { isRunning } = require('../lib/launch');
 const { connect, chooseTab } = require('../lib/connect');
+const { startHiddenChrome } = require('./helpers/hidden-chrome');
 
 // ─── Test runner ──────────────────────────────────────────────────────────────
 
@@ -309,24 +309,27 @@ test('chooseTab: stays put when nothing changed', () => {
   assert.strictEqual(chooseTab({ pages, currentId: 'A', openerId: null, knownIds: new Set(['A']) }), null);
 });
 
-// ─── Integration tests (requires Chrome running on port 9222) ────────────────
+// ─── Integration tests (a real Chrome, hidden) ───────────────────────────────
 
 (async () => {
-  // Integration tests drive a real Chrome tab — they navigate it to the fixture,
-  // which would hijack whatever you're doing. So they're opt-in: set
-  // BROWSER_AGENT_E2E=1 to run them. `npm test` stays browser-free and deterministic.
+  // Integration tests read a real page in a real Chrome. They start their own
+  // hidden (headless) Chrome on a throwaway profile, so nothing you have open is
+  // touched. They are opt-in — set BROWSER_AGENT_E2E=1 — so `npm test` stays
+  // browser-free and deterministic.
   if (!process.env.BROWSER_AGENT_E2E) {
     console.log('\nIntegration tests: skipped (set BROWSER_AGENT_E2E=1 to run them).\n');
     printSummary();
     return;
   }
-  const chromeAvailable = await isRunning(9222);
-  if (!chromeAvailable) {
-    console.log('\nIntegration tests: skipped (Chrome not running on port 9222)');
-    console.log('  Run `npm run launch`, then `BROWSER_AGENT_E2E=1 node test/test.js`.\n');
+  let chrome;
+  try {
+    chrome = await startHiddenChrome();
+  } catch (err) {
+    console.log(`\nIntegration tests: skipped (could not start Chrome: ${err.message})\n`);
     printSummary();
     return;
   }
+  const chromePort = chrome.port;
 
   console.log('\nIntegration tests:');
 
@@ -343,10 +346,10 @@ test('chooseTab: stays put when nothing changed', () => {
 
   let session;
   try {
-    const pages = (await CDP.List({ port: 9222 })).filter(t => t.type === 'page');
-    if (!pages.length) await CDP.New({ port: 9222 });
+    const pages = (await CDP.List({ port: chromePort })).filter(t => t.type === 'page');
+    if (!pages.length) await CDP.New({ port: chromePort });
 
-    session = await connect({ port: 9222 });
+    session = await connect({ port: chromePort });
 
     // Navigate to fixture
     await session.client.Page.enable();
@@ -580,7 +583,13 @@ test('chooseTab: stays put when nothing changed', () => {
       assertRefInvariants(result.elements, result.lookup, '@e');
       assertRefInvariants(result.text, result.lookup, '@t');
       assertRefInvariants(result.regions || [], result.lookup, '@r');
-      const usedRefs = new Set([...result.elements, ...result.text, ...(result.regions || [])].map(r => r.ref));
+      // Image files (@v) are in the lookup too: each maps to its address, not to a node.
+      const images = result.visualImages || [];
+      images.forEach((image, i) => {
+        assert.strictEqual(image.ref, `@v${i + 1}`);
+        assert.strictEqual(result.lookup[image.ref], image.url, `lookup["${image.ref}"] should be the image's address`);
+      });
+      const usedRefs = new Set([...result.elements, ...result.text, ...(result.regions || []), ...images].map(r => r.ref));
       const lookupKeys = new Set(Object.keys(result.lookup));
       assert.deepStrictEqual(lookupKeys, usedRefs, 'lookup keys should equal set of used refs');
     });
@@ -624,9 +633,12 @@ test('chooseTab: stays put when nothing changed', () => {
         assert.ok(canvas, 'fixed canvas should surface as an unreadable region');
 
         // The crux: bounds come back in CSS px (~40,50,160,90), not device px
-        // (~80,100,320,180). A wrong dpr-divide would double these.
+        // (~80,100,320,180). A wrong dpr-divide would double these. The canvas is
+        // pinned to the window and a box is a position on the PAGE, so however far
+        // an earlier test left the page scrolled is taken off first.
         const b = canvas.bbox;
-        assert.ok(Math.abs(b.x - 40) <= 2 && Math.abs(b.y - 50) <= 2, `canvas at CSS (${b.x},${b.y}), expected ~(40,50)`);
+        const top = b.y - brief.viewport.scrollY, left = b.x - brief.viewport.scrollX;
+        assert.ok(Math.abs(left - 40) <= 2 && Math.abs(top - 50) <= 2, `canvas at CSS (${left},${top}) in the window, expected ~(40,50)`);
         assert.ok(Math.abs(b.width - 160) <= 2 && Math.abs(b.height - 90) <= 2, `canvas ${b.width}×${b.height}, expected ~160×90`);
 
         // Our clip is exactly the bbox; verify, then capture it for real.
@@ -650,6 +662,8 @@ test('chooseTab: stays put when nothing changed', () => {
   } finally {
     if (session) await session.close();
     server.close();
+    server.closeAllConnections?.();
+    await chrome.stop();
   }
 
   printSummary();

@@ -75,7 +75,7 @@ await browser.close();
   - `page` — the fresh observation, when one was taken.
   - `image` — `{ path, mimeType, base64 }` for `take_screenshot`; `file` — `{ path, filename, mimeType, size, sourceUrl }` for `save_file`. The text the model reads names the file but never its location: a local path carries the user name, and the model may be a remote service.
 - **One at a time.** `call()` and `observe()` run in the order they were made, each after the previous one has finished, even if the host starts several together. There is one mouse and one keyboard; calls in flight together would interleave their input and check their refs against the same listing.
-- **Errors.** Anything a model can fix — an unknown tool, bad JSON arguments, a ref that isn't on the page, a covered click target — is an `ok: false` result with wording written for the model. So is a page that cannot be read after an action and a file that cannot be written. None of these throw, so every tool call gets an answer. Two things do throw, and the host should stop on either: a *fatal* driver error (the driver died, or Chrome stayed out of the foreground past `executor.frontmostTimeoutMs`) — a model must not be allowed to retry input into whatever app took focus — and a call on a controller that has been closed.
+- **Errors.** Anything a model can fix — an unknown tool, bad JSON arguments, a ref that isn't on the page, an element that has gone or is covered, an address that may not be opened — is an `ok: false` result with wording written for the model. So is a page that cannot be read after an action and a file that cannot be written. None of these throw, so every tool call gets an answer. Two things do throw, and the host should stop on either: a *fatal* driver error (the driver died or stopped answering, the browser's process could not be identified, or input could not reach the browser for `executor.frontmostTimeoutMs`) — a model must not be allowed to retry input into whatever app took focus — and a call on a controller that has been closed.
 
 ### `page.inResults`
 
@@ -91,7 +91,7 @@ Every line of a listing starts with a ref — `[@e12]` interactive element, `[@t
 2. **Acting without re-reading expires refs.** If the page was acted on and *not* read again (`pageInResults` off), every ref-taking action is refused until `observe()` or `read_page`. Ref-less actions (`press`, `scroll`, `navigate`, `back`, `wait`) and ref-less reads still run, so "type into the field, then press Enter" works as two calls against one listing. Refs are marked expired *before* the input goes out, so a driver failure part-way through an action leaves them expired too.
 3. **No ref before a listing.** A ref is refused until this controller has handed a listing to the host. Numbering starts again at 1 for every new controller, so a conversation should not be carried from one controller to the next without reading the page again.
 
-**What the rules do not cover.** They are about which listing a ref belongs to, as far as the controller has read. They cannot see the page changing by itself between the read and the action — a redirect, a navigation that lands a moment after the listing was taken. At click time the executor resolves the ref against the live page; when the node is gone it currently falls back to the coordinates recorded in the snapshot (see *Open / deferred decisions*).
+**What the rules do not cover.** They are about which listing a ref belongs to, as far as the controller has read. They cannot see the page changing by itself between the read and the action — a redirect, a navigation that lands a moment after the listing was taken. At click time the executor resolves the ref against the live page: when the node is gone, or no part of it is on the visible page, the action fails with an error the model is told about. The coordinates recorded in the snapshot are never used in its place.
 
 ---
 
@@ -143,7 +143,20 @@ Each region gets an `@r` ref and a `lookup` entry (like `@e`/`@t`), and renders 
 The capture encoding (`config.screenshot`) is tiered on this same ref/crop distinction. A model that reads images downscales them internally, so a lossless PNG wastes bytes, image tokens, and disk. A full-viewport look (no ref) tolerates heavy JPEG compression (`quality`, default 55); a cropped *read* (ref present — usually small text, chart labels, or a CAPTCHA) is effectively OCR where artifacts eat thin glyphs, so it uses a higher `croppedQuality` (default 92). The chosen mime/ext rides back on the observation so the saved file matches the bytes.
 
 
-**Discovered images** (`visualImages`) are the page's image resources with a known URL — `<img>` sources and CSS backgrounds — listed with size, alt text and URL as `[@vN]` lines. `save_file` accepts an `@v` ref and downloads the original bytes.
+**Discovered images** (`visualImages`) are the page's image *files* — what `save_file @v…` can download — listed with size, alt text and address as `[@vN]` lines. `lib/visual-images.js` takes an address from the places a page actually names an image, each read the way it is written: the URL attributes of `<img>`, `<source>`, SVG `<image>` and `<input type="image">` (whole value = one URL), `srcset` lists (split as browsers split them), `<video poster>`, `<link rel="icon">` / `as="image"`, `<meta … image …>`, the URL the browser chose for an `<img>`, and computed CSS background images. It does not search attribute text for URL-looking strings (that listed the XML namespace of every inline SVG and cut `data:` URIs at their first comma). Every node is looked at, in document order, so the same page gives the same list every time; images that are shown come first, larger before smaller. The listing prints as many of them as their share of its line budget allows (4% of `view.maxListingLines`) and says how many it left out.
+
+#### What the reader reports, and how it decides
+
+The rules below are structural: each is read off what Chrome reports, not scored.
+
+- **States.** Chrome reports `checked` and `pressed` as the *strings* `"true"`, `"false"` and `"mixed"`, and `selected` / `expanded` as booleans. The brief carries `true`, `false` or `'mixed'` (`addStates`), and the listing shows a state only when it is on: `(checked)`, `(partly checked)`, `(pressed)`, `(selected)`, `(expanded)`. `(opens menu)` and its kin come from `hasPopup`. A field that takes several lines is marked `(multi-line)`.
+- **One line per label.** A link's label is a text node inside the link; a heading's text is a text node inside the heading; what is typed in a field is a text node inside the field. Each text node remembers the nearest listed node it sits inside (`linkTextToContainers`), and the listing leaves out a text line whose container's line already says it — compared against what that line actually shows, so text hidden by a shortened name is kept.
+- **Secrets.** A field's value is replaced by a fixed placeholder, and the text inside it is left out of the brief altogether, when it is an `<input type="password">`, when the page marks it as a password (`autocomplete="current-password"` / `"new-password"`, which survives a "show password" toggle), or when CSS draws its text as dots (`-webkit-text-security`).
+- **Frames.** A page's accessibility tree stops at each `<iframe>`. For every same-process frame document in the snapshot, `placeFrames` fetches that frame's own tree and measures where the frame's content sits on the page: the frame's `<html>` element is asked for its position as the top page sees it (`DOM.getContentQuads`), and the difference from its position in its own document is the frame's offset — borders, padding, nesting and the frame's own scrolling included. `getBounds` adds it, so everything inside a frame has a box on the page and is listed in place, clickable like anything else. A frame that cannot be read is listed as an unreadable region instead of being silently absent. Frames from other sites are in another process and are listed as unreadable regions, as before.
+- **Dropdowns.** A closed `<select>` has its options in the accessibility tree but not on the page. Their names are attached to the dropdown (`options`) and shown as `(choices: A | B | C)`; `read_text` returns all of them. Clicking it opens a menu the browser draws itself, so the controller says how to choose (arrow keys, Enter) and does not wait for a page change that will not come.
+- **Click targets by focus.** A grid cell that can take focus (a date picker's day) is an element; one that cannot is text.
+- **Graphics.** A graphic with an accessible name that is not a plain `<img>` (a `<canvas aria-label>`, an `<svg role="img">`, a `<div role="img">`) is listed by its name, in place, as a text line. An unnamed one is an unreadable region. So are `<video>`, `<embed>` and `<object>` (a PDF opened in a tab is one `<embed>`; its region's file is the page itself).
+- **No noise regions.** A graphic no bigger than the text around it (both sides under two of its own font sizes) is a glyph, not a picture. One that is not painted (`visibility: hidden`, or inside something with `opacity: 0`) is not listed. A CSS background counts only on an element with nothing inside it: behind other content it is a backdrop.
 
 ### Page listing
 
@@ -163,10 +176,10 @@ Refs (valid only until your next action):
 
 `reduce(brief, view)` builds the listing (config block `view`):
 
-- **Interleaved by reading order.** Interactive elements (`[@e]`), text (`[@t]`) and unreadable regions (`[@r]`) are merged into one list sorted top-to-bottom, left-to-right (rows banded by ~10px, then by x), so a label sits next to the field it describes. Discovered images (`[@v]`) follow.
+- **Interleaved by reading order.** Interactive elements (`[@e]`), text (`[@t]`) and unreadable regions (`[@r]`) are merged into one list, top to bottom by *row* and left to right within a row, so a label sits next to the field it describes. Two things are on the same row when they overlap vertically: sweeping down the page, each next thing joins the current row if its vertical middle lies inside the band that everything in the row so far shares (`inReadingOrder`). Something tall therefore shares a row only with what sits beside its top. Discovered images (`[@v]`) follow.
 - **`view.includeText`** (default true) — interleave text nodes at all.
 - **`view.maxTextChars`** (default 200) — truncate long names. `read_text` returns the full text of one node.
-- **`view.dedupeText`** (default true) — collapse *consecutive* identical text nodes (reset by any element), so adjacent AX duplication is removed but spatially-separated repeats — e.g. per-row prices — are kept.
+- **`view.dedupeText`** (default true) — leave out a text line that its container's line already says (see *One line per label* above), and collapse *consecutive* identical text nodes (reset by any element), so duplication is removed but spatially-separated repeats — e.g. per-row prices — are kept.
 - **`view.maxListingLines`** (default 1000) — cap on lines; the listing says how many were cut.
 - A trailing `↓` marks a node that is in the listing but below the current view (see the perception band above); acting on it scrolls there first.
 
@@ -232,17 +245,17 @@ Adding an action is one registry entry plus one handler in `lib/executors/os.js`
 | Action | Effect | Notes |
 |---|---|---|
 | `read_page` | Return the current page listing | Answered by the controller from a fresh snapshot; never reaches the executor. |
-| `click` | Real mouse click on the node's hit-region | Aims at the element's real hit polygon (`DOM.getContentQuads`), clamped to the visible viewport, instead of the raw bbox center — robust to large containers and multi-line links. Before pressing, `DOM.getNodeForLocation` verifies the aim point isn't covered by an unrelated overlay (modal, cookie wall); if every candidate point is covered the click is refused with a non-fatal error so the model can dismiss the overlay. Fails open if verification can't run. |
-| `type` | Click the field, then type the string key by key | Replaces the field's value by default (click → select-all → type); `clear:false` appends. Clearing is gated to text-input roles, so a stray clear on a non-text element can't trigger a page-wide select-all. `submit:true` presses Enter afterwards. |
-| `press` | Press one key at the current focus | `Enter`, `Tab`, `Escape`, `Backspace`, `Space`, the four arrows, `Home`, `End`, `PageUp`, `PageDown`. The tool uses DOM key names; `os.js` maps them to the driver's. |
-| `scroll` | Real wheel scroll | `direction`: up, down, left, right. Optional `amount` in CSS pixels (default about 85% of the viewport). |
-| `navigate` | Load a URL | http/https only. Not input — see *What still goes over CDP*. |
+| `click` | Real mouse click on the node's hit-region | Everything is read from the live page at click time (`clickablePoint`): the element is scrolled into view, its real hit polygon comes from `DOM.getContentQuads` clamped to the visible page — so an element cut off by the window's edge is aimed at inside the part that shows — and `DOM.getNodeForLocation` (given *document* coordinates) verifies the aim point isn't covered by an unrelated overlay. It is an error, told to the model, when the element no longer exists, has no part on the visible page, or is covered at every candidate point; the snapshot's coordinates are never used instead. The click names its point to the driver, and is aimed again from scratch whenever something interrupts between aiming and pressing (see *Input goes to one process*). |
+| `type` | Click the field, then type the string key by key | Replaces the field's value by default (click → select-all → type); `clear:false` appends. Clearing is gated to text-input roles, so a stray clear on a non-text element can't trigger a page-wide select-all. Each character is the key that produces it on the current keyboard layout. A line break is the Enter key, so text containing one is refused, before anything is typed, unless the field is multi-line. `submit:true` presses Enter afterwards. If typing is cut short because another app came forward, the error says how many characters went in; it is not typed again. |
+| `press` | Press one key at the current focus | `Enter`, `Tab`, `Escape`, `Backspace`, `Space`, the four arrows, `Home`, `End`, `PageUp`, `PageDown`. The tool uses DOM key names; `os.js` maps them to the driver's. The page is given the keyboard focus first (`Page.bringToFront`), so the key does not go to the address bar. |
+| `scroll` | Real wheel scroll | `direction`: up, down, left, right. Optional `amount` in CSS pixels: a positive number, cut back to the document's size (default 85% of the visible page in that direction). The distance follows the page zoom. On X11, where the wheel only turns in whole notches, the first notch is sent alone and measured, and the rest is sent in notches of that size, rounded down. |
+| `navigate` | Load a URL | http/https only, and not a local or private address unless `page.allowLocalAddresses` is on. A load that fails (`Page.navigate`'s `errorText`) is an error, not "loaded". Afterwards the page is given the keyboard focus. Not input — see *What still goes over CDP*. |
 | `back` | Go back one history entry | Closes the tab instead when it has no history and other tabs are open. Not input. |
 | `wait` | Sleep for `ms` | For *deliberate* pauses; capped at 30000. Settle still runs after every action — `wait` is not the settle mechanism. |
 | `read_text` | Return a node's full text | Sends no input and runs no page JS: a node with an accessible name returns it; a nameless container is read via `DOM.getOuterHTML` and tag-stripped. The answer is capped at the size of a full listing (`view.maxListingLines × view.maxTextChars`). |
 | `take_screenshot` | Capture the viewport, or one node when a ref is given | CDP `Page.captureScreenshot`; a ref crops to the node's DOM rectangle. The image is written to the output directory and offered to the host as `result.image`; its bytes never go into the text. |
-| `get_files` | List downloadable file links | Scans `<a href>`/`<embed>`/`<object>`/`<iframe>` whose target looks like a file, using DevTools DOM reads only — no page JS. |
-| `save_file` | Download bytes to disk | Takes a `url`, or the ref of an image line (`@v`, `@r`) to save its original. No page JS: `data:` decode → `Page.getResourceContent` (cached, exact) → `Network.loadNetworkResource` (cold, CSP-limited, without credentials). http/https/data only, 12 MB cap. See `lib/savefile.js`. |
+| `get_files` | List downloadable file links | Asks the page (CSS selectors, through DevTools — no page JS) for exactly the links that say they are files: a `download` attribute, or an address ending in a known file extension, on `<a>`, `<embed>`, `<object>` or `<iframe>`. |
+| `save_file` | Download bytes to disk | Takes a `url`, or the ref of an image line (`@v`, `@r`) to save its original. No page JS: `data:` decode → `Page.getResourceContent` (cached, exact) → `Network.loadNetworkResource` (cold, CSP-limited, without credentials). http/https/data only, no local or private address unless allowed, 12 MB cap. A server error is reported with its status. The file's type comes from its bytes, then from what the server said, then from the address; when a web page comes back where a file was expected it is saved as a web page and the answer says so. See `lib/savefile.js`. |
 
 ---
 
@@ -286,7 +299,7 @@ A snapshot is only worth reading once the page has caught up. Three waits make t
 
 | Module | Mechanism | Runs on |
 |---|---|---|
-| `lib/executors/os.js` | OS-level input via the `browser-input` helper — `CGEventPost` (macOS) / XTEST (Linux X11) | macOS, Linux (X11 / Xwayland) |
+| `lib/executors/os.js` | OS-level input via the `browser-input` helper — `CGEventPost` (macOS) / XTEST (Linux X11) | macOS, Linux (X11 session) |
 
 **There is one input path and nothing to select.** Every mouse and keyboard action — `click`, `type`, `press`, `scroll` — goes through the driver. The project used to carry a second, synthetic backend (`cdp`: `Input.dispatchMouseEvent` / `Input.insertText` over DevTools) for CI and headless iteration. It was removed, together with the `executor.backend` key, the `--executor` flag and the `BROWSER_AGENT_EXECUTOR` env var. A leftover request for anything other than `os` is rejected with an explicit error (`assertDriverOnly` in `lib/config.js`) rather than ignored, so someone who asked for synthetic input never gets real cursor movement instead.
 
@@ -296,7 +309,22 @@ CDP input is convenient (zero dependencies, works headless) but synthesized: it 
 
 OS-level input via `CGEventPost` goes through the same kernel pipeline as a real mouse/keyboard, so in-page JS sees `isTrusted: true` events with real timing and (when humanize is on) Bezier motion. This is the path designed to avoid bot detection. As long as a synthetic backend existed, a run could end up on the detectable path by configuration; with it gone, that cannot happen.
 
-The cost is that a run needs a real desktop: the helper built for the platform, permission to post input (macOS Accessibility, or a reachable X display on Linux), and Chrome frontmost on an unlocked screen. Headless and CI environments cannot send input, and native Wayland and Windows are unsupported.
+The cost is that a run needs a real desktop: the helper built for the platform, permission to post input (macOS Accessibility, or an X11 session on Linux), and the browser-agent Chrome frontmost on an unlocked screen. Headless and CI environments cannot send input, and Wayland sessions (Xwayland included) and Windows are unsupported.
+
+### Input goes to one process
+
+Real input lands on whatever is in front and under the pointer. So every input op is tied to one process: the Chrome this session is connected to, identified by the process id Chrome reports for itself (`Session.browserPid`: `SystemInfo.getProcessInfo` over a connection to the browser, not to a tab). Asking the browser on *our* debugging connection is what makes it the right one — a check by app name would accept any Chrome that is running.
+
+Two checks use that id:
+
+- **The gate** (`ensureInputSafe` in `os.js`) waits, before input, until that process is the frontmost app and nobody is using the mouse or keyboard. It reports whether it had to wait.
+- **The guard** (in the driver). The id rides along on every op, and the driver checks again at the instant it posts each event: the process is the active app, and — for a click, a button press or a scroll — the window under the pointer belongs to it and the point is not under the menu bar or the Dock. If not, nothing (further) is sent and the reply carries a code (`not-frontmost`, `not-over-window`, `pointer-moved`) and how much of the op had already gone out.
+
+On macOS "which app is in front" is read live: a freshly created `NSRunningApplication` reports the current `isActive`, and one pass of the run loop brings `NSWorkspace.frontmostApplication` up to date. (Read without either, in a helper that never runs a run loop, that value stays whatever was in front when the helper started.) The owner of the window under a point comes from the window list, skipping the two system layers that sit above every app and let clicks through: the Dock's desktop-wide layer and the window server's own windows — the mouse pointer is one.
+
+Anything that interrupts between aiming and sending starts the action again from a fresh measurement: if the gate had to wait after the pointer was moved, or the driver refused at the last instant, the element is located again and the pointer moved again. `click` and the wheel ops name their point, so if the pointer strayed the driver puts it back before sending. Typing checks before every character and stops where it is; the error says how far it got. If input cannot reach the browser for `executor.frontmostTimeoutMs`, the session ends with a fatal error.
+
+A driver that does not answer within its allowance — 60 s plus the time the op itself needs (typing is one key at a time) — is stopped, and that failure is fatal too: it may still be sending input nobody is waiting for.
 
 ### What still goes over CDP
 
@@ -315,7 +343,6 @@ None of these dispatch input events. CDP's `Input` domain is not used anywhere i
   name: 'os',
   async init() {},                          // spawn the browser-input helper
   async close() {},                         // tear it down
-  async waitUntilReady() {},                // input gate: Chrome frontmost, human idle
   handlers: {                               // one per action in actions.js
     async click({ session, brief, ref }) {},
     async type({ session, brief, ref, text, clear, submit }) {},
@@ -328,33 +355,31 @@ None of these dispatch input events. CDP's `Input` domain is not used anywhere i
 
 ### Testing without real input
 
-Unit tests never spawn the helper. `lib/executors/os.js` builds its helper client through an exported factory (`createInputClient`), which `test/control.test.js` replaces with an in-process fake driver that records the ops it is sent. The real executor code runs with no binary, no permission and no cursor movement: the input gate, coordinate translation and clear-before-type for real, and click targeting through its bbox fallback (that fake CDP client serves no content quads). The precise click path — content quads and the "is it covered" hit-test — has its own tests against a fake that does serve them.
+Unit tests never spawn the helper. `lib/executors/os.js` builds its helper client through an exported factory (`createInputClient`), which `test/control.test.js` replaces with an in-process fake driver that records the ops it is sent, alongside a fake CDP session that models a small page: where each node is now, how far the page is scrolled, its zoom. The real executor code runs with no binary, no permission and no cursor movement — the gate, the process id on every op, coordinate translation, click targeting through content quads and the "is it covered" hit-test, aiming again after an interruption, clear-before-type. The helper client itself (`BrowserInputClient`) is tested against a scripted helper program, and the launcher against a made-up machine in which starting a program is a stand-in, so no test can open a real Chrome.
 
-`test/input.test.js` is the opt-in counterpart (`BROWSER_AGENT_E2E=1`): it drives the real driver against a live Chrome and reads the page back to confirm that clicks, typing, key presses and wheel scrolls physically arrived. It moves the real mouse and keyboard, and skips with a reason when the driver, the permission, Chrome, or an unlocked screen is missing.
+`test/reader.test.js` gives the page reader what Chrome would report — an accessibility tree and a DOM snapshot built from a short description of a page — and, opt-in, reads a real page in a hidden Chrome. `test/driver.test.js` compiles the Linux driver against a stand-in for X11 (`test/native/`) that plays a scripted desktop and logs the input it is asked to send, and asks the macOS driver its read-only questions (which key a shortcut is on other keyboard layouts). Neither sends input.
+
+`test/input.test.js` is the opt-in counterpart (`BROWSER_AGENT_E2E=1`): it drives the real driver against a live Chrome and reads the page back to confirm that clicks, typing, key presses and wheel scrolls physically arrived — at 125% zoom, inside a frame, on a button half cut off by the window's edge, in a dropdown — that typed characters carry their own key codes, and that the driver notices another app coming forward and refuses input for a process that is not in front. It moves the real mouse and keyboard, and skips with a reason when the driver, the permission, Chrome, or an unlocked screen is missing.
 
 ### Coordinate translation
 
-The brief's bboxes are in CSS page coordinates relative to the document. CGEvent wants screen coordinates. The fallback translation is:
+Click targeting works in *viewport points*: CSS pixels from the top-left corner of the visible page. The driver wants screen coordinates. `pageToScreen` maps one to the other:
 
 ```
-screen.x = window.left + chromeOffsetX + (pageX - scrollX)
-screen.y = window.top  + chromeOffsetY + (pageY - scrollY)
+screen = origin + (x, y) × zoom
 ```
 
-- `window.{left,top,width,height}` — from `Browser.getWindowBounds`.
-- `scrollX`, `scrollY` — from `Page.getLayoutMetrics().cssLayoutViewport.{pageX,pageY}`.
-- `chromeOffsetY` — Chrome's title + tab + URL bar height. Computed as `windowBounds.height - cssVisualViewport.clientHeight`.
-- `chromeOffsetX` — usually 0; computed analogously for completeness.
+- `zoom` — one CSS pixel in screen points: the page zoom (Cmd +/−) times any pinch zoom, both reported by `Page.getLayoutMetrics().cssVisualViewport` (`zoom`, `scale`).
+- `origin` — where the visible page's top-left corner is on screen. On macOS the driver reads the page's actual rectangle through the accessibility API (`webarea`, for our process id); with several web areas in the window (DevTools docked) the one whose size matches the viewport is the page. Otherwise it is derived from `Browser.getWindowBounds`: the page is taken to sit at the window's left edge, below everything in the window that is not page. A width difference is not attributed to the left — it is a scrollbar, and that is on the right. This fallback cannot see a panel docked to the left of or below the page.
+- On Linux the result is multiplied by the display's scale factor (XTEST takes physical pixels).
 
-On macOS, `pageToScreen` first asks the native helper for the frontmost Chrome `AXWebArea` frame and uses that top-left as the viewport origin. That avoids inferring toolbar height when Accessibility exposes the real content rect. If the helper is old, AX is unavailable, or Chrome exposes no web area, the CDP-derived formula above remains the fallback.
+A point that is not on the visible page is refused rather than converted: it would be the browser's own toolbar, another window, or the Dock.
 
-`window`/scroll/offset are all resolved per-dispatch against the session's **current** target (`Browser.getWindowForTarget(targetId)`), so after the session follows a popup or new tab (see below) the math automatically tracks that window. Because CGEvents land on whichever window is topmost at the screen point, coordinate conversion (`pageToScreen`) calls `Page.bringToFront()` on the current target before each dispatch — so a followed popup is raised above any window behind it before the click lands. (The input safety gate `ensureInputSafe` can't do this: it holds only the browser-input helper, which has no CDP `Page` domain.)
-
-The offset is recomputed on every dispatch rather than measured once, so it survives the user toggling the bookmarks bar or zooming. One fallback constant remains: 88 px for the browser's own chrome, used only if Chrome reports no viewport metrics at all.
+Everything is resolved per dispatch against the session's **current** target, so after the session follows a popup or new tab (see below) the math tracks that window, and it survives the user toggling the bookmarks bar, zooming, or moving the window. Because input lands on whichever window is topmost at the screen point, the mapping calls `Page.bringToFront()` on the current target first — so a followed popup is raised above any window behind it before the click lands, and the page has the keyboard focus.
 
 ### Tab following (multi-tab / popups)
 
-A click that opens a new tab or popup leaves the CDP session pinned to the original tab. `Session.followActiveTab` (run before each snapshot) re-pins to where the action landed, reading CDP's target graph rather than guessing from OS window focus. The pure policy `chooseTab` decides: follow a child our tab opened (`openerId` — `window.open` tabs always keep it, since the child may need to communicate back to its opener); else a brand-new target that appeared since the last poll; and when our tab closes, return to its opener if still around, else the newest page. Deterministic and cross-platform.
+A click that opens a new tab or popup leaves the CDP session pinned to the original tab. `Session.followActiveTab` (run before each snapshot) re-pins to where the action landed, reading CDP's target graph rather than guessing from OS window focus. The pure policy `chooseTab` decides: follow a child our tab opened (`openerId` — `window.open` tabs always keep it, since the child may need to communicate back to its opener); else a brand-new target that appeared since the last poll; and when our tab closes, return to its opener if still around, else the page used most recently. The list of tabs comes over a connection to the browser itself, which still answers after our own tab has closed; `Target.getTargets` says who opened what but comes in no useful order, so it is ordered by Chrome's `/json/list`, which is most-recently-used first. `connect()` attaches to the tab used most recently for the same reason. A lost connection is re-made on the next read, to the same tab if it is still there; a reconnect that fails leaves the session able to try again.
 
 **`back()` and new tabs:** a tab opened by the browser (`target=_blank`) starts with no history. When `back()` is called with no history and other page tabs are open, the current tab is closed and `followActiveTab` re-pins the session to the opener or newest remaining tab — the same recovery the session would do naturally when a tab closes. `back()` only throws (non-fatal) when the tab has no history *and* is the only tab open.
 
@@ -369,23 +394,23 @@ On by default. All knobs flow through `executor.humanize` in the config:
   executor: {
     humanize: {
       enabled: true,
-      mouseSpeedPxPerSec: 1400,
-      mouseJitterPx: 2,
-      keystrokeDelayMsMin: 25,
-      keystrokeDelayMsMax: 85,
+      mouseSpeedPxPerSec: 2000,
+      mouseJitterPx: 4,
+      keystrokeDelayMsMin: 10,
+      keystrokeDelayMsMax: 60,
       postFocusPauseMs: 80,
       postClearPauseMs: 50,
       preClickPauseMsMin: 40,
       preClickPauseMsMax: 160,
-      scrollDurationMs: 400,
-      scrollJitterPx: 3,
+      scrollDurationMs: 300,
+      scrollJitterPx: 4,
       typeOmnibox: true,
     }
   }
 }
 ```
 
-These are the defaults in `lib/config.js`. The `browser-agent.config.json` shipped in the repo overrides several of them (faster mouse, shorter keystroke delays, a shorter scroll gesture), and `page.maxNoChangePolls` (3 instead of 10).
+These are the defaults in `lib/config.js` — the only place a default is written down. The executor and the listing read their fallbacks from there, and the `browser-agent.config.json` shipped in the repo is a copy of the defaults, kept equal by a test.
 
 Mouse motion is a cubic Bezier from current cursor position to target with a small random sway on the control points (~10% of distance) and per-frame jitter. Travel time is `distance / mouseSpeedPxPerSec` at 60Hz. Keystrokes wait a uniform-random delay in `[keystrokeDelayMsMin, keystrokeDelayMsMax]` between characters. A `preClickPause` lands after arrival, before button-down — mimicking the human pause between "I'm here" and "I'm clicking".
 
@@ -415,18 +440,19 @@ A few settings are environment-only: `BROWSER_AGENT_CHROME_PATH`, the page-load 
 | `page.inResults` | `true` | Put the fresh listing in the result of every page-changing call. |
 | `page.waitForChange` | `true` | After an action, wait for the page to differ before reading it. |
 | `page.pollMs` | `1500` | Wait between re-checks while the page is unchanged. |
-| `page.maxNoChangePolls` | `10` | Stop waiting after this many re-checks and report "did not change". |
+| `page.maxNoChangePolls` | `3` | Stop waiting after this many re-checks and report "did not change". |
 | `page.maxSparsePageRetries` | `4` | After a navigation, re-read a near-empty page this many times. |
 | `page.sparsePageRetryMs` | `400` | Wait between those re-reads. |
 | `page.sparsePageMinNodes` | `2` | Fewer elements + text + regions than this counts as near-empty. |
+| `page.allowLocalAddresses` | `false` | Let `navigate` and `save_file` use addresses on this computer and its network, and show such pages to the model. Off, they are refused, and a local page reached by a link is not shown (`lib/address.js`). Whether an address is local is decided by where its name actually leads. |
 | `settle.afterActionMs` | `150` | Pause after an action before the next snapshot. |
 | `settle.maxMs` | `2000` | Hard cap on settle. |
 | `view.*` | — | How the listing is rendered (see *Page listing*). |
-| `executor.binPath` | `null` | Override path to the `browser-input` driver binary. |
+| `executor.binPath` | `null` | Override path to the `browser-input` driver binary. Like `chrome.executablePath` it names a program to run: from the settings file found in the working directory it is honored only if that file and its folder belong to the current user and nobody else can write to them. |
 | `executor.pauseOnUserInput` | `true` | Pause input while the human uses the mouse/keyboard, auto-resume when idle. |
 | `executor.userIdleMs` | `600` | How long the human must be idle before input resumes. |
-| `executor.raiseChromeOnStart` | `true` | Setup foregrounds the agent's Chrome (PID-targeted) so the frontmost-gate is satisfied without manual clicking. |
-| `executor.frontmostTimeoutMs` | `300000` | End with a fatal error if Chrome stays out of the foreground this long; `0` waits forever. |
+| `executor.raiseChromeOnStart` | `true` | Setup foregrounds the agent's Chrome (by its process id) so the gate is satisfied without manual clicking. |
+| `executor.frontmostTimeoutMs` | `300000` | End with a fatal error if input cannot reach the browser for this long — it is not frontmost, or its window is covered at the aim point; `0` waits forever. |
 | `executor.humanize.*` | — | Motion/timing knobs for the input driver (see *Humanize config*). |
 | `screenshot.format` | `jpeg` | `jpeg` or `png`. |
 | `screenshot.quality` / `croppedQuality` | `55` / `92` | JPEG quality for a whole-viewport shot / a shot cropped to a ref. |
@@ -438,7 +464,11 @@ There is no model, provider, API key, prompt or run-log setting: none of that ex
 
 ## Setup (`lib/preflight.js`)
 
-`openBrowser()` runs setup first unless told not to (`preflight: false`): dependencies present, the `browser-input` driver installed and at the expected version (`EXPECTED_DRIVER_VERSION`, bumped together with `DRIVER_VERSION` in both native sources), input permission available (macOS Accessibility / a reachable X display), the project's own Chrome running on its isolated profile (`~/.browser-agent/profile`), and that Chrome brought to the front. Each step is a no-op when already satisfied. Setup errors are `PreflightError`s whose message is meant to be shown as-is.
+`openBrowser()` runs setup first unless told not to (`preflight: false`): the `browser-input` driver present and at the expected version (`DRIVER_VERSION` in `lib/driver.js`, bumped together with the constant of the same name in both native sources), input permission available (macOS Accessibility / an X11 session), the project's own Chrome running on its isolated profile (`~/.browser-agent/profile`), and that Chrome brought to the front. Each step is a no-op when already satisfied. Setup errors are `PreflightError`s whose message is meant to be shown as-is.
+
+The driver is built from the source in the checkout whenever a compiler is present. On a Mac without the developer tools, setup offers a release download instead; the downloaded binary is installed only if `codesign` verifies it against this project's Apple Developer ID team and it reports the expected version. An outdated driver is never a fallback: the executor refuses to start with one.
+
+"Our" Chrome is the one running on our profile directory, and Chrome itself keeps a lock there saying which process that is (`SingletonLock`, a symlink to `<hostname>-<pid>`). `lib/launch.js` reads it, checks that the process is alive, is ours and is a browser process started on that directory, and — to find its port — that the browser answering on the port in its command line reports being that process. A Chrome that is still starting is waited for, not killed. Chrome is started without `--remote-allow-origins`: with it, any web page that learned a tab's id could connect to the debugging port.
 
 ---
 
@@ -447,8 +477,9 @@ There is no model, provider, API key, prompt or run-log setting: none of that ex
 - **Per-element interaction inside a cross-origin frame.** A cross-origin iframe is reported as one unreadable region. Reading and acting inside it needs multi-target stitching — deferred.
 - **Event-driven settle.** See *Settle*.
 - **Typing a URL for real.** `navigate` uses `Page.navigate`; the address-bar typing is cosmetic. Doing the load itself from the keyboard was tried and removed (dropped characters, stray tabs). Revisit only with a reliable way to hold off the first keystroke until the modifier is released.
-- **Telling the agent's Chrome from another Chrome.** The input gate checks that *a* Chrome is the frontmost app, by bundle id. A personal Chrome in the same login session shares that id. Tightening the check to the agent's own process needs the driver to report the frontmost PID.
-- **A ref whose node has gone.** When CDP can no longer find a ref's node at click time, click targeting falls back to the coordinates recorded in the snapshot, which on a page that has since navigated may be over something else. The fallback exists for clients that cannot serve geometry at all; a node that has vanished should be an error instead.
+- **Running the Linux driver on a Linux desktop.** Its logic is tested against a stand-in for X11; the protocol changes of driver version 3 (the guard, named points, measured wheel notches) have not been exercised on a real X11 session.
+- **Local addresses reached by a link.** The rule in `lib/address.js` covers the addresses given to `navigate` and `save_file`, and keeps a local page from being shown. Stopping the request itself — a link, a redirect — needs interception at the network level (`Fetch`).
+- **Fixed waits.** The waits around a page load (`lib/executors/page.js`), the poll for a page change and the settle pause are fixed durations from config. Driving them from what the page is doing (the *Event-driven settle* above) would remove most of them.
 
 ---
 

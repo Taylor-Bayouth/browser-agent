@@ -17,7 +17,8 @@ node examples/openai/agent.js "On en.wikipedia.org, what year was Ada Lovelace b
 
 It asks for a model id and your OpenAI API key (typed without being shown), sets
 up the browser, and then prints each step. This is a real run against a small
-test page with a search box:
+test page with a search box, served from the same computer (see *Pages on your
+own computer* below):
 
 ```text
 turn 1 · 1852 in / 106 out
@@ -55,6 +56,18 @@ Put the first three in a `.env` file in the directory you run it from to skip
 the questions (see `.env.example` at the repo root). A task that starts with a
 dash goes after `--`.
 
+### Pages on your own computer
+
+By default the browser will not open addresses on this computer or its network
+(`localhost`, `127.0.0.1`, `192.168.x.x`, …): a page the model reads could
+otherwise send it to your router or to a service running locally. To work on a
+site you run yourself, turn that off in `browser-agent.config.json` in the
+directory you run from:
+
+```json
+{ "page": { "allowLocalAddresses": true } }
+```
+
 ### A local model
 
 Any OpenAI-compatible server works. For Ollama:
@@ -88,5 +101,5 @@ Two details are worth copying into your own code:
   after the tool answers. Without `--images` the model is only told where the
   file was saved.
 
-The example uses OpenAI's official Node library, which needs Node.js 22 or
-newer. The library in this repo does not depend on it.
+The example uses OpenAI's official Node library. It is installed for the
+example only: the library in this repo does not depend on it.

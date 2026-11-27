@@ -65,6 +65,7 @@ const FIXTURE = `<!doctype html>
   #btn    { display: block; margin: 60px; padding: 12px 24px; font-size: 16px; }
   #inp    { display: block; margin: 60px; width: 320px; font-size: 16px; }
   #area   { display: block; margin: 60px; width: 320px; height: 90px; font-size: 16px; }
+  #sel    { display: block; margin: 20px 60px; font-size: 16px; }
   #wide   { width: 4000px; height: 1px; }
   #spacer { height: 2400px; }
   #farbtn { display: block; margin: 60px; padding: 12px 24px; font-size: 16px; }
@@ -75,6 +76,10 @@ const FIXTURE = `<!doctype html>
   <button id="btn">Near Button</button>
   <input id="inp" aria-label="Test field" value="old value">
   <textarea id="area" aria-label="Notes"></textarea>
+  <select id="sel" aria-label="Fruit"><option>Apple</option><option>Banana</option><option>Cherry</option></select>
+  <!-- A frame from the same site: its button is read and clicked like any other. -->
+  <iframe id="fr" style="display:block;margin:20px 60px;border:4px solid teal;width:300px;height:80px"
+    srcdoc="<body style='margin:12px'><button onclick='parent.__log.clicks.push(&quot;framebtn&quot;); parent.__log.clickY.push(0)'>Frame Button</button></body>"></iframe>
   <div id="wide"></div>
   <div id="spacer"></div>
   <button id="farbtn">Far Down Button</button>
@@ -98,6 +103,7 @@ async function pageState(session) {
       log: window.__log,
       value: document.getElementById('inp').value,
       notes: document.getElementById('area').value,
+      fruit: document.getElementById('sel').value,
       active: document.activeElement ? document.activeElement.id : null,
       focused: document.hasFocus(),
       scrollX: Math.round(window.scrollX),
@@ -231,7 +237,9 @@ const bboxOf = (node) => {
     console.log('\nreal-input integration tests (browser-input driver):');
     ran = true;
     const cdpInputUsed = watchCdpInput(session.client);
-    exec = createExecutor(cfg.executor, cfg.settle);
+    // The test page is served from this computer, so local addresses are allowed
+    // for this run (they are off by default; see lib/address.js).
+    exec = createExecutor({ ...cfg.executor, allowLocalAddresses: true }, cfg.settle);
     await exec.init();
 
     // Unfiltered by default: these tests must find their target wherever the
@@ -380,6 +388,32 @@ const bboxOf = (node) => {
       assert.strictEqual(refused.status, 'error');
       assert.match(refused.error, /line break/);
       assert.strictEqual((await state()).value, TEXT + '!', 'nothing was typed into the single-line field');
+    });
+
+    await testAsync('click: a button inside a frame is read, and the click lands on it', async () => {
+      const brief = await extract();
+      const inFrame = element(brief, 'Frame Button');
+      assert.ok(inFrame, 'the button inside the frame is not in the brief');
+      const obs = await run(act('click', inFrame.ref), brief);
+      assert.strictEqual(obs.status, 'ok', obs.error);
+      const st = await until(state, s => s.log.clicks.includes('framebtn'), cfg.settle);
+      assert.ok(st.log.clicks.includes('framebtn'), 'the frame\'s button did not receive the click');
+    });
+
+    await testAsync('dropdown: its choices are listed; click, arrow keys and Enter choose one', async () => {
+      const brief = await extract();
+      const fruit = element(brief, 'Fruit');
+      assert.ok(fruit, 'the dropdown is not in the brief');
+      assert.deepStrictEqual(fruit.options, ['Apple', 'Banana', 'Cherry']);
+      assert.strictEqual(fruit.value, 'Apple');
+      for (const step of [act('click', fruit.ref), act('press', null, { key: 'ArrowDown' }), act('press', null, { key: 'ArrowDown' }), act('press', null, { key: 'Enter' })]) {
+        const obs = await run(step, brief);
+        assert.strictEqual(obs.status, 'ok', obs.error);
+        // The menu the browser opens needs a moment to take each key.
+        await new Promise(r => setTimeout(r, cfg.settle.maxMs / 4));
+      }
+      const st = await until(state, s => s.fruit === 'Cherry', cfg.settle);
+      assert.strictEqual(st.fruit, 'Cherry');
     });
 
     await testAsync('press: a real Enter key reaches the page', async () => {

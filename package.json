@@ -1,19 +1,35 @@
 {
   "name": "browser-agent",
-  "version": "1.4.0",
+  "version": "2.0.0",
   "description": "Browser control for AI models: read a live Chrome page as a compact listing and act on it with real OS-level mouse and keyboard input, through OpenAI-style tool calls.",
   "main": "index.js",
   "types": "index.d.ts",
   "bin": {
     "browser-agent-extract": "./cli.js"
   },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "cli.js",
+    "launch.js",
+    "lib/",
+    "native/macos/browser-input/main.swift",
+    "native/macos/browser-input/build.sh",
+    "native/linux/browser-input/main.c",
+    "native/linux/browser-input/build.sh",
+    "browser-agent.config.json",
+    "README.md",
+    "DESIGN.md",
+    "LICENSE"
+  ],
   "scripts": {
     "launch": "node launch.js",
     "extract": "node cli.js --tree --pretty",
     "example": "node examples/openai/agent.js",
-    "test": "node test/control.test.js && node test/test.js && node test/driver.test.js",
-    "test:e2e": "BROWSER_AGENT_E2E=1 node test/test.js && BROWSER_AGENT_E2E=1 node test/input.test.js",
-    "test:unit": "node test/control.test.js"
+    "test": "node test/control.test.js && node test/test.js && node test/reader.test.js && node test/driver.test.js",
+    "test:e2e": "BROWSER_AGENT_E2E=1 node test/test.js && BROWSER_AGENT_E2E=1 node test/reader.test.js && BROWSER_AGENT_E2E=1 node test/input.test.js",
+    "test:unit": "node test/control.test.js",
+    "test:input": "BROWSER_AGENT_E2E=1 node test/input.test.js"
   },
   "keywords": [
     "cdp",
@@ -34,7 +50,7 @@
     "url": "https://github.com/Taylor-Bayouth/browser-agent.git"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   },
   "type": "commonjs",
   "dependencies": {

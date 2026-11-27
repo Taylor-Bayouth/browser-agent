@@ -120,7 +120,8 @@ async function annotateHittability(client, brief, els) {
     }
 
     e.quads = rects.map(r => ({ x: r.x + scrollX, y: r.y + scrollY, width: r.width, height: r.height }));
-    const hit = await diagnoseClickTarget({ client, backendNodeId, rects });
+    // The covered check works in document coordinates: pass how far the page is scrolled.
+    const hit = await diagnoseClickTarget({ client, backendNodeId, rects, scrollX, scrollY });
     e.hit = hit.point
       ? { ...hit, point: { x: hit.point.x + scrollX, y: hit.point.y + scrollY } }
       : hit;

@@ -800,7 +800,8 @@ func handle(_ cmd: [String: Any]) {
     case "version":
         // Build version, so preflight can detect an outdated binary and refresh
         // it (an older binary without this op replies ok:false → treated as v0).
-        ok(id, ["version": DRIVER_VERSION])
+        // "wheel": this driver scrolls by an exact number of pixels.
+        ok(id, ["version": DRIVER_VERSION, "wheel": "pixels"])
 
     case "axtrusted":
         // Reports whether this process holds Accessibility permission. Without

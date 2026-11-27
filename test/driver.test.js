@@ -72,7 +72,8 @@ function linuxSuite() {
 
     test('it reports the version this code expects', () => {
       const { replies } = drive(bin, [{ id: '1', op: 'version' }]);
-      assert.deepStrictEqual(replies[0], { id: '1', ok: true, data: { version: DRIVER_VERSION } });
+      // "wheel": X11 turns the wheel in whole notches, so the executor measures them.
+      assert.deepStrictEqual(replies[0], { id: '1', ok: true, data: { version: DRIVER_VERSION, wheel: 'notches' } });
     });
 
     test('frontapp names the process of the active window', () => {
@@ -211,7 +212,7 @@ function macSuite() {
   const ask = (...commands) => drive(BIN_PATH, commands).replies;
 
   test('it reports the version this code expects', () => {
-    assert.strictEqual(ask({ id: '1', op: 'version' })[0].data.version, DRIVER_VERSION);
+    assert.deepStrictEqual(ask({ id: '1', op: 'version' })[0].data, { version: DRIVER_VERSION, wheel: 'pixels' });
   });
 
   test('frontapp agrees with macOS about which process is in front', () => {

@@ -59,13 +59,24 @@ export interface FullElement {
   ref: ElementRef;
   role: string | null;
   name: string | null;
-  source: 'role' | 'focusable';
+  /** Why it counts as something to act on. */
+  source: 'role' | 'focusable' | 'cursor';
+  /** What the field holds; a fixed placeholder for a password field. */
+  value: string | number | null;
   focusable: boolean | null;
+  focused: boolean | null;
   expanded: boolean | null;
+  /** `'mixed'` for a partly ticked box. */
   checked: boolean | 'mixed' | null;
+  /** A toggle button's state. */
+  pressed: boolean | 'mixed' | null;
   selected: boolean | null;
-  /** AX `haspopup` token (e.g. `"menu"`, `"dialog"`), or null. */
+  /** What it opens (`"menu"`, `"dialog"`, …), or null. */
   haspopup: string | null;
+  /** A text field that takes several lines. */
+  multiline: boolean | null;
+  /** The choices of a closed dropdown. */
+  options?: string[];
   required: boolean | null;
   /** AX `invalid` token: `"false"` | `"true"` | `"grammar"` | `"spelling"`. */
   invalid: string | null;
@@ -82,17 +93,26 @@ export interface LeanElement {
   name: string | null;
   bbox: BBox | null;
   inViewport: boolean;
-  value?: string;
+  /** What the field holds; a fixed placeholder for a password field. */
+  value?: string | number;
   url?: string;
+  /** Present when the control has the state: true, false, or `'mixed'` (partly ticked). */
   checked?: boolean | 'mixed';
+  /** A toggle button's state. */
+  pressed?: boolean | 'mixed';
   selected?: boolean;
   expanded?: boolean;
   /** Set when the control opens a popup: "menu" | "listbox" | "tree" | "grid" | "dialog" | "true". */
   haspopup?: string;
+  /** Present (and `true`) for a text field that takes several lines. */
+  multiline?: true;
+  /** The choices of a closed dropdown, in order. */
+  options?: string[];
   required?: true;
   /** Present (and `true`) only when the field failed validation. */
   invalid?: true;
   disabled?: true;
+  focused?: true;
 }
 
 export interface TextNode {
@@ -104,11 +124,14 @@ export interface TextNode {
   inViewport: boolean;
 }
 
+/** Something drawn on the page that the listing cannot describe. */
 export interface RegionNode {
   ref: RegionRef;
-  role: 'canvas' | 'image' | 'svg' | 'iframe' | string;
+  role: 'canvas' | 'image' | 'graphic' | 'iframe' | 'video' | 'embedded' | string;
   bbox: BBox;
   inViewport: boolean;
+  /** For embedded content, its type when the page states one, e.g. "application/pdf". */
+  detail?: string;
 }
 
 export interface FlatStats {
@@ -119,6 +142,9 @@ export interface FlatStats {
   inViewport: number;
   returned: number;
   regionsReturned?: number;
+  visualImagesReturned?: number;
+  /** How many same-site frames were read along with the page. */
+  framesRead?: number;
   elapsedMs: number;
 }
 
@@ -131,7 +157,7 @@ export interface FlatResult {
   elements: FullElement[] | LeanElement[];
   text: TextNode[];
   regions: RegionNode[];
-  /** Image resources found on the page, each with a known URL (`@v` refs). */
+  /** The page's image files (`@v` refs): shown before hidden, larger before smaller. */
   visualImages: VisualImage[];
   lookup: RefLookup;
   stats: FlatStats;
@@ -163,17 +189,20 @@ export interface TreeInteractiveNode {
   name?: string;
   bbox: BBoxArray;
   inViewport?: true;
-  value?: string;
+  value?: string | number;
   url?: string;
   checked?: boolean | 'mixed';
+  pressed?: boolean | 'mixed';
   selected?: boolean;
   expanded?: boolean;
   /** Set when the control opens a popup: "menu" | "listbox" | "tree" | "grid" | "dialog" | "true". */
   haspopup?: string;
+  multiline?: true;
   required?: true;
   /** Present (and `true`) only when the field failed validation. */
   invalid?: true;
   disabled?: true;
+  focused?: true;
 }
 
 export interface TreeTextNode {
@@ -241,6 +270,8 @@ export interface LaunchOptions {
   userDataDir?: string;
   /** Launch Chrome in headless mode. Default: false */
   headless?: boolean;
+  /** Switch Chrome's sandbox off. Only needed where Chrome cannot run with it; it is done automatically as root on Linux. */
+  noSandbox?: boolean;
   /** Maximum ms to wait for Chrome to become ready. Default: 30000 */
   timeout?: number;
   /** Additional Chrome CLI flags. */
@@ -253,6 +284,13 @@ export declare class Session {
   /** Raw CDP client for direct protocol access. */
   readonly client: object;
   extract(opts?: ExtractOptions): Promise<ExtractionResult>;
+  /**
+   * The process id of the Chrome this session is connected to, as that Chrome
+   * reports it. All mouse and keyboard input is tied to this process.
+   */
+  browserPid(): Promise<number>;
+  /** Re-pin to the tab the last action landed on. Resolves true if it switched. */
+  followActiveTab(allowFresh?: boolean): Promise<boolean>;
   close(): Promise<void>;
 }
 
@@ -261,13 +299,13 @@ export declare class Session {
 export interface HumanizeOptions {
   /** Master switch. Default: true. */
   enabled?: boolean;
-  /** Cursor travel speed in CSS pixels per second. Default: 1400. */
+  /** Cursor travel speed in screen points per second. Default: 2000. */
   mouseSpeedPxPerSec?: number;
-  /** Max ± per-frame deviation from the Bezier path, in pixels. Default: 2. */
+  /** Max ± per-frame deviation from the Bezier path, in pixels. Default: 4. */
   mouseJitterPx?: number;
-  /** Per-keystroke delay min (ms). Default: 25. */
+  /** Per-keystroke delay min (ms). Default: 10. */
   keystrokeDelayMsMin?: number;
-  /** Per-keystroke delay max (ms). Default: 85. */
+  /** Per-keystroke delay max (ms). Default: 60. */
   keystrokeDelayMsMax?: number;
   /** Pause after arrival, before mouseDown (ms). Default min/max: 40/160. */
   preClickPauseMsMin?: number;
@@ -276,9 +314,9 @@ export interface HumanizeOptions {
   postFocusPauseMs?: number;
   /** Pause after clearing a field before typing replacement text (ms). Default: 50. */
   postClearPauseMs?: number;
-  /** How long one wheel-scroll gesture is spread over (ms). Default: 400. */
+  /** How long one wheel-scroll gesture is spread over (ms). Default: 300. */
   scrollDurationMs?: number;
-  /** Per-tick variation in that gesture, in pixels. Default: 3. */
+  /** Per-tick variation in that gesture, in pixels. Default: 4. */
   scrollJitterPx?: number;
   /** On navigate, type the URL into the address bar for show. Default: true. */
   typeOmnibox?: boolean;
@@ -286,11 +324,12 @@ export interface HumanizeOptions {
 
 /**
  * All mouse and keyboard input goes through the OS-level `browser-input`
- * driver; there is no other input backend to select.
+ * driver; there is no other input backend to select. Input is sent only to the
+ * Chrome the session is connected to, identified by its process.
  */
 export interface ExecutorOptions {
   /** Override path to the browser-input driver binary. */
-  binPath?: string;
+  binPath?: string | null;
   /** Pause input while the human uses mouse/keyboard. Default: true. */
   pauseOnUserInput?: boolean;
   /** Resume input only after the human is idle this long. Default: 600. */
@@ -298,8 +337,9 @@ export interface ExecutorOptions {
   /** Foreground the agent Chrome at start. Default: true. */
   raiseChromeOnStart?: boolean;
   /**
-   * Stop with a fatal error if Chrome stays out of the foreground this long
-   * (ms). 0 waits forever. Default: 300000.
+   * Stop with a fatal error if input cannot reach the browser for this long
+   * (ms): it is not the frontmost app, or its window is covered where the
+   * input is aimed. 0 waits forever. Default: 300000.
    */
   frontmostTimeoutMs?: number;
   /** Humanlike motion / timing knobs. */
@@ -313,7 +353,7 @@ export interface PageOptions {
   waitForChange?: boolean;
   /** Wait between re-checks while the page is unchanged (ms). Default: 1500. */
   pollMs?: number;
-  /** Stop waiting after this many re-checks. Default: 10. */
+  /** Stop waiting after this many re-checks. Default: 3. */
   maxNoChangePolls?: number;
   /** After a navigation, re-read a near-empty page this many times. Default: 4. */
   maxSparsePageRetries?: number;
@@ -321,6 +361,13 @@ export interface PageOptions {
   sparsePageRetryMs?: number;
   /** Fewer elements + text + regions than this counts as near-empty. Default: 2. */
   sparsePageMinNodes?: number;
+  /**
+   * Let `navigate` and `save_file` use addresses on this computer and its
+   * network (localhost, 192.168.x.x, …), and show such pages to the model.
+   * Default: false — they are refused, and a local page reached through a link
+   * is not shown.
+   */
+  allowLocalAddresses?: boolean;
 }
 
 export interface Config {
@@ -404,6 +451,11 @@ export interface PageView {
   briefHash: string;
   /** Header + listing, ready to put in a message. */
   text: string;
+  /**
+   * true when the page is at a local or private address that is not allowed
+   * (see `page.allowLocalAddresses`): `listing` is empty and `text` says why.
+   */
+  blocked?: true;
 }
 
 export interface ToolResult<Answer extends ToolAnswer = ToolAnswer> {

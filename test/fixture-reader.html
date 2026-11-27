@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>browser-agent reader fixture</title>
+</head>
+<!-- A page for test/reader.test.js: one of each thing the page reader has to get
+     right. The test serves this at "/" and a small frame page at "/inner". -->
+<body style="margin:20px;font:16px sans-serif">
+<h1>Heading One</h1>
+<a href="/x">Home</a> <button>Plain Button</button> <button aria-pressed="true">Bold</button> <button aria-haspopup="menu" aria-expanded="false">Menu</button>
+<label><input type="checkbox" id="c1" checked> Ticked</label> <label><input type="checkbox" id="c2"> Unticked</label>
+<input type="checkbox" id="c3" aria-label="Mixed"> <input type="radio" name="r" checked aria-label="Radio A"> <input type="radio" name="r" aria-label="Radio B">
+<input type="range" min="0" max="10" value="0" aria-label="Slider"> <textarea aria-label="Notes"></textarea> <input aria-label="One line">
+<input type="text" aria-label="Masked" value="s3cret" style="-webkit-text-security: disc"> <input type="password" aria-label="Pw" value="hunter2"> <input autocomplete="current-password" aria-label="Shown pw" value="visible1">
+<select aria-label="Country"><option>Austria</option><option selected>Belgium</option><option>Chile</option></select>
+<table role="grid" aria-label="Calendar"><tr><td role="gridcell" tabindex="-1" aria-selected="true">14</td><td role="gridcell" tabindex="-1">15</td><td role="gridcell">16</td></tr></table>
+<canvas width="100" height="50" aria-label="Revenue chart"></canvas> <canvas width="100" height="50"></canvas>
+<svg width="60" height="40" role="img" aria-label="Logo mark"><rect width="60" height="40"/></svg>
+<div role="img" aria-label="Div picture" style="width:50px;height:50px;background:#ccc"></div>
+<img alt="Alt photo" width="40" height="40" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Crect width='10' height='10'/%3E%3C/svg%3E">
+<video width="120" height="60" controls></video> <embed type="application/pdf" src="/doc.pdf" width="120" height="60">
+<p>Before frame</p>
+<iframe id="same" src="/inner" style="display:block;margin-left:40px;border:5px solid blue;padding:7px;width:400px;height:200px"></iframe>
+<p>After frame</p>
+</body>
+</html>

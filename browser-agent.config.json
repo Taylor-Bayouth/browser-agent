@@ -2,7 +2,6 @@
   "chrome": {
     "executablePath": null
   },
-
   "page": {
     "inResults": true,
     "waitForChange": true,
@@ -10,25 +9,25 @@
     "maxNoChangePolls": 3,
     "maxSparsePageRetries": 4,
     "sparsePageRetryMs": 400,
-    "sparsePageMinNodes": 2
+    "sparsePageMinNodes": 2,
+    "allowLocalAddresses": false
   },
-
   "settle": {
     "afterActionMs": 150,
     "maxMs": 2000
   },
-
   "view": {
     "includeText": true,
     "maxTextChars": 200,
-    "dedupeText": true
+    "dedupeText": true,
+    "maxListingLines": 1000
   },
-
   "executor": {
     "binPath": null,
     "pauseOnUserInput": true,
     "userIdleMs": 600,
     "raiseChromeOnStart": true,
+    "frontmostTimeoutMs": 300000,
     "humanize": {
       "enabled": true,
       "mouseSpeedPxPerSec": 2000,
@@ -40,10 +39,15 @@
       "preClickPauseMsMin": 40,
       "preClickPauseMsMax": 160,
       "scrollDurationMs": 300,
-      "scrollJitterPx": 4
+      "scrollJitterPx": 4,
+      "typeOmnibox": true
     }
   },
-
+  "screenshot": {
+    "format": "jpeg",
+    "quality": 55,
+    "croppedQuality": 92
+  },
   "output": {
     "dir": "output"
   }

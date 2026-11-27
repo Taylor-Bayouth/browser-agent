@@ -17,7 +17,6 @@ if (!pageUrl) {
 const output = process.argv[3] || process.env.OUT || 'outputs/visual-images.json';
 const endpoint = process.env.CDP_ENDPOINT || 'http://127.0.0.1:9222';
 const waitMs = Number(process.env.WAIT_MS || 2000);
-const visualImageTimeoutMs = Number(process.env.VISUAL_IMAGE_TIMEOUT_MS || 150);
 
 async function json(path, method = 'GET') {
   const res = await fetch(`${endpoint}${path}`, { method });
@@ -101,7 +100,7 @@ try {
   const maps = buildSnapshotMaps(snapshot);
   maps.scale = deriveDeviceScale(metrics);
 
-  const images = collectVisualImages(snapshot, maps, viewport, { visualImageTimeoutMs });
+  const images = collectVisualImages(snapshot, maps, viewport, {});
   await fs.mkdir(path.dirname(path.resolve(output)), { recursive: true });
   await fs.writeFile(output, JSON.stringify(images, null, 2));
   console.log(`wrote ${images.length} image records to ${output}`);

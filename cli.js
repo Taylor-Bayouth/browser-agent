@@ -3,16 +3,36 @@
 
 const { extract, launch } = require('./index');
 
+const USAGE = `Usage: browser-agent-extract [options]
+
+Reads the page in the Chrome tab used most recently and prints it as JSON.
+
+  --tree               nested tree (the default is a flat list with every detail)
+  --lean               flat list, trimmed to what a model is shown
+  --in-viewport-only   only what is on screen, plus one screen below
+  --pretty             indent the JSON
+  --port <n>           Chrome's debugging port (default 9222)
+  --launch             start the browser-agent Chrome and exit
+  --help, -h           show this help`;
+
 function parseArgs() {
   const args = process.argv.slice(2);
   const opts = { format: 'full', inViewportOnly: false, pretty: false };
-  for (const arg of args) {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
     if (arg === '--tree')             opts.format = 'tree';
     else if (arg === '--lean')        opts.format = 'lean';
     else if (arg === '--in-viewport-only') opts.inViewportOnly = true;
     else if (arg === '--pretty')      opts.pretty = true;
     else if (arg === '--launch')      opts._launchOnly = true;
-    else throw new Error(`unknown option: ${arg}`);
+    else if (arg === '--port' || arg.startsWith('--port=')) {
+      const value = arg === '--port' ? args[++i] : arg.slice('--port='.length);
+      const port = Number(value);
+      if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new Error(`--port needs a port number, got "${value ?? ''}"`);
+      opts.port = port;
+    }
+    else if (arg === '--help' || arg === '-h') { console.log(USAGE); process.exit(0); }
+    else throw new Error(`unknown option: ${arg}\n\n${USAGE}`);
   }
   return opts;
 }

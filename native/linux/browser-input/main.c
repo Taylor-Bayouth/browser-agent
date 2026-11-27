@@ -910,8 +910,10 @@ static void handle(const char *line) {
     // Build version, so preflight can detect an outdated binary and rebuild it
     // (an older binary without this op replies ok:false → treated as v0).
     if (!strcmp(op, "version")) {
-        char buf[32];
-        snprintf(buf, sizeof(buf), "\"version\":%d", DRIVER_VERSION);
+        // "wheel": X11 can only turn the wheel by whole notches; how far a notch
+        // moves a page is the browser's choice, so the caller measures it.
+        char buf[64];
+        snprintf(buf, sizeof(buf), "\"version\":%d,\"wheel\":\"notches\"", DRIVER_VERSION);
         write_ok(id, buf);
         return;
     }
