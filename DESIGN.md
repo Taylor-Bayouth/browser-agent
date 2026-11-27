@@ -37,7 +37,7 @@ Earlier versions carried a full agent: four provider connectors, a task loop wit
 │  (CDP)   │   │ (input)  │   │ (listing)│   │ (outside) │   │ (refs)   │   │ (driver) │
 └──────────┘   └──────────┘   └──────────┘   └─ ─ ─ ─ ─ ┘   └──────────┘   └──────────┘
                     ▲                                                            │
-                    └────────── settle + read the page again ────────────────────┘
+                    └─────── wait for the page to settle, read it again ─────────┘
 ```
 
 | Stage | Input | Output | Module |
@@ -236,7 +236,13 @@ Outcome of one executed Action.
   "error": null,                 // string when status === "error"
   "detail": { … },               // what the action produced, if anything
   "elapsedMs": 42,
-  "settleMs": 180                // ms spent settling after dispatch
+  "settleMs": 48,                // ms spent waiting for the page after dispatch
+  "settled": {                   // how that wait ended (see Waiting for the page)
+    "reason": "quiet",           // "quiet" | "dialog" | "gone" | "busy" | "off" | "read" | "unsupported"
+    "waitedMs": 48,
+    "reacted": true,             // the page changed, or loaded another document
+    "frames": 3                  // animation frames the page took to come to rest
+  }
 }
 ```
 
@@ -273,7 +279,7 @@ Adding an action is one registry entry plus one handler in `lib/executors/os.js`
 | Action | Effect | Notes |
 |---|---|---|
 | `read_page` | Return the current page listing | Answered by the controller from a fresh snapshot; never reaches the executor. |
-| `click` | Real mouse click on the node's hit-region | Everything is read from the live page at click time (`clickablePoint`): the element is scrolled into view, its real hit polygon comes from `DOM.getContentQuads` clamped to the visible page — so an element cut off by the window's edge is aimed at inside the part that shows — and `DOM.getNodeForLocation` (given *document* coordinates) verifies the aim point isn't covered by an unrelated overlay. It is an error, told to the model, when the element no longer exists, has no part on the visible page, or is covered at every candidate point; the snapshot's coordinates are never used instead. The click names its point to the driver, and is aimed again from scratch whenever something interrupts between aiming and pressing (see *Input goes to one process*). |
+| `click` | Real mouse click on the node's hit-region | Everything is read from the live page at click time (`clickablePoint`): the element is scrolled into view, its real hit polygon comes from `DOM.getContentQuads` clamped to the visible page — so an element cut off by the window's edge is aimed at inside the part that shows — less the band along the bottom and right edges where the Mac draws an overlaid scroll bar while the page scrolls along that axis (as thick as the Mac draws it, asked of the driver: `scroller`; measured, right after a scroll a click inside that band goes to the scroll bar, not the page) — and `DOM.getNodeForLocation` (given *document* coordinates) verifies the aim point isn't covered by an unrelated overlay. It is an error, told to the model, when the element no longer exists, has no part on the visible page, or is covered at every candidate point; the snapshot's coordinates are never used instead. The click names its point to the driver, and is aimed again from scratch whenever something interrupts between aiming and pressing (see *Input goes to one process*). |
 | `type` | Click the field, then type the string key by key | Replaces the field's value by default (click → select-all → type); `clear:false` appends. Clearing is gated to text-input roles, so a stray clear on a non-text element can't trigger a page-wide select-all. Each character is the key that produces it on the current keyboard layout. A line break is the Enter key, so text containing one is refused, before anything is typed, unless the field is multi-line. `submit:true` presses Enter afterwards. If typing is cut short because another app came forward, the error says how many characters went in; it is not typed again. |
 | `hover` | Real pointer onto the node, no button | Aimed like a click (`clickablePoint`, live, uncovered), then left there: what opens menus and tips that open on hover. |
 | `upload_file` | Give a file to a file field | The file must be in `upload.dir` (resolved with links followed: nothing outside it, nothing that is not a regular file). The session names it for the next file chooser (`handOverFiles`), then the field — or the button that opens its chooser — is clicked with the real mouse. Chrome hands the chooser to the session instead of showing the Mac's file picker (`Page.setInterceptFileChooserDialog`), and the session gives it the file (`DOM.setFileInputFiles`); the page sees a trusted `change`, as from its own picker. If no chooser opened, the result says so and nothing is given. |
@@ -283,7 +289,7 @@ Adding an action is one registry entry plus one handler in `lib/executors/os.js`
 | `scroll` | Real wheel scroll | `direction`: up, down, left, right. Without a ref the wheel turns over the middle of the visible page; with one (`@e`, `@t`, `@r`), over that node, aimed as a click is — so what scrolls there scrolls: the frame it is in, or a box with a scroll bar of its own. Optional `amount` in CSS pixels: a positive number, cut back to the document's size (default 85% of the visible page in that direction, or of the frame's window when the ref is in a frame). The distance follows the page zoom. The wheel's small human variation only changes each step's size along the way it goes: a step that pointed sideways or back made Chrome give the whole gesture to another scroller. |
 | `navigate` | Load a URL | A whole address, a bare host, or a path on the current site as the listing shows links (resolved against the page it was read from). http/https only, and not a local or private address unless `page.allowLocalAddresses` is on. A load that fails (`Page.navigate`'s `errorText`) is an error, not "loaded". Afterwards the page is given the keyboard focus. Not input — see *What still goes over CDP*. |
 | `back` | Go back one history entry | Closes the tab instead when it has no history and other tabs are open. Not input. |
-| `wait` | Sleep for `ms` | For *deliberate* pauses; capped at 30000. Settle still runs after every action — `wait` is not the settle mechanism. |
+| `wait` | Sleep for `ms` | For *deliberate* pauses; capped at 30000. The page is waited for afterwards like after any action (*Waiting for the page*), watched from before the pause, so a request the page made meanwhile is seen through. |
 | `read_text` | Return a node's full text | Sends no input and runs no page JS: a node with an accessible name returns it; a nameless container is read via `DOM.getOuterHTML` and tag-stripped. The answer is capped at the size of a full listing (`view.maxListingLines × view.maxTextChars`). |
 | `take_screenshot` | Capture the viewport, or one node when a ref is given | CDP `Page.captureScreenshot`; a ref crops to the node's DOM rectangle. The image is written to the output directory and offered to the host as `result.image`; its bytes never go into the text. |
 | `get_files` | List downloadable file links, and the page's image files | Asks the page (CSS selectors, through DevTools — no page JS) for exactly the links that say they are files: a `download` attribute, or an address ending in a known file extension, on `<a>`, `<embed>`, `<object>` or `<iframe>`. Then the page's image files (`[@v]` lines, from the snapshot), most prominent first, as many as one listing may hold. |
@@ -322,17 +328,24 @@ OpenAI has two wire formats for the same thing, and both are supported:
 
 ---
 
-## Reading the page (`lib/observe.js`)
+## Waiting for the page (`lib/watch.js`)
 
-A snapshot is only worth reading once the page has caught up. Three waits make that so; all are bounded.
+A snapshot is only worth reading once the page has caught up with the action. How long that takes is the page's business, so nothing here waits for a set time. The executor starts watching the page before the input goes out (`session.watch()`), and after the action waits until the page has reacted and come to rest (`session.settle({ watch })`). The read that follows is a single read (`lib/observe.js`).
 
-- **Tab following.** Before each snapshot the session re-pins to the tab where the last action landed (see *Tab following* below). After a switch it waits for the new tab to load.
-- **Wait for change.** After an action, the read polls every `page.pollMs` until the page's `briefHash` differs from the snapshot the action was taken against, for at most `page.maxNoChangePolls` polls. If it never differs, the answer says so (`— the page did not change`), which is how a model learns that a click did nothing or that it has reached the bottom of a page. This is content-driven rather than a fixed sleep.
-- **Sparse-page retry.** After a URL change, a near-empty snapshot (fewer than `page.sparsePageMinNodes` nodes) is re-read up to `page.maxSparsePageRetries` times, `page.sparsePageRetryMs` apart. This catches pages that have committed navigation but not yet hydrated.
+What is watched:
 
-### Settle
+- **Loading.** `Page.frameStartedLoading` … `frameStoppedLoading`, for every frame of the tab. A frame loading another document is waited for until that document has arrived (`frameNavigated`) and Chrome's own lifecycle events say it has loaded: `load`, or `networkAlmostIdle` (at most two connections open — the line Chrome draws for a page that keeps a live connection open, or whose last picture never arrives; Chrome only says a frame "stopped loading" at `load`). A page restored from the back-forward cache (`frameNavigated` of type `BackForwardCacheRestore`) loaded before and gets no new `load`. Switching lifecycle events on replays what a document has already been through, so a page that loaded before anyone watched it is known to have loaded — no page script is needed to ask.
+- **Requests the action started**, over the network (http, https): `Network.requestWillBeSent` … `loadingFinished` / `loadingFailed`. Code, styles and data (stylesheet, script, XHR, fetch) are waited for until they have fully arrived; anything else (an image, a font, media) until its answer has begun to arrive — the line Playwright's tools for models draw. What decides is what comes back: data whose answer is a picture, a sound, a video, a font or a stream (a tracking pixel, `text/event-stream`) is done once it has begun. Never waited for: streams and messages that do not end by their nature (EventSource, beacons, prefetches, policy reports); a frame's document (its load is followed instead — a frame from another site loads in another process, which reports elsewhere); requests to an address (origin and path) that already had a request open when the action began — the page's own background traffic, such as long polling; and requests a document began while it was still loading, once Chrome has said it loaded (`networkAlmostIdle`, or `load` until then). Pages keep connections from their load open — live updates, long polls, adverts — that would otherwise hold every wait open. The cost: data a page fetches during its load that is still on its way when Chrome judges the network almost idle is not waited for, and the first read may come before it.
+- **Changes on the page**, counted in the page's own animation frames: a `MutationObserver` with scroll and input listeners, set up in an **isolated world** (`Page.createIsolatedWorld`) — it shares the page's document but not its scripts, so the page cannot see it. It watches the document, its open shadow roots and the documents of same-origin frames. A frame "changes something new" when it touches a node the frame before did not, adds more nodes than it removes, scrolls something, or carries input. Two frames in a row with nothing new means at rest — Playwright's test for "stable". So a page that keeps redrawing the same thing (a clock, a counter, a moving banner) reads as at rest once that is all it does, while a list being drawn a few rows per frame does not. A document in the background has no frames; each turn of its task queue counts as one.
+- **Dialogs.** `Page.javascriptDialogOpening`: an alert, confirm or prompt stops the page until it is answered, and while one is open the page answers nothing (not even `Page.getFrameTree`). The wait ends at once and says so; nothing is sent to the page while a dialog is open.
 
-`session.settle()` is a small pause after every dispatched action (`settle.afterActionMs`, capped at `settle.maxMs`), so the next snapshot isn't taken mid-mutation. The heavier question — "is the page actually done changing?" — is answered by the wait-for-change above. `execute.js` calls settle after every action and records the time on the Observation as `settleMs`. A future refinement can make `settle()` itself event-driven (`Page.lifecycleEvent`, or an AX-tree-quiet window).
+The wait's outcome (`Observation.settled`) says why it ended: `quiet`, `dialog`, `gone` (the tab went away), or `busy`. One bound is kept, for a page that never comes to rest — a request that is never answered, a page that changes something new in every frame: the allowance the browser connection gives any single request (`REPLY_GRACE_MS`, 60 s, in `lib/connect.js`). Past it the wait ends with `busy` and the controller says the page was still busy when it was read.
+
+What it cannot see: a change a page has scheduled for later with a timer (a click that updates the page 300 ms afterwards) — nothing reports a timer that has not fired yet, so the read comes first and the model is told the page did not change; it can `wait` and look again. Changes inside closed shadow roots and cross-origin frames are not observed either (their requests and loads still are).
+
+**Tab following.** Before each snapshot the session re-pins to the tab where the last action landed (see *Tab following* below). After a switch the new tab is waited for in the same way (`session.untilLoaded()`).
+
+**Did the page change?** After the wait, the read is compared with the snapshot the action was taken against: the same `briefHash` and the same scroll position means the action had no visible effect, and the answer says so (`— the page did not change`), which is how a model learns that a click did nothing or that it has reached the bottom of a page. With `page.waitForChange` off nothing is waited for and nothing is claimed.
 
 ---
 
@@ -394,7 +407,7 @@ None of these dispatch input events. CDP's `Input` domain is not used anywhere i
 }
 ```
 
-`execute.js` owns the Observation envelope (status, error, elapsedMs, settleMs) and calls `session.settle()` after every action. The backend only does dispatch. Handlers live in their own `handlers` object and are looked up as own properties, so an action name can never resolve to a lifecycle method such as `init` or `close`.
+`execute.js` owns the Observation envelope (status, error, elapsedMs, settleMs, settled), starts watching the page before every action that can change it, and waits for it afterwards (*Waiting for the page*). The backend only does dispatch. Handlers live in their own `handlers` object and are looked up as own properties, so an action name can never resolve to a lifecycle method such as `init` or `close`.
 
 ### Testing without real input
 
@@ -474,24 +487,17 @@ DEFAULTS (lib/config.js)  <  browser-agent.config.json  <  env vars  <  openBrow
 
 **Protected settings.** Five settings are taken only from a settings file that is the user's own (`PROTECTED_SETTINGS` in `lib/config.js`): `executor.binPath` and `chrome.executablePath` (they name a program to run), `output.dir` (where files are written), `page.allowLocalAddresses` (it switches off the guard on local addresses) and `upload.dir` (which files may be given to a page). A file named with `BROWSER_AGENT_CONFIG`, or passed in code, is the user's own. The file merely found in the working directory counts as theirs only if it and its folder belong to the current user and nobody else can write to them — the rule OpenSSH applies to its own config. From any other file a protected setting is ignored with a warning, unless it is the default anyway.
 
-`deepMerge` skips `undefined`, so a partial override never wipes sibling defaults. A section that is not known — a typo, or one left over from the removed agent (`models`, `loop`, `log`, …) — draws a one-line warning rather than being carried along silently, and so does a value of the wrong type (`"maxNoChangePolls": "three"`), which is dropped in favour of the default. The same check runs on `openBrowser({ config })`.
+`deepMerge` skips `undefined`, so a partial override never wipes sibling defaults. A section that is not known — a typo, or one left over from the removed agent (`models`, `loop`, `log`, …) — draws a one-line warning rather than being carried along silently, and so does a value of the wrong type (`"waitForChange": "yes"`), which is dropped in favour of the default. The settings that used to time the waiting (`settle`, `page.pollMs` and the like) are no longer read, and say so. The same check runs on `openBrowser({ config })`.
 
-A few settings are environment-only: `BROWSER_AGENT_CHROME_PATH`, the page-load waits in `lib/executors/page.js` (`BROWSER_AGENT_NAV_TIMEOUT_MS`, `BROWSER_AGENT_IDLE_MS`, `BROWSER_AGENT_IDLE_TIMEOUT_MS`), and the debug switches (`BROWSER_AGENT_DEBUG_COORDS`, `BROWSER_AGENT_DEBUG_NAV`, `BROWSER_AGENT_DEBUG_TABS`).
+A few settings are environment-only: `BROWSER_AGENT_CHROME_PATH` and the debug switches (`BROWSER_AGENT_DEBUG_COORDS`, `BROWSER_AGENT_DEBUG_NAV`, `BROWSER_AGENT_DEBUG_TABS`).
 
 | Key | Default | Meaning |
 |---|---|---|
 | `chrome.executablePath` | `null` | Explicit Chrome/Chromium path (also `BROWSER_AGENT_CHROME_PATH`). |
 | `page.inResults` | `true` | Put the fresh listing in the result of every page-changing call. |
-| `page.waitForChange` | `true` | After an action, wait for the page to differ before reading it. |
-| `page.pollMs` | `1500` | Wait between re-checks while the page is unchanged. |
-| `page.maxNoChangePolls` | `3` | Stop waiting after this many re-checks and report "did not change". |
-| `page.maxSparsePageRetries` | `4` | After a navigation, re-read a near-empty page this many times. |
-| `page.sparsePageRetryMs` | `400` | Wait between those re-reads. |
-| `page.sparsePageMinNodes` | `2` | Fewer elements + text + regions than this counts as near-empty. |
+| `page.waitForChange` | `true` | After an action, wait until the page has reacted and come to rest before reading it, on its own signals (*Waiting for the page*). `false` reads it straight away. |
 | `upload.dir` | `null` | The folder `upload_file` may give files from, and no other; `null` leaves uploading off. A protected setting. |
 | `page.allowLocalAddresses` | `false` | Let `navigate` and `save_file` use addresses on this computer and its network, and show such pages to the model. Off, they are refused, and a local page reached by a link is held back (`lib/address.js`): its content is not shown, and only `navigate`, `back`, `wait` and `read_page` run until the browser has left it. A frame at such an address inside a page that is allowed is not read, and no picture is taken that would show it. Whether an address is local is decided by where its name actually leads. |
-| `settle.afterActionMs` | `150` | Pause after an action before the next snapshot. |
-| `settle.maxMs` | `2000` | Hard cap on settle. |
 | `view.*` | — | How the listing is rendered (see *Page listing*). |
 | `executor.binPath` | `null` | Override path to the `browser-input` driver binary. Like `chrome.executablePath` it names a program to run, so it is one of the protected settings (below). |
 | `executor.pauseOnUserInput` | `true` | Pause input while the human uses the mouse/keyboard, auto-resume when idle. |
@@ -520,10 +526,9 @@ The driver is built from the source in the checkout whenever a compiler is prese
 ## Open / deferred decisions
 
 - **Per-element interaction inside a cross-origin frame.** A cross-origin iframe is reported as one unreadable region. Reading and acting inside it needs multi-target stitching — deferred.
-- **Event-driven settle.** See *Settle*.
 - **Typing a URL for real.** `navigate` uses `Page.navigate`; the address-bar typing is cosmetic. Doing the load itself from the keyboard was tried and removed (dropped characters, stray tabs). Revisit only with a reliable way to hold off the first keystroke until the modifier is released.
 - **Local addresses reached by a link.** The rule in `lib/address.js` covers the addresses given to `navigate` and `save_file`, and keeps a local page from being shown. Stopping the request itself — a link, a redirect — needs interception at the network level (`Fetch`).
-- **Fixed waits.** The waits around a page load (`lib/executors/page.js`), the poll for a page change and the settle pause are fixed durations from config. Driving them from what the page is doing (the *Event-driven settle* above) would remove most of them.
+- **Fixed waits in the input path.** The waits for the page are event-driven (*Waiting for the page*). The pauses inside the input executor (`postFocusPauseMs`, `postClearPauseMs`, the pre-click pause, typing and mouse speeds) and the input guards (`userIdleMs`, `frontmostTimeoutMs`, the driver's reply allowance) are still fixed durations.
 
 ---
 
@@ -537,4 +542,4 @@ The driver is built from the source in the checkout whenever a compiler is prese
 - **Controller** — the `Browser` object from `openBrowser()`: tools, `observe()`, `call()`.
 - **Host** — whatever uses the controller and owns the model: your code, an agent framework, the example.
 - **Driver** — the native `browser-input` helper that posts real mouse and keyboard events.
-- **Settle** — the short pause after every executed action.
+- **Settle** — the wait after an action until the page has reacted and come to rest, judged by its own signals (`lib/watch.js`).

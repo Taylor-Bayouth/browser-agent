@@ -39,7 +39,7 @@ const path = require('path');
 const CDP = require('chrome-remote-interface');
 
 const { isRunning, debugPortForProfile } = require('../lib/launch');
-const { connect } = require('../lib/connect');
+const { connect, REPLY_GRACE_MS } = require('../lib/connect');
 const { createExecutor } = require('../lib/execute');
 const { openBrowser } = require('../lib/browser');
 const { loadConfig } = require('../lib/config');
@@ -133,6 +133,8 @@ const TOOLS_PAGE = `<!doctype html>
 </body></html>`;
 
 const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+// See the dropdown test.
+const MENU_MOMENT_MS = 500;
 const act = (verb, ref, args = {}) => ({ kind: 'action', verb, ref, args });
 
 async function pageState(session) {
@@ -153,16 +155,17 @@ async function pageState(session) {
   return JSON.parse(result.value);
 }
 
-// Re-read until `ok(value)` holds. Paced by the run's own settle config (re-read
-// every settle.afterActionMs, give up at settle.maxMs) — the same "how long may
-// the page take to reflect an action" budget the agent loop uses, so the test
-// invents no timings of its own. Returns the last value read either way.
-async function until(read, ok, settle) {
-  const deadline = Date.now() + settle.maxMs;
+// Re-read until `ok(value)` holds. Between reads the page is given the chance
+// to come to rest, judged by its own signals as the library judges it after an
+// action (session.settle: lib/watch.js), so the test invents no timings of its
+// own. Gives up after the allowance the library gives one answer from the
+// browser. Returns the last value read either way.
+async function until(read, ok, session) {
+  const deadline = Date.now() + REPLY_GRACE_MS;
   for (;;) {
     const value = await read();
     if (ok(value) || Date.now() >= deadline) return value;
-    await new Promise(r => setTimeout(r, settle.afterActionMs));
+    await session.settle();
   }
 }
 
@@ -253,7 +256,7 @@ const bboxOf = (node) => {
     // process to be frontmost, and the driver refuses anything else.
     ourPid = await session.browserPid();
     await probe.send({ op: 'raise', pid: ourPid });
-    const front = await until(() => chromeFrontmost(probe, ourPid), v => v === true, cfg.settle);
+    const front = await until(() => chromeFrontmost(probe, ourPid), v => v === true, session);
     if (front !== true) {
       skip(`the browser-agent Chrome could not be brought to the front — ${front}`,
         'Wake and unlock the screen (a real mouse move or key press), then re-run.');
@@ -274,7 +277,7 @@ const bboxOf = (node) => {
     const cdpInputUsed = watchCdpInput(session.client);
     // The test page is served from this computer, so local addresses are allowed
     // for this run (they are off by default; see lib/address.js).
-    exec = createExecutor({ ...cfg.executor, allowLocalAddresses: true }, cfg.settle);
+    exec = createExecutor({ ...cfg.executor, allowLocalAddresses: true });
     await exec.init();
 
     // Unfiltered by default: these tests must find their target wherever the
@@ -292,7 +295,7 @@ const bboxOf = (node) => {
     // Wait for a scroll to come to rest: two equal readings in a row.
     const atRest = async (axis) => {
       let last = null;
-      return until(state, s => { const still = s[axis] === last; last = s[axis]; return still; }, cfg.settle);
+      return until(state, s => { const still = s[axis] === last; last = s[axis]; return still; }, session);
     };
 
     await testAsync('navigate: the page loads, and the next key press reaches the page, not the address bar', async () => {
@@ -300,12 +303,12 @@ const bboxOf = (node) => {
       // configured — that is what used to leave the keyboard focus up there.
       const obs = await run(act('navigate', null, { url: fixtureUrl }), await extract());
       assert.strictEqual(obs.status, 'ok', obs.error);
-      const loaded = await until(state, s => s && s.log, cfg.settle);
+      const loaded = await until(state, s => s && s.log, session);
       assert.ok(loaded.focused, 'the page has the keyboard focus after loading');
 
       const press = await run(act('press', null, { key: 'ArrowDown' }), await extract());
       assert.strictEqual(press.status, 'ok', press.error);
-      const st = await until(state, s => s.log.keys.includes('ArrowDown'), cfg.settle);
+      const st = await until(state, s => s.log.keys.includes('ArrowDown'), session);
       assert.ok(st.log.keys.includes('ArrowDown'), `the page did not receive the key (it saw ${JSON.stringify(st.log.keys)})`);
       await session.client.Runtime.evaluate({ expression: 'window.scrollTo(0, 0); window.__log.keys = []; window.__log.codes = []' });
       await atRest('scrollY');
@@ -315,13 +318,13 @@ const bboxOf = (node) => {
       const before = (await state()).scrollY;
       const down = await run(act('scroll', null, { direction: 'down' }), await extract());
       assert.strictEqual(down.status, 'ok', down.error);
-      const afterDown = await until(state, s => s.scrollY > before, cfg.settle);
+      const afterDown = await until(state, s => s.scrollY > before, session);
       assert.ok(afterDown.scrollY > before, `page did not scroll down (scrollY ${before} → ${afterDown.scrollY})`);
       assert.ok(afterDown.log.wheels > 0, 'the page saw no wheel events');
 
       const up = await run(act('scroll', null, { direction: 'up' }), await extract());
       assert.strictEqual(up.status, 'ok', up.error);
-      const afterUp = await until(state, s => s.scrollY < afterDown.scrollY, cfg.settle);
+      const afterUp = await until(state, s => s.scrollY < afterDown.scrollY, session);
       assert.ok(afterUp.scrollY < afterDown.scrollY, `page did not scroll back up (scrollY ${afterDown.scrollY} → ${afterUp.scrollY})`);
 
       // Smooth scrolling keeps the page moving for a moment after the last wheel
@@ -334,13 +337,13 @@ const bboxOf = (node) => {
       const before = (await state()).scrollX;
       const right = await run(act('scroll', null, { direction: 'right' }), await extract());
       assert.strictEqual(right.status, 'ok', right.error);
-      const afterRight = await until(state, s => s.scrollX > before, cfg.settle);
+      const afterRight = await until(state, s => s.scrollX > before, session);
       assert.ok(afterRight.scrollX > before, `page did not scroll right (scrollX ${before} → ${afterRight.scrollX})`);
       await atRest('scrollX');
 
       const left = await run(act('scroll', null, { direction: 'left' }), await extract());
       assert.strictEqual(left.status, 'ok', left.error);
-      const afterLeft = await until(state, s => s.scrollX < afterRight.scrollX, cfg.settle);
+      const afterLeft = await until(state, s => s.scrollX < afterRight.scrollX, session);
       assert.ok(afterLeft.scrollX < afterRight.scrollX, `page did not scroll back left (scrollX ${afterRight.scrollX} → ${afterLeft.scrollX})`);
       await session.client.Runtime.evaluate({ expression: 'window.scrollTo(0, 0)' });
       await atRest('scrollX');
@@ -355,7 +358,7 @@ const bboxOf = (node) => {
       assert.ok(btn, 'Near Button not found in brief');
       const obs = await run(act('click', btn.ref), brief);
       assert.strictEqual(obs.status, 'ok', obs.error);
-      const st = await until(state, s => s.log.clicks.includes('btn'), cfg.settle);
+      const st = await until(state, s => s.log.clicks.includes('btn'), session);
       assert.deepStrictEqual(st.log.clicks, ['btn'], 'exactly one click, on the button');
       assert.ok(st.log.moves > 1, `expected the cursor to travel across the page (page saw ${st.log.moves} mousemove events)`);
 
@@ -381,7 +384,7 @@ const bboxOf = (node) => {
       await session.client.Runtime.evaluate({ expression: 'window.__log.keys = []; window.__log.codes = []' });
       const obs = await run(act('type', field.ref, { text: TEXT }), brief);
       assert.strictEqual(obs.status, 'ok', obs.error);
-      const st = await until(state, s => s.value === TEXT, cfg.settle);
+      const st = await until(state, s => s.value === TEXT, session);
       assert.strictEqual(st.value, TEXT, 'the old value was replaced by the typed text');
       assert.strictEqual(st.active, 'inp', 'the field holds focus');
       assert.ok(st.log.clicks.includes('inp'), 'focus came from a real click on the field');
@@ -403,7 +406,7 @@ const bboxOf = (node) => {
       const field = element(brief, 'Test field');
       const obs = await run(act('type', field.ref, { text: '!', clear: false }), brief);
       assert.strictEqual(obs.status, 'ok', obs.error);
-      const st = await until(state, s => s.value.length > TEXT.length, cfg.settle);
+      const st = await until(state, s => s.value.length > TEXT.length, session);
       assert.strictEqual(st.value, TEXT + '!');
     });
 
@@ -414,7 +417,7 @@ const bboxOf = (node) => {
       assert.strictEqual(notes.multiline, true, 'the listing marks it as multi-line');
       const obs = await run(act('type', notes.ref, { text: 'line one\nline two' }), brief);
       assert.strictEqual(obs.status, 'ok', obs.error);
-      const st = await until(state, s => s.notes.includes('two'), cfg.settle);
+      const st = await until(state, s => s.notes.includes('two'), session);
       assert.strictEqual(st.notes, 'line one\nline two');
 
       brief = await extract();
@@ -431,7 +434,7 @@ const bboxOf = (node) => {
       assert.ok(inFrame, 'the button inside the frame is not in the brief');
       const obs = await run(act('click', inFrame.ref), brief);
       assert.strictEqual(obs.status, 'ok', obs.error);
-      const st = await until(state, s => s.log.clicks.includes('framebtn'), cfg.settle);
+      const st = await until(state, s => s.log.clicks.includes('framebtn'), session);
       assert.ok(st.log.clicks.includes('framebtn'), 'the frame\'s button did not receive the click');
     });
 
@@ -444,17 +447,21 @@ const bboxOf = (node) => {
       for (const step of [act('click', fruit.ref), act('press', null, { key: 'ArrowDown' }), act('press', null, { key: 'ArrowDown' }), act('press', null, { key: 'Enter' })]) {
         const obs = await run(step, brief);
         assert.strictEqual(obs.status, 'ok', obs.error);
-        // The menu the browser opens needs a moment to take each key.
-        await new Promise(r => setTimeout(r, cfg.settle.maxMs / 4));
+        // The menu macOS draws for a dropdown needs a moment to open and to take
+        // each key, and nothing on the page says when it is ready (the library
+        // does not wait for it: the model is told the menu is open, and its next
+        // turn comes later). So this test, sending keys back to back, gives it
+        // one: a pause of the test's own, not a library setting.
+        await new Promise(r => setTimeout(r, MENU_MOMENT_MS));
       }
-      const st = await until(state, s => s.fruit === 'Cherry', cfg.settle);
+      const st = await until(state, s => s.fruit === 'Cherry', session);
       assert.strictEqual(st.fruit, 'Cherry');
     });
 
     await testAsync('press: a real Enter key reaches the page', async () => {
       const obs = await run(act('press', null, { key: 'Enter' }), await extract());
       assert.strictEqual(obs.status, 'ok', obs.error);
-      const st = await until(state, s => s.log.keys[s.log.keys.length - 1] === 'Enter', cfg.settle);
+      const st = await until(state, s => s.log.keys[s.log.keys.length - 1] === 'Enter', session);
       assert.strictEqual(st.log.keys[st.log.keys.length - 1], 'Enter');
     });
 
@@ -464,7 +471,7 @@ const bboxOf = (node) => {
       assert.ok(far, 'Far Down Button not found in brief');
       const obs = await run(act('click', far.ref), brief);
       assert.strictEqual(obs.status, 'ok', obs.error);
-      const st = await until(state, s => s.log.clicks.includes('farbtn'), cfg.settle);
+      const st = await until(state, s => s.log.clicks.includes('farbtn'), session);
       assert.ok(st.log.clicks.includes('farbtn'), 'the far button was not clicked');
     });
 
@@ -474,7 +481,7 @@ const bboxOf = (node) => {
       assert.ok(cut, 'Cut Off Button not found in brief');
       const obs = await run(act('click', cut.ref), brief);
       assert.strictEqual(obs.status, 'ok', obs.error);
-      const st = await until(state, s => s.log.clicks.includes('cut'), cfg.settle);
+      const st = await until(state, s => s.log.clicks.includes('cut'), session);
       const at = st.log.clicks.lastIndexOf('cut');
       assert.ok(at >= 0, 'the cut-off button was not clicked');
       assert.ok(st.log.clickY[at] < st.innerHeight, `the click landed inside the window (y ${st.log.clickY[at]} of ${st.innerHeight})`);
@@ -491,9 +498,9 @@ const bboxOf = (node) => {
       const before = await zoom();
       zoomed = true;                      // reset in the finally block, whatever happens
       await zoomKey('=');
-      await until(zoom, z => z > before, cfg.settle);
+      await until(zoom, z => z > before, session);
       await zoomKey('=');
-      const now = await until(zoom, z => z >= before * 1.2, cfg.settle);
+      const now = await until(zoom, z => z >= before * 1.2, session);
       assert.ok(now > before, `the page did not zoom in (zoom ${before} → ${now})`);
 
       await session.client.Runtime.evaluate({ expression: 'window.scrollTo(0, 0); window.__log.clicks = []; window.__log.clickY = []' });
@@ -502,7 +509,7 @@ const bboxOf = (node) => {
       const btn = element(brief, 'Near Button');
       const obs = await run(act('click', btn.ref), brief);
       assert.strictEqual(obs.status, 'ok', obs.error);
-      const st = await until(state, s => s.log.clicks.length > 0, cfg.settle);
+      const st = await until(state, s => s.log.clicks.length > 0, session);
       assert.deepStrictEqual(st.log.clicks, ['btn'], `at zoom ${now} the click must land on the button`);
     });
 
@@ -522,7 +529,7 @@ const bboxOf = (node) => {
         assert.strictEqual((await probe.send({ op: 'frontapp' })).pid, ourPid);
         execFileSync('open', ['-a', 'Finder']);
         try {
-          const away = await until(() => probe.send({ op: 'frontapp' }), f => f.pid !== ourPid, cfg.settle);
+          const away = await until(() => probe.send({ op: 'frontapp' }), f => f.pid !== ourPid, session);
           assert.notStrictEqual(away.pid, ourPid, 'the driver still believes Chrome is in front');
           assert.strictEqual(away.pid, frontmostPid(), 'the driver and macOS name the same process');
           // And it refuses to type for Chrome while Chrome is not in front.
@@ -531,7 +538,7 @@ const bboxOf = (node) => {
         } finally {
           await probe.send({ op: 'raise', pid: ourPid });
         }
-        const back = await until(() => probe.send({ op: 'frontapp' }), f => f.pid === ourPid, cfg.settle);
+        const back = await until(() => probe.send({ op: 'frontapp' }), f => f.pid === ourPid, session);
         assert.strictEqual(back.pid, ourPid, 'the driver did not notice Chrome coming back');
       });
     }
@@ -577,7 +584,7 @@ const bboxOf = (node) => {
 
         const two = await call('click', { ref: field });   // the ref from the FIRST listing
         assert.strictEqual(two.ok, true, two.content);
-        const st = await until(state, s => s.active === 'inp', cfg.settle);
+        const st = await until(state, s => s.active === 'inp', session);
         assert.strictEqual(st.active, 'inp', 'the second click landed on the field it named, where the field is now');
         assert.deepStrictEqual(st.log.clicks.slice(before), ['btn', 'inp'], 'two clicks: the button, then the field');
       } finally {
@@ -602,7 +609,7 @@ const bboxOf = (node) => {
       return JSON.parse(result.value);
     };
     await session.client.Page.navigate({ url: toolsUrl });
-    await until(toolsState, s => s.out === 'nothing yet', cfg.settle);
+    await until(toolsState, s => s.out === 'nothing yet', session);
     const uploads = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-agent-uploads-'));
     fs.writeFileSync(path.join(uploads, 'note.txt'), 'hello upload\n');
     const tools = await openBrowser({
@@ -650,7 +657,7 @@ const bboxOf = (node) => {
         const widgets = refIn(hovered.page.text, 'link', 'Widgets');
         const clicked = await use('click', { ref: widgets });
         assert.strictEqual(clicked.ok, true, clicked.content);
-        assert.strictEqual((await until(toolsState, s => s.out === 'clicked Widgets', cfg.settle)).out, 'clicked Widgets');
+        assert.strictEqual((await until(toolsState, s => s.out === 'clicked Widgets', session)).out, 'clicked Widgets');
       });
 
       await testAsync('keys: Shift+Tab moves back a field; Command+a selects all; a command to Chrome is refused', async () => {
@@ -659,10 +666,10 @@ const bboxOf = (node) => {
         assert.strictEqual((await use('type', { ref: refIn(page.text, 'textbox', 'Second field'), text: 'two' })).ok, true);
         const back = await use('press', { key: 'Tab', modifiers: ['Shift'] });
         assert.strictEqual(back.ok, true, back.content);
-        assert.strictEqual((await until(toolsState, s => s.active === 'first', cfg.settle)).active, 'first');
+        assert.strictEqual((await until(toolsState, s => s.active === 'first', session)).active, 'first');
         assert.strictEqual((await use('press', { key: 'a', modifiers: ['Command'] })).ok, true);
         assert.strictEqual((await use('press', { key: 'Backspace' })).ok, true);
-        assert.strictEqual((await until(toolsState, s => s.first === '', cfg.settle)).first, '', 'select all, then delete, emptied the field');
+        assert.strictEqual((await until(toolsState, s => s.first === '', session)).first, '', 'select all, then delete, emptied the field');
         const quit = await use('press', { key: 'q', modifiers: ['Command'] });
         assert.strictEqual(quit.ok, false);
         assert.match(quit.content, /not to the page/);
@@ -675,7 +682,7 @@ const bboxOf = (node) => {
         const given = await use('upload_file', { ref: field, file: 'note.txt' });
         assert.strictEqual(given.ok, true, given.content);
         assert.match(given.summary, /gave "note\.txt" to/);
-        assert.strictEqual((await until(toolsState, s => s.out.startsWith('file'), cfg.settle)).out, 'file -> note.txt:13');
+        assert.strictEqual((await until(toolsState, s => s.out.startsWith('file'), session)).out, 'file -> note.txt:13');
         const outside = await use('upload_file', { ref: field, file: '../../etc/hosts' });
         assert.strictEqual(outside.ok, false);
         assert.match(outside.content, /not in the upload folder|no file/);
@@ -691,7 +698,7 @@ const bboxOf = (node) => {
         const before = await pageY();
         const scrolled = await use('scroll', { ref: clause, direction: 'down' });
         assert.strictEqual(scrolled.ok, true, scrolled.content);
-        assert.ok((await until(frameY, y => y > 0, cfg.settle)) > 0, 'the frame scrolled');
+        assert.ok((await until(frameY, y => y > 0, session)) > 0, 'the frame scrolled');
         assert.strictEqual(await pageY(), before, 'the page did not');
         assert.match(scrolled.page.text, /\(more of this frame above/);
       });
@@ -704,7 +711,7 @@ const bboxOf = (node) => {
           const page = await tools.observe();
           const clicked = await use('click', { ref: refIn(page.text, 'button', 'Pinch target') });
           assert.strictEqual(clicked.ok, true, clicked.content);
-          assert.strictEqual((await until(toolsState, s => s.out === 'clicked the pinch target', cfg.settle)).out, 'clicked the pinch target');
+          assert.strictEqual((await until(toolsState, s => s.out === 'clicked the pinch target', session)).out, 'clicked the pinch target');
         } finally {
           await session.client.Emulation.setPageScaleFactor({ pageScaleFactor: 1 });
         }
@@ -743,7 +750,7 @@ const bboxOf = (node) => {
         const left = await use('answer_dialog', { accept: true });
         assert.strictEqual(left.ok, true, left.content);
         assert.match(left.summary, /answered the dialog: Leave/);
-        assert.strictEqual((await until(toolsState, s => s.path === '/', cfg.settle)).path, '/', 'the browser went on to the page asked for');
+        assert.strictEqual((await until(toolsState, s => s.path === '/', session)).path, '/', 'the browser went on to the page asked for');
       });
     } finally {
       await tools.close();

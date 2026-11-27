@@ -5,16 +5,7 @@
   "page": {
     "inResults": true,
     "waitForChange": true,
-    "pollMs": 1500,
-    "maxNoChangePolls": 3,
-    "maxSparsePageRetries": 4,
-    "sparsePageRetryMs": 400,
-    "sparsePageMinNodes": 2,
     "allowLocalAddresses": false
-  },
-  "settle": {
-    "afterActionMs": 150,
-    "maxMs": 2000
   },
   "view": {
     "includeText": true,

@@ -833,6 +833,18 @@ func handle(_ cmd: [String: Any]) {
         // front" above. The executor compares its pid with the browser's.
         ok(id, describe(frontmostApp()))
 
+    case "scroller":
+        // How thick the Mac draws a scroll bar, in screen points, in the style
+        // this Mac uses (overlaid on the content, or beside it). Chrome draws
+        // its scroll bars at the Mac's size; an overlaid one appears over the
+        // page's bottom and right edges when the page scrolls, and takes the
+        // clicks there. (Version 4.)
+        let style = NSScroller.preferredScrollerStyle
+        ok(id, [
+            "thickness": Double(NSScroller.scrollerWidth(for: .regular, scrollerStyle: style)),
+            "overlay": style == .overlay,
+        ])
+
     case "webarea":
         guard let target = pid else { fail(id, "webarea requires pid"); return }
         let frames = webAreaFrames(of: target)

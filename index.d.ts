@@ -331,7 +331,7 @@ export declare class Session {
    * The JavaScript dialog the page is showing, or null. While one is open the
    * page answers nothing, so extract() rejects with a DialogOpenError.
    */
-  readonly dialog: { type: string; message: string; defaultPrompt: string; url: string | null } | null;
+  readonly dialog: PageDialog | null;
   /** Wait for a promise, but not past the moment the page opens a dialog. */
   untilDialog<T>(work: Promise<T>): Promise<{ value: T } | { dialog: NonNullable<Session['dialog']> }>;
   /** How the open dialog was answered, once it has closed (call before answering). */
@@ -346,7 +346,52 @@ export declare class Session {
   switchToTab(id: string): Promise<void>;
   /** Close a tab (moving off it first when it is the current one); the last tab is not closed. */
   closeTab(id: string): Promise<void>;
+  /**
+   * Start watching the page, just before an action: what it does from here on
+   * is taken as its reaction. Pass the watch to `settle`.
+   */
+  watch(): Promise<PageWatch>;
+  /**
+   * Wait until the page has reacted to an action and come to rest: its loads,
+   * the requests the action started and its changes on screen are done. Without
+   * a watch, one is started now.
+   */
+  settle(opts?: { watch?: PageWatch }): Promise<SettleOutcome>;
+  /** Wait until the page the session is on has loaded and come to rest. */
+  untilLoaded(): Promise<SettleOutcome>;
   close(): Promise<void>;
+}
+
+/** A watch on the page, from `Session.watch()`. */
+export interface PageWatch {
+  settled(): Promise<SettleOutcome>;
+  stop(): void;
+}
+
+export interface PageDialog {
+  type: 'alert' | 'confirm' | 'prompt' | 'beforeunload';
+  message: string;
+  url?: string;
+  defaultPrompt?: string;
+}
+
+/** Why a wait for the page ended. */
+export interface SettleOutcome {
+  /**
+   * `quiet`: the page came to rest. `dialog`: it opened a dialog, which stops
+   * it until answered. `gone`: the tab went away. `busy`: the allowance for a
+   * single answer from the browser ran out while the page was still busy (see
+   * `still`). `unsupported`: the session cannot be watched.
+   */
+  reason: 'quiet' | 'dialog' | 'gone' | 'busy' | 'unsupported';
+  waitedMs: number;
+  /** The page did something: changed, or loaded another document. */
+  reacted: boolean;
+  /** Animation frames counted by the page-side watcher. */
+  frames?: number;
+  dialog?: PageDialog;
+  /** For `busy`: what was still going on, e.g. ["1 request open"]. */
+  still?: string[];
 }
 
 // ─── Input driver config ─────────────────────────────────────────────────────
@@ -408,18 +453,13 @@ export interface ExecutorOptions {
 export interface PageOptions {
   /** Put the fresh page listing in the result of every page-changing tool call. Default: true. */
   inResults?: boolean;
-  /** After an action, wait for the page to differ before reading it. Default: true. */
+  /**
+   * After an action, wait until the page has reacted and come to rest before
+   * reading it, judged by the page's own signals (its loads, the requests the
+   * action started, its changes counted in animation frames) rather than by
+   * timers. false reads it straight away. Default: true.
+   */
   waitForChange?: boolean;
-  /** Wait between re-checks while the page is unchanged (ms). Default: 1500. */
-  pollMs?: number;
-  /** Stop waiting after this many re-checks. Default: 3. */
-  maxNoChangePolls?: number;
-  /** After a navigation, re-read a near-empty page this many times. Default: 4. */
-  maxSparsePageRetries?: number;
-  /** Wait between those re-reads (ms). Default: 400. */
-  sparsePageRetryMs?: number;
-  /** Fewer elements + text + regions than this counts as near-empty. Default: 2. */
-  sparsePageMinNodes?: number;
   /**
    * Let `navigate` and `save_file` use addresses on this computer and its
    * network (localhost, 192.168.x.x, …), and show such pages to the model.
@@ -432,7 +472,6 @@ export interface PageOptions {
 export interface Config {
   chrome?: { executablePath?: string | null };
   page?: PageOptions;
-  settle?: { afterActionMs?: number; maxMs?: number };
   view?: { includeText?: boolean; maxTextChars?: number; dedupeText?: boolean; maxListingLines?: number };
   executor?: ExecutorOptions;
   screenshot?: { format?: 'jpeg' | 'png'; quality?: number; croppedQuality?: number };

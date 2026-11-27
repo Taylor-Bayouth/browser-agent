@@ -78,7 +78,8 @@ From the site's side, the important parts look boring:
 - trusted click and key events
 - no `navigator.webdriver`
 - no Playwright or Puppeteer runtime
-- no script injected to read the page
+- no script injected to read the page; the one that tells when the page has
+  settled runs where the page's own scripts cannot see it
 
 No anti-detection claim is absolute.
 
@@ -296,8 +297,10 @@ Guardrails today:
 - what is typed in a password field never reaches the model: fields of type
   password, fields the page marks as a password, and fields drawn as dots
 - reading the page, screenshots, file discovery and downloads inject no script
-  and change nothing in the page. The only JavaScript ever evaluated is one
-  read-only check: `document.readyState` while waiting for a load
+  and change nothing in the page. The only script that runs is the watcher that
+  tells when the page has come to rest after an action: it runs in an isolated
+  world, which shares the page's document but not its scripts, so the page
+  cannot see it, and it only observes
 - input goes only to the Chrome the session is connected to, identified by its
   process: it must be the frontmost app and own the window under the pointer,
   checked by the driver itself as each event is sent; input pauses while the

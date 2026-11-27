@@ -26,6 +26,7 @@ const { Session, DialogOpenError } = require('../lib/connect');
 const { EventEmitter } = require('events');
 const { createAddressPolicy, localAddressReason } = require('../lib/address');
 const { readPage, renderPage } = require('../lib/observe');
+const { PageActivity } = require('../lib/watch');
 const { writeOutput, safeName } = require('../lib/output');
 
 // ─── tiny sequential runner ──────────────────────────────────────────────────
@@ -82,7 +83,7 @@ function placeNodes(brief) {
 // keyboard. `ops` records the input it was asked to send (move, click, type,
 // key, scroll, …); `probes` records the read-only safety checks (frontapp,
 // idle, webarea). Pass `{ [op]: fn }` to make one op answer differently or throw.
-const PROBE_OPS = new Set(['ping', 'version', 'frontapp', 'idle', 'webarea', 'pos', 'axtrusted']);
+const PROBE_OPS = new Set(['scroller', 'ping', 'version', 'frontapp', 'idle', 'webarea', 'pos', 'axtrusted']);
 // The process id of "our" Chrome in these tests: what the fake session says the
 // browser's process is, and what the fake driver says is frontmost.
 const CHROME_PID = 4242;
@@ -155,6 +156,7 @@ const TEST_EXECUTOR = { humanize: { enabled: false }, allowLocalAddresses: true 
 function makeFakeSession(briefQueue) {
   const calls = [];
   const settleArgs = [];
+  const watches = [];
   let extractCount = 0;
   const page = {
     scrollX: 0, scrollY: 0, width: 1000, height: 800, zoom: 1,
@@ -235,6 +237,14 @@ function makeFakeSession(briefQueue) {
     get extractCount() { return extractCount; },
     // What Chrome reports as its own process: the one input is tied to.
     async browserPid() { return CHROME_PID; },
+    // Watching the page (lib/watch.js): a watch notes how much input had gone
+    // out when it was armed; settle is handed it and answers at once.
+    watches,
+    async watch() {
+      const watch = { armedAfterOps: lastDriver ? lastDriver.ops.length : 0, stopped: false, stop() { this.stopped = true; } };
+      watches.push(watch);
+      return watch;
+    },
     async extract() {
       // A page that is showing a dialog cannot be read (as Session.extract).
       if (this._dialog) throw new DialogOpenError(this._dialog);
@@ -242,7 +252,7 @@ function makeFakeSession(briefQueue) {
       extractCount++;
       return typeof b === 'function' ? b() : b;   // function ⇒ fresh brief per call
     },
-    async settle(opts) { settleArgs.push(opts); return 0; },
+    async settle(opts = {}) { settleArgs.push(opts); opts.watch?.stop(); return { reason: 'quiet', waitedMs: 0, reacted: true }; },
     async close() {},
 
     // Dialogs, kept as Session keeps them (the very same code), with the test
@@ -307,10 +317,11 @@ function resultsBrief(overrides = {}) {
   });
 }
 
-// Controller config for tests: no real waiting, humanize off.
+// Controller config for tests: humanize off. (There are no waiting times to
+// set: the page is waited for on its own signals, and the stand-in session
+// answers at once.)
 const TEST_CONFIG = {
-  page: { inResults: true, waitForChange: true, pollMs: 0, maxNoChangePolls: 1, maxSparsePageRetries: 0, allowLocalAddresses: true },
-  settle: { afterActionMs: 0, maxMs: 0 },
+  page: { inResults: true, waitForChange: true, allowLocalAddresses: true },
   executor: TEST_EXECUTOR,
 };
 
@@ -1042,7 +1053,7 @@ async function executeSuite() {
 
   await test('click moves the cursor to the bbox center, then clicks, through the driver', async () => {
     const session = makeFakeSession([makeBrief()]);
-    const exec = createExecutor(TEST_EXECUTOR, { afterActionMs: 0, maxMs: 0 });
+    const exec = createExecutor(TEST_EXECUTOR);
     const [obs] = await exec.execute([action('click', { ref: '@e1' })], session, makeBrief());
     assert.strictEqual(obs.status, 'ok', obs.error);
     assert.deepStrictEqual(lastDriver.ops.map(o => o.op), ['move', 'click']);
@@ -1054,7 +1065,7 @@ async function executeSuite() {
 
   await test('click on a @t text node moves the cursor to its bbox center', async () => {
     const session = makeFakeSession([makeBrief()]);
-    const exec = createExecutor(TEST_EXECUTOR, { afterActionMs: 0, maxMs: 0 });
+    const exec = createExecutor(TEST_EXECUTOR);
     const [obs] = await exec.execute([action('click', { ref: '@t1' })], session, makeBrief());
     assert.strictEqual(obs.status, 'ok', obs.error);
     assert.deepStrictEqual(lastDriver.ops.map(o => o.op), ['move', 'click']);
@@ -1233,7 +1244,7 @@ async function executeSuite() {
 
   await test('the input gate is checked before input is sent', async () => {
     const session = makeFakeSession([makeBrief()]);
-    const exec = createExecutor(TEST_EXECUTOR, { afterActionMs: 0, maxMs: 0 });
+    const exec = createExecutor(TEST_EXECUTOR);
     await exec.execute([action('click', { ref: '@e1' })], session, makeBrief());
     assert.ok(lastDriver.probes.some(o => o.op === 'frontapp'), 'confirmed Chrome is frontmost');
     assert.ok(lastDriver.probes.some(o => o.op === 'idle'), 'confirmed the human is not using the machine');
@@ -1243,7 +1254,7 @@ async function executeSuite() {
     const session = makeFakeSession([makeBrief()]);
     // frontmostTimeoutMs bounds the gate's wait so the refusal surfaces at once.
     nextDriver({ frontapp: () => ({ bundleId: 'com.apple.Terminal', name: 'Terminal' }) });
-    const exec = createExecutor({ ...TEST_EXECUTOR, frontmostTimeoutMs: 1 }, { afterActionMs: 0, maxMs: 0 });
+    const exec = createExecutor({ ...TEST_EXECUTOR, frontmostTimeoutMs: 1 });
     await assert.rejects(
       () => exec.execute([action('click', { ref: '@e1' })], session, makeBrief()),
       /has not been frontmost/
@@ -1258,7 +1269,7 @@ async function executeSuite() {
     session.client.Input = new Proxy({}, {
       get: (_target, method) => { touched.push(String(method)); return async () => {}; },
     });
-    const exec = createExecutor(TEST_EXECUTOR, { afterActionMs: 0, maxMs: 0 });
+    const exec = createExecutor(TEST_EXECUTOR);
     const brief = makeBrief();
     const obs = [];
     for (const act of [
@@ -1325,14 +1336,16 @@ async function executeSuite() {
     assert.deepStrictEqual(offenders, []);
   });
 
-  await test('wait sleeps without sending input and still settles', async () => {
+  await test('wait sleeps without sending input, then waits for the page like any action', async () => {
     const session = makeFakeSession([makeBrief()]);
-    const exec = createExecutor(TEST_EXECUTOR, { afterActionMs: 0, maxMs: 0 });
+    const exec = createExecutor(TEST_EXECUTOR);
     const [obs] = await exec.execute([action('wait', { args: { ms: 1 } })], session, makeBrief());
     assert.strictEqual(obs.status, 'ok', obs.error);
     assert.deepStrictEqual(obs.detail, { waitedMs: 1 });
     assert.strictEqual(lastDriver.ops.length, 0, 'wait sends no input');
-    assert.deepStrictEqual(session.settleArgs[0], { afterActionMs: 0, maxMs: 0 });
+    assert.strictEqual(session.watches.length, 1, 'the page was watched from before the pause');
+    assert.strictEqual(session.settleArgs[0].watch, session.watches[0], 'and the wait afterwards was given that watch');
+    assert.strictEqual(obs.settled.reason, 'quiet');
   });
 
   await test('wait rejects unreasonable durations', async () => {
@@ -1342,13 +1355,71 @@ async function executeSuite() {
     assert.strictEqual(obs.status, 'error');
     assert.match(obs.error, /wait\.ms/);
     assert.strictEqual(session.settleArgs.length, 0, 'rejected wait does not settle');
+    assert.strictEqual(session.watches.length, 0, 'nor is the page watched for it');
   });
 
-  await test('settle receives the caller\'s settle config', async () => {
+  await test('an action is watched from before its input goes out, and waited on after it', async () => {
     const session = makeFakeSession([makeBrief()]);
-    const exec = createExecutor(TEST_EXECUTOR, { afterActionMs: 321, maxMs: 999 });
-    await exec.execute([action('press', { args: { key: 'Tab' } })], session, makeBrief());
-    assert.deepStrictEqual(session.settleArgs[0], { afterActionMs: 321, maxMs: 999 });
+    const exec = createExecutor(TEST_EXECUTOR);
+    const [obs] = await exec.execute([action('click', { ref: '@e1' })], session, makeBrief());
+    assert.strictEqual(obs.status, 'ok', obs.error);
+    assert.strictEqual(session.watches.length, 1);
+    assert.strictEqual(session.watches[0].armedAfterOps, 0, 'armed before any input was sent');
+    assert.ok(lastDriver.ops.length > 0, 'then the click went out');
+    assert.strictEqual(session.settleArgs[0].watch, session.watches[0], 'and the wait was for that watch');
+    assert.strictEqual(session.watches[0].stopped, true, 'which was stopped afterwards');
+    assert.deepStrictEqual(obs.settled, { reason: 'quiet', waitedMs: 0, reacted: true });
+  });
+
+  await test('reads are not waited on: they change nothing', async () => {
+    const session = makeFakeSession([makeBrief()]);
+    const exec = createExecutor(TEST_EXECUTOR);
+    await exec.execute([action('read_text', { ref: '@t1' })], session, makeBrief());
+    assert.strictEqual(session.watches.length, 0);
+    assert.strictEqual(session.settleArgs.length, 0);
+  });
+
+  await test('a page that never came to rest is read anyway, and the model is told it was still busy', async () => {
+    const { browser, session } = await openTestBrowser([makeBrief, resultsBrief]);
+    await browser.observe();
+    session.settle = async (opts = {}) => { opts.watch?.stop(); return { reason: 'busy', waitedMs: 60000, reacted: true, still: ['1 request open'] }; };
+    const result = await browser.call(toolCall('click', { ref: '@e1' }));
+    assert.strictEqual(result.ok, true);
+    assert.match(result.summary, /— the page was still busy when it was read \(1 request open\); read it again to see more$/);
+    assert.match(result.content, /First result/, 'and the page as it was then is in the answer');
+    await browser.close();
+  });
+
+  await test('with page.waitForChange off, an action is not waited on', async () => {
+    const session = makeFakeSession([makeBrief()]);
+    const exec = createExecutor(TEST_EXECUTOR, { waitForPage: false });
+    const [obs] = await exec.execute([action('press', { args: { key: 'Tab' } })], session, makeBrief());
+    assert.strictEqual(obs.status, 'ok', obs.error);
+    assert.strictEqual(session.watches.length, 0);
+    assert.strictEqual(session.settleArgs.length, 0);
+    assert.strictEqual(obs.settled.reason, 'off');
+  });
+
+  await test('a page that cannot be watched does not stop the action', async () => {
+    const session = makeFakeSession([makeBrief()]);
+    const exec = createExecutor(TEST_EXECUTOR);
+    session.watch = async () => { throw new Error('WebSocket is not open'); };
+    session.settle = async () => { throw new Error('WebSocket is not open'); };
+    const [obs] = await exec.execute([action('press', { args: { key: 'Tab' } })], session, makeBrief());
+    assert.strictEqual(obs.status, 'ok', 'the key went out, so the action did what it was asked');
+    assert.strictEqual(obs.settled.reason, 'unwatched');
+    assert.match(obs.settled.error, /WebSocket is not open/);
+  });
+
+  await test('an action that fails stops its watch, and nothing is waited for', async () => {
+    const session = makeFakeSession([makeBrief()]);
+    const exec = createExecutor(TEST_EXECUTOR);
+    session.page.gone.add(111);   // the field is no longer on the page
+    const [obs] = await exec.execute([action('click', { ref: '@e1' })], session, makeBrief());
+    assert.strictEqual(obs.status, 'error');
+    assert.strictEqual(session.watches.length, 1);
+    assert.strictEqual(session.watches[0].stopped, true);
+    assert.strictEqual(session.settleArgs.length, 0);
   });
 
   await test('invalid ref yields an error observation, not a throw, and sends no input', async () => {
@@ -1827,8 +1898,6 @@ async function backSuite() {
       getNavigationHistory: async () => ({ currentIndex, entries }),
       navigateToHistoryEntry: async ({ entryId }) => { onNavigate && onNavigate(entryId); },
     },
-    // readyState 'complete' lets waitUntilLoaded short-circuit (bfcache restore).
-    Runtime: { evaluate: async () => ({ result: { value: 'complete' } }) },
   });
 
   await test('back navigates to the previous history entry', async () => {
@@ -1948,12 +2017,12 @@ async function configSuite() {
 
   await test('deepMerge preserves sibling defaults and skips undefined overrides', () => {
     const merged = deepMerge(DEFAULTS, {
-      page: { maxNoChangePolls: 7, pollMs: undefined },
+      page: { inResults: false, waitForChange: undefined },
       view: { maxTextChars: 80 },
     });
-    assert.strictEqual(merged.page.maxNoChangePolls, 7);
-    assert.strictEqual(merged.page.pollMs, DEFAULTS.page.pollMs);
+    assert.strictEqual(merged.page.inResults, false);
     assert.strictEqual(merged.page.waitForChange, DEFAULTS.page.waitForChange);
+    assert.strictEqual(merged.page.allowLocalAddresses, DEFAULTS.page.allowLocalAddresses);
     assert.strictEqual(merged.view.maxTextChars, 80);
     assert.deepStrictEqual(merged.executor, DEFAULTS.executor, 'untouched sections keep their defaults');
   });
@@ -2039,7 +2108,7 @@ async function configSuite() {
   });
 
   await test('the config holds browser settings only: nothing about models', () => {
-    assert.deepStrictEqual(Object.keys(DEFAULTS).sort(), ['chrome', 'executor', 'output', 'page', 'screenshot', 'settle', 'upload', 'view']);
+    assert.deepStrictEqual(Object.keys(DEFAULTS).sort(), ['chrome', 'executor', 'output', 'page', 'screenshot', 'upload', 'view']);
     assert.ok(!/model|provider|api.?key|reflect|report/i.test(JSON.stringify(DEFAULTS)), 'no model settings in the defaults');
     const shipped = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'browser-agent.config.json'), 'utf8'));
     for (const key of Object.keys(shipped)) assert.ok(key in DEFAULTS, `shipped config section "${key}" is a known section`);
@@ -2066,6 +2135,28 @@ async function configSuite() {
       assert.match(out, /"loop" is ignored/);
       assert.match(out, /unknown section "veiw"/);
       assert.deepStrictEqual(cfg.page, DEFAULTS.page, 'defaults stand');
+    } finally {
+      process.stderr.write = origWrite;
+      fs.rmSync(dir, { recursive: true, force: true });
+      loadConfig({ path: missing, reload: true });
+    }
+  });
+
+  await test('the old timer settings in a settings file are reported as no longer used, and change nothing', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-agent-config-'));
+    const file = path.join(dir, 'old.json');
+    const written = [];
+    const origWrite = process.stderr.write;
+    process.stderr.write = (chunk) => { written.push(String(chunk)); return true; };
+    try {
+      fs.writeFileSync(file, JSON.stringify({ settle: { afterActionMs: 150, maxMs: 2000 }, page: { pollMs: 1500, maxNoChangePolls: 3, inResults: false } }));
+      const cfg = loadConfig({ path: file, reload: true });
+      const out = written.join('');
+      assert.match(out, /"settle" is ignored: the pause after each action was replaced by waiting for the page itself to come to rest/);
+      assert.match(out, /"page\.pollMs" is ignored: the page is now waited for on its own signals/);
+      assert.match(out, /"page\.maxNoChangePolls" is ignored/);
+      assert.strictEqual(cfg.page.inResults, false, 'the settings that still exist are read as before');
+      assert.ok(!('settle' in DEFAULTS));
     } finally {
       process.stderr.write = origWrite;
       fs.rmSync(dir, { recursive: true, force: true });
@@ -2540,22 +2631,20 @@ async function dropdownSuite() {
   });
 
   await test('clicking a closed dropdown says how to choose, and does not wait for a page change that will not come', async () => {
-    // maxNoChangePolls 5: if the controller waited, it would read the page five more times.
-    const { browser, session } = await openTestBrowser([withSelect('Apple')], { config: { page: { maxNoChangePolls: 5 } } });
+    const { browser, session } = await openTestBrowser([withSelect('Apple')]);
     const page = await browser.observe();
     assert.match(page.listing, /combobox\s+"Fruit"\s+= "Apple" \(opens menu\) \(choices: Apple \| Banana \| Cherry\)/);
     const reads = session.extractCount;
     const result = await browser.call(toolCall('click', { ref: '@e1' }));
     assert.match(result.summary, /^ok: clicked "Fruit" — its choices are open: press ArrowDown or ArrowUp to move through them, then Enter to choose/);
     assert.doesNotMatch(result.summary, /did not change/);
-    assert.strictEqual(session.extractCount, reads + 1, 'the page was read once, not polled');
+    assert.strictEqual(session.extractCount, reads + 1, 'the page was read once');
     await browser.close();
   });
 
   await test('arrow keys move through the open choices without waiting; Enter is waited on, and shows the new choice', async () => {
     const { browser, session, driver } = await openTestBrowser(
-      [withSelect('Apple'), withSelect('Apple'), withSelect('Apple'), withSelect('Apple'), withSelect('Cherry')],
-      { config: { page: { maxNoChangePolls: 5 } } });
+      [withSelect('Apple'), withSelect('Apple'), withSelect('Apple'), withSelect('Apple'), withSelect('Cherry')]);
     await browser.observe();
     await browser.call(toolCall('click', { ref: '@e1' }));
     for (let i = 0; i < 2; i++) {
@@ -2576,13 +2665,13 @@ async function dropdownSuite() {
   });
 
   await test('an arrow key is recognised however the model spells it', async () => {
-    const { browser, session, driver } = await openTestBrowser([withSelect('Apple')], { config: { page: { maxNoChangePolls: 5 } } });
+    const { browser, session, driver } = await openTestBrowser([withSelect('Apple')]);
     await browser.observe();
     await browser.call(toolCall('click', { ref: '@e1' }));
     const reads = session.extractCount;
     const down = await browser.call(toolCall('press', { key: 'arrowdown' }));
     assert.match(down.summary, /^ok: pressed ArrowDown \(moving through the open choices; press Enter to choose\)$/, 'reported in the tool\'s own spelling');
-    assert.strictEqual(session.extractCount, reads + 1, 'and not waited on: the page was read once, not polled');
+    assert.strictEqual(session.extractCount, reads + 1, 'and the page was read once');
     assert.deepStrictEqual(driver.ops.filter(o => o.op === 'key').map(o => o.key), ['down']);
     await browser.close();
   });
@@ -2957,7 +3046,7 @@ async function outputSuite() {
 
 async function observeSuite() {
   console.log('\nobserve (reading the page):');
-  const page = { waitForChange: true, pollMs: 0, maxNoChangePolls: 3, maxSparsePageRetries: 2, sparsePageRetryMs: 0, sparsePageMinNodes: 2 };
+  const page = { waitForChange: true };
 
   await test('a plain read takes one snapshot and reports it as-is', async () => {
     const session = makeFakeSession([makeBrief]);
@@ -2967,45 +3056,51 @@ async function observeSuite() {
     assert.strictEqual(brief.briefHash, computeBriefHash(makeBrief()));
   });
 
-  await test('after an action, waits until the page differs from what was acted on', async () => {
+  // The waiting is done before readPage is called (the executor waits for the
+  // page to react and come to rest: lib/watch.js), so a read after an action is
+  // one read: no polling, no re-reading.
+  await test('after an action, one read tells whether the page changed', async () => {
     const before = makeBrief();
-    const session = makeFakeSession([makeBrief, makeBrief, resultsBrief]);   // unchanged twice, then changed
-    const { brief, changed } = await readPage(session, page, { hash: computeBriefHash(before), url: before.url });
+    const changedPage = makeFakeSession([resultsBrief]);
+    const one = await readPage(changedPage, page, { hash: computeBriefHash(before), url: before.url });
+    assert.strictEqual(one.changed, true);
+    assert.strictEqual(one.brief.title, 'Results');
+    assert.strictEqual(changedPage.extractCount, 1);
+
+    const samePage = makeFakeSession([makeBrief, resultsBrief]);
+    const two = await readPage(samePage, page, { hash: computeBriefHash(before), url: before.url });
+    assert.strictEqual(two.changed, false, 'the page reads as before: the action had no visible effect');
+    assert.strictEqual(samePage.extractCount, 1, 'and it is not read again on a clock');
+  });
+
+  await test('with waitForChange off nothing was waited for, so nothing is claimed about a change', async () => {
+    const before = makeBrief();
+    const session = makeFakeSession([makeBrief]);
+    const { changed } = await readPage(session, { waitForChange: false }, { hash: computeBriefHash(before), url: before.url });
     assert.strictEqual(changed, true);
-    assert.strictEqual(brief.title, 'Results');
-    assert.strictEqual(session.extractCount, 3);
-  });
-
-  await test('gives up after maxNoChangePolls re-checks and says the page did not change', async () => {
-    const before = makeBrief();
-    const session = makeFakeSession([makeBrief]);
-    const { changed } = await readPage(session, page, { hash: computeBriefHash(before), url: before.url });
-    assert.strictEqual(changed, false);
-    assert.strictEqual(session.extractCount, 1 + page.maxNoChangePolls);
-  });
-
-  await test('waitForChange:false reads once, even right after an action', async () => {
-    const before = makeBrief();
-    const session = makeFakeSession([makeBrief]);
-    await readPage(session, { ...page, waitForChange: false }, { hash: computeBriefHash(before), url: before.url });
     assert.strictEqual(session.extractCount, 1);
   });
 
-  await test('a near-empty page right after a navigation is re-read until it fills in', async () => {
+  await test('a nearly empty page after a navigation is read once: the wait before it was for the page to load and settle', async () => {
     const before = makeBrief();
     const empty = () => makeBrief({ url: 'http://example.test/results', title: '', elements: [], text: [], lookup: {} });
-    const session = makeFakeSession([empty, empty, resultsBrief]);
-    const { brief } = await readPage(session, page, { hash: computeBriefHash(before), url: before.url });
-    assert.strictEqual(brief.title, 'Results', 'returned the filled-in page');
-    assert.strictEqual(session.extractCount, 3);
+    const session = makeFakeSession([empty, resultsBrief]);
+    const { brief, changed } = await readPage(session, page, { hash: computeBriefHash(before), url: before.url });
+    assert.strictEqual(session.extractCount, 1);
+    assert.strictEqual(changed, true);
+    assert.strictEqual(brief.elements.length, 0);
   });
 
-  await test('a near-empty page is NOT re-read when the URL did not move', async () => {
-    const before = makeBrief();
-    const empty = () => makeBrief({ elements: [], text: [], lookup: {} });   // same url as before
-    const session = makeFakeSession([empty]);
-    await readPage(session, page, { hash: computeBriefHash(before), url: before.url });
-    assert.strictEqual(session.extractCount, 1);
+  await test('a tab the read moves to is waited for until it has loaded; staying put is not waited for', async () => {
+    const session = makeFakeSession([makeBrief]);
+    let loads = 0;
+    session.untilLoaded = async () => { loads++; return { reason: 'quiet', waitedMs: 0 }; };
+    session.followActiveTab = async () => false;
+    await readPage(session, page, null);
+    assert.strictEqual(loads, 0);
+    session.followActiveTab = async () => true;
+    await readPage(session, page, null);
+    assert.strictEqual(loads, 1);
   });
 
   await test('renderPage: a header and the ref listing, ready for a model', () => {
@@ -3015,6 +3110,309 @@ async function observeSuite() {
     assert.strictEqual(view.listing.split('\n').length, 2);
     assert.strictEqual(view.url, 'http://example.test/');
     assert.ok(!('lookup' in view), 'the ref → node table stays out of what the model sees');
+  });
+}
+
+// Waiting for the page (lib/watch.js), against a stand-in for Chrome's
+// debugging connection: events are sent by hand, and the page-side watcher's
+// "two quiet frames" answer comes when the test says. (The page-side watcher
+// itself runs in a real Chrome: test/test.js.)
+async function watchSuite() {
+  console.log('\nwaiting for the page (lib/watch.js):');
+
+  // A stand-in connection to one tab: document "L1" of frame "F", loaded.
+  function fakeTab({ loaded = true } = {}) {
+    const listeners = {};
+    const asked = [];
+    let release = null;                 // answers the page-side "quiet?" when called
+    const tab = {
+      asked,
+      on(name, fn) { (listeners[name] = listeners[name] || []).push(fn); },
+      removeListener(name, fn) { listeners[name] = (listeners[name] || []).filter(f => f !== fn); },
+      send(name, params = {}) { for (const fn of [...(listeners[name] || [])]) fn(params); },
+      // The page says it has been quiet for two frames.
+      quiet(report = { frames: 2, changes: 0, hidden: false }) { const r = release; release = null; r?.(report); },
+      get waitingForQuiet() { return !!release; },
+      Page: {
+        enable: async () => {},
+        // Switching lifecycle events on replays what the document has been through.
+        setLifecycleEventsEnabled: async () => {
+          tab.send('Page.lifecycleEvent', { frameId: 'F', loaderId: 'L1', name: 'commit' });
+          if (loaded) tab.send('Page.lifecycleEvent', { frameId: 'F', loaderId: 'L1', name: 'load' });
+        },
+        createIsolatedWorld: async () => ({ executionContextId: 1 }),
+      },
+      Network: { enable: async () => {} },
+      Runtime: {
+        evaluate: async ({ expression, awaitPromise }) => {
+          asked.push(awaitPromise ? 'quiet?' : expression.startsWith('!!') ? 'armed?' : expression.startsWith('globalThis.__browserAgentWatch &&') ? 'disarm' : 'arm');
+          if (!awaitPromise) return { result: { value: true } };
+          return { result: { value: await new Promise(r => { release = r; }) } };
+        },
+      },
+    };
+    return tab;
+  }
+  const flush = () => new Promise(r => setImmediate(r));
+  async function watching(tab, allowance = 60000) {
+    const activity = new PageActivity(tab, { mainFrameId: 'F', allowance });
+    await activity.attach();
+    const watch = activity.watch();
+    await watch.arm();
+    return { activity, watch };
+  }
+  // settled(), and whether it has answered yet.
+  function pending(watch) {
+    const state = { done: false, outcome: null };
+    state.promise = watch.settled().then(o => { state.done = true; state.outcome = o; return o; });
+    return state;
+  }
+
+  await test('a page at rest: the wait ends when the page says two frames have passed, with no clock', async () => {
+    const tab = fakeTab();
+    const { watch } = await watching(tab);
+    const waiting = pending(watch);
+    await flush();
+    assert.strictEqual(waiting.done, false, 'not before the page has answered');
+    assert.ok(tab.waitingForQuiet, 'the page was asked');
+    tab.quiet();
+    const outcome = await waiting.promise;
+    assert.strictEqual(outcome.reason, 'quiet');
+    assert.strictEqual(outcome.frames, 2);
+    watch.stop();
+    await flush();
+    assert.deepStrictEqual(tab.asked, ['arm', 'armed?', 'quiet?', 'disarm']);
+  });
+
+  await test('requests the action started hold the wait until they have arrived; background traffic does not', async () => {
+    const tab = fakeTab();
+    const activity = new PageActivity(tab, { mainFrameId: 'F', allowance: 60000 });
+    await activity.attach();
+    // Open before the action: a long poll. Its next round is background traffic too.
+    tab.send('Network.requestWillBeSent', { requestId: 'poll1', type: 'XHR', request: { url: 'https://site.test/poll?since=1' } });
+    const watch = activity.watch();
+    await watch.arm();
+    // What the action set off, while its input was going out.
+    tab.send('Network.requestWillBeSent', { requestId: 'api', type: 'Fetch', loaderId: 'L1', request: { url: 'https://site.test/api/search?q=pears' } });
+    tab.send('Network.requestWillBeSent', { requestId: 'poll2', type: 'XHR', request: { url: 'https://site.test/poll?since=2' } });
+    tab.send('Network.requestWillBeSent', { requestId: 'img', type: 'Image', request: { url: 'https://site.test/pear.png' } });
+    tab.send('Network.requestWillBeSent', { requestId: 'beacon', type: 'Ping', request: { url: 'https://stats.test/hit' } });
+    tab.send('Network.requestWillBeSent', { requestId: 'events', type: 'EventSource', request: { url: 'https://site.test/live' } });
+    // A frame's document (its load is followed instead; one from another site reports elsewhere),
+    // a script made inside the page, and data that turns out to be a tracking pixel.
+    tab.send('Network.requestWillBeSent', { requestId: 'ad', type: 'Document', request: { url: 'https://ads.test/frame.html' } });
+    tab.send('Network.requestWillBeSent', { requestId: 'blob', type: 'Script', request: { url: 'blob:https://site.test/5b42' } });
+    tab.send('Network.requestWillBeSent', { requestId: 'pixel', type: 'Fetch', request: { url: 'https://stats.test/conversion' } });
+    tab.send('Network.responseReceived', { requestId: 'pixel', response: { mimeType: 'image/gif' } });
+    const waiting = pending(watch);
+    await flush();
+    assert.strictEqual(waiting.done, false);
+    assert.strictEqual(tab.waitingForQuiet, false, 'the page is not even asked while the action\'s requests are open');
+    tab.send('Network.responseReceived', { requestId: 'img', response: { mimeType: 'image/png' } });   // an image: its answer has begun, that is enough
+    await flush();
+    assert.strictEqual(tab.waitingForQuiet, false, 'the search is still open');
+    tab.send('Network.responseReceived', { requestId: 'api', response: { mimeType: 'application/json' } });   // data: only its whole answer will do
+    await flush();
+    assert.strictEqual(tab.waitingForQuiet, false);
+    tab.send('Network.loadingFinished', { requestId: 'api' });
+    await flush();
+    assert.ok(tab.waitingForQuiet, 'once it has arrived, the page is asked whether it has drawn it');
+    tab.quiet();
+    assert.strictEqual((await waiting.promise).reason, 'quiet', 'the long poll, the beacon, the event stream, the frame, the blob and the pixel were not waited for');
+    watch.stop();
+  });
+
+  await test('a load is waited for: until the new document has arrived and loaded', async () => {
+    const tab = fakeTab();
+    const { watch } = await watching(tab);
+    // The action started a load.
+    tab.send('Page.frameRequestedNavigation', { frameId: 'F', disposition: 'currentTab', url: 'https://site.test/next' });
+    tab.send('Page.frameStartedLoading', { frameId: 'F' });
+    const waiting = pending(watch);
+    await flush();
+    assert.strictEqual(tab.waitingForQuiet, false, 'loading: the page is not asked');
+    tab.send('Page.frameNavigated', { frame: { id: 'F', loaderId: 'L2', url: 'https://site.test/next' }, type: 'Navigation' });
+    tab.send('Page.lifecycleEvent', { frameId: 'F', loaderId: 'L2', name: 'init' });
+    tab.send('Page.lifecycleEvent', { frameId: 'F', loaderId: 'L2', name: 'DOMContentLoaded' });
+    await flush();
+    assert.strictEqual(tab.waitingForQuiet, false, 'not loaded yet');
+    tab.send('Page.lifecycleEvent', { frameId: 'F', loaderId: 'L2', name: 'load' });
+    await flush();
+    assert.ok(tab.waitingForQuiet, 'loaded: now the page is asked whether it has come to rest');
+    tab.send('Page.frameStoppedLoading', { frameId: 'F' });
+    tab.quiet({ frames: 2, changes: 3 });
+    const outcome = await waiting.promise;
+    assert.strictEqual(outcome.reason, 'quiet');
+    assert.strictEqual(outcome.reacted, true, 'another document: the page did react');
+    watch.stop();
+  });
+
+  await test('what a new page began while it was loading is part of its load: once Chrome says it has loaded, that is not waited on', async () => {
+    const tab = fakeTab();
+    const { watch } = await watching(tab);
+    tab.send('Page.frameStartedLoading', { frameId: 'F' });
+    tab.send('Page.frameNavigated', { frame: { id: 'F', loaderId: 'L2' }, type: 'Navigation' });
+    tab.send('Page.lifecycleEvent', { frameId: 'F', loaderId: 'L2', name: 'init' });
+    // While it loads, the new page opens a long poll, and a request for its data.
+    tab.send('Network.requestWillBeSent', { requestId: 'poll', type: 'XHR', loaderId: 'L2', request: { url: 'https://news.test/live/updates' } });
+    tab.send('Network.requestWillBeSent', { requestId: 'data', type: 'Fetch', loaderId: 'L2', request: { url: 'https://news.test/api/front' } });
+    const waiting = pending(watch);
+    tab.send('Page.lifecycleEvent', { frameId: 'F', loaderId: 'L2', name: 'load' });
+    tab.send('Page.frameStoppedLoading', { frameId: 'F' });
+    await flush();
+    assert.ok(tab.waitingForQuiet, 'neither holds the wait once the page has loaded');
+    // After that, what the page starts is waited for again.
+    tab.send('Network.requestWillBeSent', { requestId: 'more', type: 'Fetch', loaderId: 'L2', request: { url: 'https://news.test/api/more' } });
+    tab.quiet();
+    await flush();
+    assert.strictEqual(waiting.done, false, 'a request begun after the load holds the wait');
+    tab.send('Network.loadingFinished', { requestId: 'more' });
+    await flush();
+    tab.quiet();
+    assert.strictEqual((await waiting.promise).reason, 'quiet');
+    watch.stop();
+  });
+
+  await test('a report the page being left sends as it goes is not waited for: that page is gone', async () => {
+    const tab = fakeTab();
+    const { watch } = await watching(tab);
+    tab.send('Page.frameStartedLoading', { frameId: 'F' });
+    // The page being left reports its visit on the way out (Chrome never says such a report finished).
+    tab.send('Network.requestWillBeSent', { requestId: 'bye', type: 'Fetch', loaderId: 'L1', request: { url: 'https://old.test/collect' } });
+    tab.send('Page.frameNavigated', { frame: { id: 'F', loaderId: 'L2' }, type: 'Navigation' });
+    tab.send('Page.lifecycleEvent', { frameId: 'F', loaderId: 'L2', name: 'load' });
+    const waiting = pending(watch);
+    await flush();
+    assert.ok(tab.waitingForQuiet, 'the new page is asked whether it is at rest');
+    tab.quiet();
+    assert.strictEqual((await waiting.promise).reason, 'quiet');
+    watch.stop();
+  });
+
+  await test('Chrome\'s "network almost idle" counts as loaded, so a page that keeps a connection open is not waited on for ever', async () => {
+    const tab = fakeTab();
+    const { watch } = await watching(tab);
+    // A load whose last picture never arrives: Chrome never says the frame stopped loading.
+    tab.send('Page.frameStartedLoading', { frameId: 'F' });
+    tab.send('Page.frameNavigated', { frame: { id: 'F', loaderId: 'L2' }, type: 'Navigation' });
+    tab.send('Page.lifecycleEvent', { frameId: 'F', loaderId: 'L2', name: 'DOMContentLoaded' });
+    const waiting = pending(watch);
+    await flush();
+    assert.strictEqual(tab.waitingForQuiet, false);
+    tab.send('Page.lifecycleEvent', { frameId: 'F', loaderId: 'L2', name: 'networkAlmostIdle' });
+    await flush();
+    assert.ok(tab.waitingForQuiet, 'loaded, though "load" itself never came');
+    tab.quiet();
+    assert.strictEqual((await waiting.promise).reason, 'quiet');
+    watch.stop();
+  });
+
+  await test('a page brought back from the back-forward cache is loaded at once (Chrome sends no new load for it)', async () => {
+    const tab = fakeTab();
+    const { watch } = await watching(tab);
+    tab.send('Page.frameNavigated', { frame: { id: 'F', loaderId: 'L0' }, type: 'BackForwardCacheRestore' });
+    const waiting = pending(watch);
+    await flush();
+    assert.ok(tab.waitingForQuiet);
+    tab.quiet();
+    assert.strictEqual((await waiting.promise).reason, 'quiet');
+    watch.stop();
+  });
+
+  await test('a load that has started but whose document has not arrived yet is waited for, however long the server takes', async () => {
+    const tab = fakeTab();
+    const { watch } = await watching(tab);
+    tab.send('Page.frameStartedLoading', { frameId: 'F' });   // the old document is still showing, and loaded
+    const waiting = pending(watch);
+    await flush();
+    assert.strictEqual(tab.waitingForQuiet, false, 'the page showing now is the one that is going away');
+    tab.send('Page.frameNavigated', { frame: { id: 'F', loaderId: 'L2' }, type: 'Navigation' });
+    tab.send('Page.lifecycleEvent', { frameId: 'F', loaderId: 'L2', name: 'load' });
+    await flush();
+    assert.ok(tab.waitingForQuiet);
+    tab.quiet();
+    assert.strictEqual((await waiting.promise).reason, 'quiet');
+    watch.stop();
+  });
+
+  await test('a load that ends without a new document (a download, an in-page navigation) is not waited on further', async () => {
+    const tab = fakeTab();
+    const { watch } = await watching(tab);
+    tab.send('Page.frameStartedLoading', { frameId: 'F' });
+    const waiting = pending(watch);
+    await flush();
+    assert.strictEqual(tab.waitingForQuiet, false);
+    tab.send('Page.frameStoppedLoading', { frameId: 'F' });
+    await flush();
+    assert.ok(tab.waitingForQuiet);
+    tab.quiet();
+    assert.strictEqual((await waiting.promise).reason, 'quiet');
+    watch.stop();
+  });
+
+  await test('a page that has not finished loading when watching starts is waited for too', async () => {
+    const tab = fakeTab({ loaded: false });
+    const { watch } = await watching(tab);
+    const waiting = pending(watch);
+    await flush();
+    assert.strictEqual(tab.waitingForQuiet, false);
+    tab.send('Page.lifecycleEvent', { frameId: 'F', loaderId: 'L1', name: 'load' });
+    await flush();
+    assert.ok(tab.waitingForQuiet);
+    tab.quiet();
+    assert.strictEqual((await waiting.promise).reason, 'quiet');
+    watch.stop();
+  });
+
+  await test('a dialog ends the wait at once, and the page is not asked anything while it is open', async () => {
+    const tab = fakeTab();
+    const { activity, watch } = await watching(tab);
+    const waiting = pending(watch);
+    await flush();
+    const askedBefore = tab.asked.length;
+    tab.send('Page.javascriptDialogOpening', { type: 'confirm', message: 'Delete everything?', url: 'https://site.test/' });
+    const outcome = await waiting.promise;
+    assert.strictEqual(outcome.reason, 'dialog');
+    assert.deepStrictEqual(outcome.dialog, { type: 'confirm', message: 'Delete everything?', url: 'https://site.test/', defaultPrompt: undefined });
+    watch.stop();
+    const next = activity.watch();
+    await next.arm();
+    assert.strictEqual((await next.settled()).reason, 'dialog', 'a wait that starts with the dialog open ends at once');
+    next.stop();
+    assert.strictEqual(tab.asked.length, askedBefore, 'nothing was sent to the stopped page (it could not answer)');
+    tab.send('Page.javascriptDialogClosed', { result: false });
+    assert.strictEqual(activity.dialog, null);
+  });
+
+  await test('a wait that never comes to rest ends with the allowance, and says what was still going on', async () => {
+    const tab = fakeTab();
+    const { watch } = await watching(tab, 30);   // a tiny allowance, for the test
+    tab.send('Network.requestWillBeSent', { requestId: 'slow', type: 'XHR', request: { url: 'https://site.test/never' } });
+    // The wait's own timer does not keep a program alive (a real connection
+    // does); this one keeps the test running until it fires.
+    const alive = setInterval(() => {}, 1000);
+    const outcome = await watch.settled().finally(() => clearInterval(alive));
+    assert.strictEqual(outcome.reason, 'busy');
+    assert.deepStrictEqual(outcome.still, ['1 request open']);
+    watch.stop();
+  });
+
+  await test('a tab that goes away ends the wait', async () => {
+    const tab = fakeTab();
+    const { activity, watch } = await watching(tab);
+    tab.send('Network.requestWillBeSent', { requestId: 'r', type: 'Fetch', request: { url: 'https://site.test/x' } });
+    const waiting = pending(watch);
+    await flush();
+    activity.detach();   // as the session does when it moves to another tab
+    assert.strictEqual((await waiting.promise).reason, 'gone');
+  });
+
+  await test('a session that cannot be watched is not waited on', async () => {
+    const activity = new PageActivity({ Page: {} }, { mainFrameId: 'F', allowance: 60000 });
+    await activity.attach();
+    const watch = activity.watch();
+    await watch.arm();
+    assert.strictEqual((await watch.settled()).reason, 'unsupported');
   });
 }
 
@@ -3494,7 +3892,7 @@ async function browserSuite() {
   });
 
   await test('wait re-reads the page straight away instead of also waiting for it to differ', async () => {
-    const { browser, session } = await openTestBrowser([makeBrief], { config: { page: { maxNoChangePolls: 5 } } });
+    const { browser, session } = await openTestBrowser([makeBrief]);
     await browser.observe();
     const before = session.extractCount;
     const result = await browser.call(toolCall('wait', { ms: 1 }));
@@ -3714,7 +4112,7 @@ async function safetySuite() {
 
   await test('a view that scrolled counts as changed, even when the listing reads the same', async () => {
     const scrolledBrief = () => makeBrief({ viewport: { width: 1000, height: 800, scrollX: 0, scrollY: 640 } });
-    const { browser, session } = await openTestBrowser([makeBrief, scrolledBrief], { config: { page: { maxNoChangePolls: 5 } } });
+    const { browser, session } = await openTestBrowser([makeBrief, scrolledBrief]);
     await browser.observe();
     const before = session.extractCount;
     const result = await browser.call(toolCall('scroll', { direction: 'down' }));
@@ -3723,22 +4121,13 @@ async function safetySuite() {
     await browser.close();
   });
 
-  await test('a non-numeric wait setting means "do not wait", never "wait forever"', async () => {
+  await test('reading after an action may follow a tab the action opened', async () => {
     const before = makeBrief();
     const session = makeFakeSession([makeBrief]);
-    const page = { waitForChange: true, pollMs: 'soon', maxNoChangePolls: 'three', maxSparsePageRetries: 'some', sparsePageRetryMs: null };
-    const { changed } = await readPage(session, page, { hash: computeBriefHash(before), url: before.url });
-    assert.strictEqual(changed, false);
-    assert.strictEqual(session.extractCount, 1);
-  });
-
-  await test('reading follows the tab an action opened, but not a tab that appears while waiting', async () => {
-    const before = makeBrief();
-    const session = makeFakeSession([makeBrief, makeBrief, resultsBrief]);
     const follows = [];
     session.followActiveTab = async (allowFresh) => { follows.push(allowFresh); return false; };
-    await readPage(session, { waitForChange: true, pollMs: 0, maxNoChangePolls: 3 }, { hash: computeBriefHash(before), url: before.url });
-    assert.deepStrictEqual(follows, [true, false, false], 'fresh tabs are followed only on the first read after the action');
+    await readPage(session, { waitForChange: true }, { hash: computeBriefHash(before), url: before.url });
+    assert.deepStrictEqual(follows, [true]);
   });
 
   await test('the viewport line claims "nothing to scroll" only when the page height is known', () => {
@@ -3755,8 +4144,8 @@ async function safetySuite() {
     process.stderr.write = (chunk) => { written.push(String(chunk)); return true; };
     let browser;
     try {
-      const cleaned = dropMistyped({ page: { maxNoChangePolls: 'three', pollMs: 5 }, settle: 'fast', chrome: { executablePath: '/x' } });
-      assert.deepStrictEqual(cleaned, { page: { pollMs: 5 }, chrome: { executablePath: '/x' } });
+      const cleaned = dropMistyped({ page: { waitForChange: 'yes', inResults: false }, screenshot: 'fast', chrome: { executablePath: '/x' } });
+      assert.deepStrictEqual(cleaned, { page: { inResults: false }, chrome: { executablePath: '/x' } });
       ({ browser } = await openTestBrowser([makeBrief], { config: { view: { maxTextChars: 'lots' } } }));
       const page = await browser.observe();
       assert.match(page.text, /\[@e1\]/, 'the default was used instead');
@@ -3765,8 +4154,8 @@ async function safetySuite() {
       if (browser) await browser.close();
     }
     const out = written.join('');
-    assert.match(out, /"page\.maxNoChangePolls" should be a number, got string/);
-    assert.match(out, /"settle" should be an object/);
+    assert.match(out, /"page\.waitForChange" should be a boolean, got string/);
+    assert.match(out, /"screenshot" should be an object/);
     assert.match(out, /"view\.maxTextChars" should be a number, got string/);
   });
 
@@ -3790,7 +4179,7 @@ async function guardSuite() {
     brief = placeNodes(brief || makeBrief());   // the fake page shows exactly this brief's nodes
     session = session || makeFakeSession([brief]);
     if (driver) nextDriver(driver);
-    const exec = createExecutor({ ...TEST_EXECUTOR, ...executor }, { afterActionMs: 0, maxMs: 0 });
+    const exec = createExecutor({ ...TEST_EXECUTOR, ...executor });
     const [obs] = await exec.execute([act], session, brief);
     return { obs, driver: lastDriver, session };
   }
@@ -3855,6 +4244,40 @@ async function guardSuite() {
     assert.ok(click.y < 800, 'not below the bottom edge of the page');
   });
 
+  await test('a click keeps out of the band where the Mac draws an overlaid scroll bar over the page\'s edge', async () => {
+    // The page scrolls sideways (it is wider than the window), so the Mac's
+    // 17-point scroll bar appears over its bottom edge after a scroll.
+    const overlaid = { scroller: () => ({ thickness: 17, overlay: true }) };
+    const pinned = (bbox) => {
+      const brief = makeBrief({ elements: [{ ref: '@e1', role: 'button', name: 'Accept', bbox }] });
+      const session = makeFakeSession([brief]);
+      session.page.fixed.add(111);
+      session.page.contentWidth = 4000;
+      return { brief, session };
+    };
+    // 30 px show (770…800); the bar takes the bottom 17 of them.
+    let { brief, session } = pinned([100, 770, 200, 60]);
+    let r = await run(action('click', { ref: '@e1' }), { session, brief, driver: overlaid });
+    assert.strictEqual(r.obs.status, 'ok', r.obs.error);
+    const click = sent(r.driver, 'click')[0];
+    assert.ok(click.y >= 770 && click.y <= 800 - 17, `aimed above the bar, at y ${click.y}`);
+    // Only 10 px show, all of them under the bar: not clickable, and nothing is sent.
+    ({ brief, session } = pinned([100, 790, 200, 60]));
+    r = await run(action('click', { ref: '@e1' }), { session, brief, driver: overlaid });
+    assert.strictEqual(r.obs.status, 'error');
+    assert.match(r.obs.error, /not on the visible part of the page/);
+    assert.strictEqual(sent(r.driver, 'click').length, 0);
+    // Scroll bars that sit beside the page take nothing from it.
+    ({ brief, session } = pinned([100, 790, 200, 60]));
+    r = await run(action('click', { ref: '@e1' }), { session, brief, driver: { scroller: () => ({ thickness: 15, overlay: false }) } });
+    assert.strictEqual(r.obs.status, 'ok', r.obs.error);
+    // Nor does an overlaid one on an axis the page does not scroll along.
+    ({ brief, session } = pinned([100, 790, 200, 60]));
+    session.page.contentWidth = 1000;
+    r = await run(action('click', { ref: '@e1' }), { session, brief, driver: overlaid });
+    assert.strictEqual(r.obs.status, 'ok', r.obs.error);
+  });
+
   await test('with humanize on, the aim is nudged but never leaves the visible part', async () => {
     const brief = makeBrief({ elements: [{ ref: '@e1', role: 'button', name: 'Accept', bbox: [100, 796, 200, 60] }] });   // 4 px show
     for (let i = 0; i < 25; i++) {
@@ -3899,7 +4322,7 @@ async function guardSuite() {
 
   await test('when input cannot reach the browser for the configured time, the session ends', async () => {
     nextDriver({ click: () => { throw refusal('not-over-window', 'the window at (250, 220) belongs to Finder, not to process 4242'); } });
-    const exec = createExecutor({ ...TEST_EXECUTOR, frontmostTimeoutMs: 1 }, { afterActionMs: 0, maxMs: 0 });
+    const exec = createExecutor({ ...TEST_EXECUTOR, frontmostTimeoutMs: 1 });
     await assert.rejects(
       () => exec.execute([action('click', { ref: '@e1' })], makeFakeSession([makeBrief()]), makeBrief()),
       (err) => err.fatal === true && /input could not reach the browser .*belongs to Finder/.test(err.message)
@@ -4423,6 +4846,7 @@ process.on('exit', () => {
     await toolsSuite();
     await outputSuite();
     await observeSuite();
+    await watchSuite();
     await browserSuite();
     await safetySuite();
   } finally {

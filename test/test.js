@@ -726,6 +726,158 @@ test('chooseTab: stays put when nothing changed', () => {
         if ((await CDP.List({ port: chromePort })).some(t => t.id === second.id)) await CDP.Close({ port: chromePort, id: second.id });
       }
     });
+    // ─── Waiting for the page (lib/watch.js) ──────────────────────────────────
+    // After an action the page is waited for on its own signals: loads,
+    // requests, changes counted in animation frames. Each test watches, sets
+    // something off on a page made for it, waits, and then checks that the
+    // read sees the settled page. The action is started by the page's own
+    // script on its next turn (real input does not wait for the page either).
+    const DELAY = 400;   // how long this test server takes to answer a slow request
+    const WAIT_PAGES = {
+      '/inplace': `<button id=b onclick="document.getElementById('out').textContent='Clicked!'">Go</button><p id=out>Not yet</p>`,
+      '/slow': `<button id=b onclick="fetch('/api?d=${DELAY}').then(r=>r.text()).then(t=>{document.getElementById('out').textContent=t})">Go</button><p id=out>Not yet</p>`,
+      '/nav': `<a id=b href="/target?d=${DELAY}">Go</a>`,
+      '/target': `<h1>Target page</h1><p>Arrived</p>`,
+      '/spa': `<button id=b onclick="history.pushState({},'','/spa/two');fetch('/api?d=${DELAY}').then(r=>r.text()).then(t=>{document.body.innerHTML='<h1>Page two</h1><p>'+t+'</p>'})">Go</button>`,
+      '/everyframe': `<button id=b onclick="document.getElementById('out').textContent='Clicked!'">Go</button><p id=out>Not yet</p><p id=t></p><p id=c></p><script>let n=0;(function f(){document.getElementById('t').textContent='frame '+(n++);requestAnimationFrame(f)})();setInterval(()=>{document.getElementById('c').textContent=new Date().toISOString()},100)</script>`,
+      '/rows': `<button id=b onclick="let k=0;(function f(){for(let j=0;j<20;j++){const p=document.createElement('p');p.textContent='Row '+(k++);document.body.appendChild(p)}if(k<200)requestAnimationFrame(f)})()">Go</button>`,
+      '/dialog': `<button id=b onclick="document.getElementById('out').textContent=confirm('Sure?')?'yes':'no'">Go</button><p id=out>Not yet</p>`,
+      '/newtab': `<a id=b href="/target?d=${DELAY}" target=_blank>Go</a>`,
+      '/poll': `<button id=b onclick="document.getElementById('out').textContent='Clicked!'">Go</button><p id=out>Not yet</p><script>(function poll(){fetch('/api?d=${DELAY * 10}&poll='+Date.now()).then(r=>r.text()).then(poll,poll)})()</script>`,
+    };
+    const waitServer = http.createServer((req, res) => {
+      const u = new URL(req.url, 'http://x');
+      const d = Number(u.searchParams.get('d') || 0);
+      const page = WAIT_PAGES[u.pathname.startsWith('/spa') ? '/spa' : u.pathname];
+      const answer = () => {
+        if (u.pathname === '/api') { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end(`Answer ${d}`); }
+        if (!page) { res.writeHead(404); return res.end(); }
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end(`<!doctype html><html><body>${page}</body></html>`);
+      };
+      setTimeout(answer, d);
+    });
+    await new Promise(r => waitServer.listen(0, '127.0.0.1', r));
+    const waitOrigin = `http://127.0.0.1:${waitServer.address().port}`;
+    const readListing = async () => {
+      const { reduce } = require('../lib/reduce');
+      return reduce(await session.extract({ format: 'lean', inViewportOnly: true }), {}).listing;
+    };
+    const open = async (pathname) => {
+      const watch = await session.watch();
+      await session.client.Page.navigate({ url: waitOrigin + pathname });
+      return session.settle({ watch });
+    };
+    // Watch, start the page's button on its next turn, and wait.
+    const act = async () => {
+      const watch = await session.watch();
+      // (As a user's click would, this counts as a gesture: a link may open a tab.)
+      await session.client.Runtime.evaluate({ expression: "setTimeout(() => document.getElementById('b').click(), 0)", userGesture: true });
+      return session.settle({ watch });
+    };
+
+    try {
+      await testAsync('waiting: an in-place change ends the wait within frames, and the read has it', async () => {
+        assert.strictEqual((await open('/inplace')).reason, 'quiet');
+        const outcome = await act();
+        assert.strictEqual(outcome.reason, 'quiet');
+        assert.ok(outcome.frames >= 2, 'counted in the page\'s own frames');
+        assert.match(await readListing(), /Clicked!/);
+      });
+
+      await testAsync('waiting: a change that waits on a slow request lasts until the answer is drawn', async () => {
+        await open('/slow');
+        const outcome = await act();
+        assert.strictEqual(outcome.reason, 'quiet');
+        assert.ok(outcome.waitedMs >= DELAY, `waited ${outcome.waitedMs} ms for an answer that took ${DELAY} ms`);
+        assert.match(await readListing(), new RegExp(`Answer ${DELAY}`));
+      });
+
+      await testAsync('waiting: a link to another page lasts until that page has loaded', async () => {
+        await open('/nav');
+        const outcome = await act();
+        assert.strictEqual(outcome.reason, 'quiet');
+        assert.strictEqual(outcome.reacted, true);
+        assert.match(await readListing(), /Target page/);
+      });
+
+      await testAsync('waiting: an in-page navigation and the request it starts are waited for', async () => {
+        await open('/spa');
+        assert.strictEqual((await act()).reason, 'quiet');
+        const listing = await readListing();
+        assert.match(listing, /Page two/);
+        assert.match(listing, new RegExp(`Answer ${DELAY}`));
+      });
+
+      await testAsync('waiting: a page that changes the same things in every frame still comes to rest', async () => {
+        await open('/everyframe');
+        const outcome = await act();
+        assert.strictEqual(outcome.reason, 'quiet', 'a counter and a clock do not hold the wait open');
+        assert.match(await readListing(), /Clicked!/);
+      });
+
+      await testAsync('waiting: a list drawn a few rows per frame is waited for until it is complete', async () => {
+        await open('/rows');
+        assert.strictEqual((await act()).reason, 'quiet');
+        const { result } = await session.client.Runtime.evaluate({ expression: "document.querySelectorAll('p').length", returnByValue: true });
+        assert.strictEqual(result.value, 200);
+      });
+
+      await testAsync('waiting: a dialog ends the wait at once instead of hanging', async () => {
+        await open('/dialog');
+        const outcome = await act();
+        assert.strictEqual(outcome.reason, 'dialog');
+        assert.strictEqual(outcome.dialog.type, 'confirm');
+        assert.strictEqual(session.dialog.message, 'Sure?');
+        await session.client.Page.handleJavaScriptDialog({ accept: true });
+        assert.strictEqual((await session.settle()).reason, 'quiet', 'and once it is answered the page is watched again');
+        assert.strictEqual(session.dialog, null);
+      });
+
+      await testAsync('waiting: the page\'s background traffic (a long poll) does not hold an action up', async () => {
+        await open('/poll');
+        const outcome = await act();
+        assert.strictEqual(outcome.reason, 'quiet');
+        assert.ok(outcome.waitedMs < DELAY * 10, `waited ${outcome.waitedMs} ms; the poll's round takes ${DELAY * 10} ms`);
+        assert.match(await readListing(), /Clicked!/);
+      });
+
+      await testAsync('waiting: a tab a click opens is followed and waited for until it has loaded', async () => {
+        await open('/newtab');
+        const first = session._target.id;
+        const outcome = await act();
+        assert.ok(['quiet', 'gone'].includes(outcome.reason), outcome.reason);
+        const { readPage } = require('../lib/observe');
+        const { brief } = await readPage(session, {}, null);
+        assert.notStrictEqual(session._target.id, first, 'the session moved to the new tab');
+        assert.ok([...brief.text, ...brief.elements].some(n => n.name === 'Target page'), 'and read it loaded');
+        // Back to the first tab for what follows.
+        const browserClient = await session._browserClient();
+        await browserClient.Target.closeTarget({ targetId: session._target.id });
+        await session.followActiveTab(false);
+      });
+
+      await testAsync('waiting: a page that loaded before anyone watched it is known to have loaded (Chrome replays its lifecycle)', async () => {
+        const other = await connect({ port: chromePort });
+        try {
+          const outcome = await other.untilLoaded();
+          assert.strictEqual(outcome.reason, 'quiet');
+        } finally {
+          await other.close();
+        }
+      });
+
+      await testAsync('waiting: the page\'s own scripts cannot see the watcher', async () => {
+        await open('/inplace');
+        const watch = await session.watch();
+        const { result } = await session.client.Runtime.evaluate({ expression: 'typeof globalThis.__browserAgentWatch', returnByValue: true });
+        assert.strictEqual(result.value, 'undefined');
+        await session.settle({ watch });
+      });
+    } finally {
+      waitServer.close();
+      waitServer.closeAllConnections?.();
+    }
 
   } finally {
     if (session) await session.close();
