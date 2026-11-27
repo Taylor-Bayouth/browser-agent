@@ -17,7 +17,8 @@ const fs = require('fs');
 const http = require('http');
 const path = require('path');
 
-const { performExtract, STYLE_PROPS } = require('../lib/extract');
+const { performExtract, STYLE_PROPS, documentTokens } = require('../lib/extract');
+const { RefSpace, documentStillOpen } = require('../lib/browser');
 const { reduce, computeBriefHash, inReadingOrder, truncate } = require('../lib/reduce');
 const { collectVisualImages, srcsetUrls } = require('../lib/visual-images');
 const { buildSnapshotMaps } = require('../lib/snapshot');
@@ -152,6 +153,16 @@ function buildPage(kids, opts = {}) {
       }),
     },
   };
+  // opts.loaders: which document each frame holds, as { frameId: loaderId } — or
+  // a function giving that for the 1st, 2nd, … time it is asked.
+  if (opts.loaders) {
+    let asks = 0;
+    client.Page.getFrameTree = async () => {
+      const now = typeof opts.loaders === 'function' ? opts.loaders(asks++) : opts.loaders;
+      const [main, ...rest] = Object.entries(now);
+      return { frameTree: { frame: { id: main[0], loaderId: main[1] }, childFrames: rest.map(([id, loaderId]) => ({ frame: { id, loaderId } })) } };
+    };
+  }
   return client;
 }
 
@@ -175,6 +186,24 @@ const field = (name, box, value, extra = {}) => ({
   // What is typed in a field is a text node inside it.
   kids: value ? [{ role: 'generic', name: '', kids: [textIn(extra.inner ?? value, box)] }] : [],
 });
+
+// A page for the refs test: things that are added, relabelled and reused, a
+// frame, and enough height to scroll something out of the listing.
+const REFS_PAGE = `<!doctype html><html><head><title>Refs</title><style>body{font:16px sans-serif;margin:20px}</style></head><body>
+<h1>Orders</h1>
+<button id="add">Add row</button> <button id="follow">Follow</button>
+<ul id="list"><li><a href="#alice">Alice</a></li></ul>
+<iframe src="/inner" width="300" height="220"></iframe>
+<div style="height:5200px"></div>
+<button>Far below</button>
+<script>
+  document.getElementById('add').onclick = () => {
+    const li = document.createElement('li');
+    li.innerHTML = '<a href="#bob">Bob</a>';
+    document.getElementById('list').prepend(li);
+  };
+  document.getElementById('follow').onclick = (e) => { e.target.textContent = 'Following'; };
+</script></body></html>`;
 
 // ─── 1. Without a browser ────────────────────────────────────────────────────
 
@@ -425,6 +454,41 @@ async function offlineSuite() {
     assert.strictEqual(brief.stats.framesRead, 1);
   });
 
+  await test('every document in a snapshot says which load it is, and frame nodes say which document they are in', async () => {
+    const kids = [
+      button('Save', [20, 20, 80, 24]),
+      { tag: 'IFRAME', role: 'Iframe', name: '', box: [40, 100, 314, 214], frame: { id: 'CHILD', at: [52, 112], kids: frameKids() } },
+    ];
+    const { brief } = await read(kids, { loaders: { MAIN: 'L1', CHILD: 'M1' } });
+    assert.deepStrictEqual(brief.documents, ['MAIN:L1', 'CHILD:M1']);
+    const save = brief.elements.find(e => e.name === 'Save');
+    const pay = brief.elements.find(e => e.name === 'Pay now');
+    assert.strictEqual(brief.frames[pay.ref], 1, 'the frame\'s button is in the second document');
+    assert.ok(!(save.ref in brief.frames), 'the page\'s own nodes are not listed: they are in the first');
+    // Tree format carries the same.
+    const tree = await read(kids, { loaders: { MAIN: 'L1', CHILD: 'M1' }, format: 'tree' });
+    assert.deepStrictEqual(tree.brief.documents, ['MAIN:L1', 'CHILD:M1']);
+    assert.ok(Object.values(tree.brief.frames).includes(1));
+  });
+
+  await test('a document replaced while the page was being read gets no token; nor does anything when Chrome cannot be asked', async () => {
+    const kids = [
+      button('Save', [20, 20, 80, 24]),
+      { tag: 'IFRAME', role: 'Iframe', name: '', box: [40, 100, 314, 214], frame: { id: 'CHILD', at: [52, 112], kids: frameKids() } },
+    ];
+    // The frame loaded a new document between the first and the last request of the read.
+    const moved = await read(kids, { loaders: (n) => ({ MAIN: 'L1', CHILD: n === 0 ? 'M1' : 'M2' }) });
+    assert.deepStrictEqual(moved.brief.documents, ['MAIN:L1', ''], 'only the document that stayed put is vouched for');
+    // The page itself did.
+    const gone = await read(kids, { loaders: (n) => ({ MAIN: n === 0 ? 'L1' : 'L2', CHILD: 'M1' }) });
+    assert.deepStrictEqual(gone.brief.documents, ['', 'CHILD:M1']);
+    // A session with no such request (a hand-made one).
+    const mute = await read(kids);
+    assert.deepStrictEqual(mute.brief.documents, ['', '']);
+    assert.deepStrictEqual(documentTokens({ documents: [{ frameId: 'A' }], strings: [] }, new Map([['A', 'L']]), new Map([['A', 'L']])), ['A:L']);
+    assert.deepStrictEqual(documentTokens({ documents: [{ frameId: 'A' }], strings: [] }, new Map([['A', 'L']]), null), ['']);
+  });
+
   await test('a frame inside a frame is read too', async () => {
     const { brief } = await read([
       { tag: 'IFRAME', role: 'Iframe', name: '', box: [0, 100, 600, 400], frame: { id: 'OUTER', at: [10, 110], kids: [
@@ -624,6 +688,7 @@ async function browserSuite() {
     if (req.url === '/') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(page); }
     if (req.url === '/inner') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(INNER_PAGE); }
     if (req.url === '/files') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(FILES_PAGE); }
+    if (req.url === '/refs') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(REFS_PAGE); }
     res.writeHead(404); res.end();
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -720,6 +785,107 @@ async function browserSuite() {
       const pt = await clickablePoint({ session, brief, ref: el.ref });
       const hit = await session.client.DOM.getNodeForLocation({ x: Math.round(pt.x + pt.scrollX), y: Math.round(pt.y + pt.scrollY) });
       assert.strictEqual(hit.backendNodeId, brief.lookup[el.ref], 'the browser finds that very button at the click point');
+    });
+
+    await test('refs stay with their element: through page changes, a frame reload, and scrolling away and back', async () => {
+      const refs = new RefSpace();
+      const settle = (ms = 250) => new Promise(r => setTimeout(r, ms));
+      const run = (expression) => session.client.Runtime.evaluate({ expression, awaitPromise: true });
+      const snap = async () => {
+        const brief = await session.extract({ format: 'lean', inViewportOnly: true });
+        brief.briefHash = computeBriefHash(brief);
+        return refs.apply(brief);
+      };
+      const refOf = (brief, role, name) => {
+        const all = [...brief.elements, ...brief.text].filter(n => n.role === role && n.name === name);
+        assert.strictEqual(all.length, 1, `expected one ${role} "${name}", found ${all.length}`);
+        return all[0].ref;
+      };
+      const has = (brief, role, name) => [...brief.elements, ...brief.text].some(n => n.role === role && n.name === name);
+
+      await session.client.Page.navigate({ url: `${origin}/refs` });
+      await settle(900);
+      const first = await snap();
+      assert.match(first.documents[0], /^[^:]+:[^:]+$/, `the page's document token is "<frame>:<load>": ${first.documents[0]}`);
+      assert.strictEqual(first.documents.length, 3, 'the page, its frame, and the frame inside that');
+      assert.strictEqual(new Set(first.documents).size, 3, 'each with a token of its own');
+      const add = refOf(first, 'button', 'Add row'), follow = refOf(first, 'button', 'Follow');
+      const alice = refOf(first, 'link', 'Alice'), heading = refOf(first, 'heading', 'Orders');
+      const inner = refOf(first, 'button', 'Inner Button');
+      assert.strictEqual(first.frames[inner], 1, 'the frame\'s button is in the frame\'s document');
+      const used = new Set(Object.keys(first.lookup));
+
+      // 1. The page changes around them: a row is added above the first one.
+      await run('document.getElementById("add").click()');
+      const second = await snap();
+      assert.notStrictEqual(second.briefHash, first.briefHash);
+      assert.deepStrictEqual([refOf(second, 'button', 'Add row'), refOf(second, 'button', 'Follow'), refOf(second, 'link', 'Alice'), refOf(second, 'heading', 'Orders'), refOf(second, 'button', 'Inner Button')],
+        [add, follow, alice, heading, inner], 'everything that was there keeps its ref');
+      const bob = refOf(second, 'link', 'Bob');
+      assert.ok(!used.has(bob), 'the new row gets a ref that was never used');
+      assert.strictEqual(second.lookup[alice], first.lookup[alice], 'and the ref still points at the same node');
+
+      // 2. A node that comes to say something else is a new thing.
+      await run('document.getElementById("follow").click()');
+      const third = await snap();
+      assert.ok(!(follow in third.lookup), 'the old ref of the button is gone with its old label');
+      const following = refOf(third, 'button', 'Following');
+      assert.notStrictEqual(following, follow);
+      assert.strictEqual(third.lookup[following], second.lookup[follow], 'though it is the very same node');
+      // … as is a row the page reuses for someone else.
+      await run('document.querySelector("#list a").textContent = "Carol"');
+      const fourth = await snap();
+      assert.ok(!(bob in fourth.lookup) && has(fourth, 'link', 'Carol'));
+      assert.strictEqual(refOf(fourth, 'link', 'Alice'), alice);
+
+      // 3. In-page navigation is the same document.
+      await run('history.pushState({ tab: 2 }, "", "/refs"); location.hash = "#x"');
+      const fifth = await snap();
+      assert.strictEqual(fifth.documents[0], first.documents[0]);
+      assert.strictEqual(refOf(fifth, 'button', 'Add row'), add);
+
+      // 4. Scrolled out of the listing and back in.
+      await run('window.scrollTo(0, 5000)');
+      await settle();
+      const away = await snap();
+      assert.ok(!has(away, 'button', 'Add row'), 'far above the view: not listed');
+      const far = refOf(away, 'button', 'Far below');
+      await run('window.scrollTo(0, 0)');
+      await settle();
+      const home = await snap();
+      assert.strictEqual(refOf(home, 'button', 'Add row'), add);
+      await run('window.scrollTo(0, 5000)');
+      await settle();
+      assert.strictEqual(refOf(await snap(), 'button', 'Far below'), far);
+      await run('window.scrollTo(0, 0)');
+      await settle();
+
+      // 5. Only the frame loads again: its nodes are new, the page's are not.
+      const frameLoaded = new Promise(r => session.client.once('Page.frameStoppedLoading', r));
+      await run('document.querySelector("iframe").contentWindow.location.reload()');
+      await frameLoaded;
+      await settle(400);
+      const sixth = await snap();
+      assert.strictEqual(sixth.documents[0], first.documents[0]);
+      assert.notStrictEqual(sixth.documents[1], first.documents[1], 'the frame holds a new document');
+      assert.notStrictEqual(refOf(sixth, 'button', 'Inner Button'), inner);
+      assert.ok(!(inner in sixth.lookup));
+      assert.strictEqual(refOf(sixth, 'button', 'Add row'), add);
+
+      // 6. The whole page loads again: everything is new, though it reads the same as at first.
+      assert.strictEqual(await documentStillOpen(session, sixth, add), true);
+      const loaded = new Promise(r => session.client.once('Page.loadEventFired', r));
+      await session.client.Page.reload();
+      await loaded;
+      await settle(900);
+      assert.strictEqual(await documentStillOpen(session, sixth, add), false, 'the page the ref was read from is no longer the one that is open');
+      assert.strictEqual(await documentStillOpen(session, sixth, refOf(sixth, 'button', 'Inner Button')), false);
+      const again = await snap();
+      assert.notStrictEqual(again.documents[0], first.documents[0]);
+      const before = new Set([first, second, third, fourth, fifth, away, home, sixth].flatMap(b => Object.keys(b.lookup)));
+      for (const ref of Object.keys(again.lookup)) assert.ok(!before.has(ref), `${ref} was used on the page before the reload`);
+      assert.strictEqual(await documentStillOpen(session, again, refOf(again, 'button', 'Add row')), true);
+      assert.notStrictEqual(again.briefHash, first.briefHash, 'a page loaded again counts as changed');
     });
 
     await test('the same page read twice gives the same listing', async () => {

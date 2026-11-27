@@ -40,9 +40,12 @@ export interface ComputedStyle {
 /**
  * Reference assigned at extract time. Format: `@<type><n>` where `<type>` is
  * `e` (interactive element), `t` (text node), `r` (unreadable region) or `v`
- * (discovered image resource). Stable within a single snapshot only — a new
- * extraction reassigns. (A Browser controller renumbers them so that no ref is
- * ever reused within its session.) Regex: `/^@[etrv]\d+$/`.
+ * (discovered image resource). Straight from `extract()` a ref is meaningful
+ * within its own snapshot only: the next extraction numbers from 1 again. A
+ * Browser controller gives every node a lasting ref instead: the same element
+ * has the same ref in every listing for as long as it is on the page and says
+ * the same thing, and no ref is ever given to a second element.
+ * Regex: `/^@[etrv]\d+$/`.
  */
 export type ElementRef = string;
 export type TextRef = string;
@@ -160,6 +163,14 @@ export interface FlatResult {
   /** The page's image files (`@v` refs): shown before hidden, larger before smaller. */
   visualImages: VisualImage[];
   lookup: RefLookup;
+  /**
+   * One token per document the snapshot was read from, the page first and then
+   * its same-site frames: `"<frameId>:<loaderId>"`, or `''` when the frame
+   * loaded another document while it was being read.
+   */
+  documents: string[];
+  /** For a ref whose node is inside a frame: the index of its document in `documents`. */
+  frames: Record<SnapshotRef, number>;
   stats: FlatStats;
 }
 
@@ -237,6 +248,10 @@ export interface TreeResult {
   viewport: Viewport;
   tree: TreeContainerNode | null;
   lookup: RefLookup;
+  /** As in FlatResult. */
+  documents: string[];
+  /** As in FlatResult. */
+  frames: Record<SnapshotRef, number>;
   stats: TreeStats;
 }
 

@@ -37,8 +37,9 @@ How to work:
 - The page is shown to you as a listing. Each line starts with a ref such as [@e12].
   @e is something you can click or type into, @t is text, @r is an image or other
   region the listing cannot read, and @v is an image file.
-- To act on something, pass its ref exactly as written. Refs change whenever the
-  page changes, so always use a ref from the most recent listing.
+- To act on something, pass its ref exactly as written. A ref keeps naming the
+  same thing while it is on the page; after a new page loads, use refs from the
+  newest listing.
 - Take one step at a time and look at the result before choosing the next step.
   Each result includes the new page listing.
 - If a step fails, read the error: it says what to do instead.

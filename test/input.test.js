@@ -33,12 +33,15 @@
 const assert = require('assert');
 const { execFileSync } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const http = require('http');
+const path = require('path');
 const CDP = require('chrome-remote-interface');
 
 const { isRunning, debugPortForProfile } = require('../lib/launch');
 const { connect } = require('../lib/connect');
 const { createExecutor } = require('../lib/execute');
+const { openBrowser } = require('../lib/browser');
 const { loadConfig } = require('../lib/config');
 const osExec = require('../lib/executors/os');
 
@@ -496,6 +499,55 @@ const bboxOf = (node) => {
         assert.strictEqual(back.pid, ourPid, 'the driver did not notice Chrome coming back');
       });
     }
+
+    await testAsync('refs last: two tool calls written from one page read both land, though the first changes the page', async () => {
+      // Through the whole controller, as a host uses it. The first click makes
+      // the page add a line at the top, which moves everything below it; the
+      // second call was written before that happened, from the first listing.
+      await session.client.Runtime.evaluate({ expression: `
+        window.scrollTo(0, 0);
+        document.getElementById('btn').addEventListener('click', () => {
+          const p = document.createElement('p');
+          p.textContent = 'The first click added this line.';
+          p.style.margin = '60px';
+          document.body.prepend(p);
+        }, { once: true });` });
+      await atRest('scrollY');
+      const browser = await openBrowser({
+        session, preflight: false,
+        outputDir: fs.mkdtempSync(path.join(os.tmpdir(), 'browser-agent-input-')),
+        config: { page: { allowLocalAddresses: true } },
+      });
+      try {
+        const call = (name, args) => {
+          if (!oursInFront()) throw new Error('stopped: the browser-agent Chrome is no longer the frontmost app');
+          return browser.call({ id: `call_${name}`, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+        };
+        const first = await browser.observe();
+        const refOf = (text, role, name) => {
+          const m = new RegExp(`\\[(@e\\d+)\\]\\s+${role}\\s+"${name}"`).exec(text);
+          assert.ok(m, `${role} "${name}" is not in the listing`);
+          return m[1];
+        };
+        const near = refOf(first.text, 'button', 'Near Button');
+        const field = refOf(first.text, 'textbox', 'Test field');
+        const before = (await state()).log.clicks.length;
+
+        const one = await call('click', { ref: near });
+        assert.strictEqual(one.ok, true, one.content);
+        assert.match(one.page.text, /The first click added this line\./, 'the page changed');
+        assert.strictEqual(refOf(one.page.text, 'textbox', 'Test field'), field, 'the field is still the same ref in the new listing');
+        assert.strictEqual(refOf(one.page.text, 'button', 'Near Button'), near);
+
+        const two = await call('click', { ref: field });   // the ref from the FIRST listing
+        assert.strictEqual(two.ok, true, two.content);
+        const st = await until(state, s => s.active === 'inp', cfg.settle);
+        assert.strictEqual(st.active, 'inp', 'the second click landed on the field it named, where the field is now');
+        assert.deepStrictEqual(st.log.clicks.slice(before), ['btn', 'inp'], 'two clicks: the button, then the field');
+      } finally {
+        await browser.close();
+      }
+    });
 
     await testAsync('every event the page received was real input, and none came over CDP', async () => {
       const st = await state();

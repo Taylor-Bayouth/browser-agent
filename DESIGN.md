@@ -85,13 +85,29 @@ By default the result of every page-changing action already carries the fresh pa
 
 ## Refs
 
-Every line of a listing starts with a ref — `[@e12]` interactive element, `[@t7]` text, `[@r2]` unreadable region, `[@v1]` discovered image — and tool calls name their target by ref. A ref is only meaningful against the listing it came from. Three rules keep one from being applied to a listing it did not come from:
+Every line of a listing starts with a ref — `[@e12]` interactive element, `[@t7]` text, `[@r2]` unreadable region, `[@v1]` discovered image — and tool calls name their target by ref.
 
-1. **Refs are unique for the life of the controller** (`RefSpace` in `lib/browser.js`). The extractor numbers refs from 1 in every snapshot, so `@e7` in one listing and `@e7` in the next can be different elements. The controller therefore renumbers: each snapshot that differs from the current one gets numbers that have never been issued before. A ref from an older listing is simply absent from the current one and is refused (`ref "@e7" is not on the current page…`). This is what makes batched tool calls safe — a model may send several calls at once, all written against one listing, and if the first changes the page the rest are refused rather than aimed at whatever now carries the same number. A snapshot identical to the current one (same `briefHash`) keeps its refs, so an unchanged page reads the same every time.
-2. **Acting without re-reading expires refs.** If the page was acted on and *not* read again (`pageInResults` off), every ref-taking action is refused until `observe()` or `read_page`. Ref-less actions (`press`, `scroll`, `navigate`, `back`, `wait`) and ref-less reads still run, so "type into the field, then press Enter" works as two calls against one listing. Refs are marked expired *before* the input goes out, so a driver failure part-way through an action leaves them expired too.
-3. **No ref before a listing.** A ref is refused until this controller has handed a listing to the host. Numbering starts again at 1 for every new controller, so a conversation should not be carried from one controller to the next without reading the page again.
+**A ref stays with its element.** The extractor numbers refs from 1 in every snapshot, so on its own `@e7` in one listing and `@e7` in the next can be different elements. The controller (`RefSpace` in `lib/browser.js`) gives each node a ref by what it is instead:
 
-**What the rules do not cover.** They are about which listing a ref belongs to, as far as the controller has read. They cannot see the page changing by itself between the read and the action — a redirect, a navigation that lands a moment after the listing was taken. At click time the executor resolves the ref against the live page: when the node is gone, or no part of it is on the visible page, the action fails with an error the model is told about. The coordinates recorded in the snapshot are never used in its place.
+- *which node it is* — the document it is in, plus Chrome's number for the node. Chrome's node numbers are only unique within a page as loaded (a new page can run in a new process and start counting again), so the document is part of the identity: every snapshot carries a token for each of its documents, `<frameId>:<loaderId>`, read from `Page.getFrameTree`. The frames are asked before and after the read, and a document only gets a token if its frame gave the same answer both times;
+- *what it says it is* — its role and its name (for text, the text).
+
+The first time a node is seen it gets the next unused number. In every later snapshot where it is the same node with the same role and name, it gets the same ref. So:
+
+- An element keeps its ref while the page changes around it, and when it scrolls out of the listing and back. A model can use a ref it read several steps ago, and several tool calls written against one listing all land on what they named.
+- A node that comes to say something else gets a new ref. Pages reuse nodes — a list redrawn with other rows, a "Follow" button that becomes "Unfollow" — and a ref must never carry over to a different thing.
+- A number is never given to a second thing. A ref whose element is gone or has changed is absent from the current snapshot and is refused (`ref "@e7" is not on the current page…`).
+- A new page is a new document, so everything on it gets new refs, even where Chrome reuses the node numbers. A frame that loads again gets new refs for what is inside it; the page around it keeps its own.
+- A snapshot that cannot say which document a node is in (a token of `''`: the document changed during the read, or the session is a hand-made one) gets the blunter treatment for those nodes: they are new whenever the snapshot differs at all from the last such snapshot.
+
+Four rules keep a ref from being applied to anything but the element it named:
+
+1. **A ref is its element's, and nobody else's** — the above.
+2. **The page it was read from must still be the page that is open.** Just before a ref-taking action, the controller asks Chrome which documents are loaded (`documentStillOpen`). If the document the ref's node is in is no longer among them — a redirect, a timed reload, anything since the read — the call is refused and the refs are expired: a node number from the old page could name anything on the new one.
+3. **Acting without re-reading expires refs.** If the page was acted on and *not* read again (`pageInResults` off), every ref-taking action is refused until `observe()` or `read_page`. Ref-less actions (`press`, `scroll`, `navigate`, `back`, `wait`) and ref-less reads still run, so "type into the field, then press Enter" works as two calls against one listing. Refs are marked expired *before* the input goes out, so a driver failure part-way through an action leaves them expired too.
+4. **No ref before a listing.** A ref is refused until this controller has handed a listing to the host. Numbering starts again at 1 for every new controller, so a conversation should not be carried from one controller to the next without reading the page again.
+
+**What is left.** A page can still change in the moment between that check and the click. At click time the executor resolves the ref against the live page: when the node is gone, or no part of it is on the visible page, the action fails with an error the model is told about. The coordinates recorded in the snapshot are never used in its place.
 
 ---
 
@@ -167,7 +183,7 @@ URL: https://example.com/page
 Title: Page title
 Viewport: 1280x800, scrolled 0/5200px (0%, at top, more below)
 
-Refs (valid only until your next action):
+Refs (a ref keeps naming the same thing while it is on the page):
 [@t1]  heading     "Sign in"
 [@t2]  label       "Email"
 [@e1]  textbox     "Email"
@@ -484,7 +500,7 @@ The driver is built from the source in the checkout whenever a compiler is prese
 ## Glossary
 
 - **Brief** — one snapshot of the page, emitted by `extract.js`: elements, text, regions, discovered images, lookup, viewport.
-- **Ref** — a short string naming a node in a listing: `@e<n>`, `@t<n>`, `@r<n>`, `@v<n>`. Unique for the session once it has passed through the controller.
+- **Ref** — a short string naming a node in a listing: `@e<n>`, `@t<n>`, `@r<n>`, `@v<n>`. Once it has passed through the controller it belongs to one element for as long as that element is on the page, and is never given to another.
 - **Page listing** — the deterministic text rendering of a Brief that a model reads. No `lookup`.
 - **Action** — one parsed tool call: a verb, an optional ref, and args.
 - **Observation** — the outcome of one executed Action.

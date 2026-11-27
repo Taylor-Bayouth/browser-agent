@@ -155,6 +155,7 @@ function makeFakeSession(briefQueue) {
     scrollX: 0, scrollY: 0, width: 1000, height: 800, zoom: 1,
     contentWidth: 1000, contentHeight: 4000,
     gone: new Set(), fixed: new Set(),
+    loader: 'L1',            // which load of the page this is (see documentStillOpen in lib/browser.js)
   };
   const boxOf = (id) => {
     if (page.gone.has(id) || !NODE_BOXES.has(id)) throw new Error('No node with given id found');
@@ -200,6 +201,8 @@ function makeFakeSession(briefQueue) {
         cssVisualViewport: { pageX: page.scrollX, pageY: page.scrollY, clientWidth: page.width, clientHeight: page.height, scale: 1, zoom: page.zoom },
         cssContentSize: { width: page.contentWidth, height: page.contentHeight },
       }),
+      // The one frame, and which document it holds now.
+      getFrameTree: async () => { calls.push(['getFrameTree']); return { frameTree: { frame: { id: 'F', loaderId: page.loader } } }; },
     },
     Target: { getTargets: async () => ({ targetInfos: [{ targetId: 'T1', type: 'page' }] }) },
     Browser: {
@@ -2351,7 +2354,7 @@ async function observeSuite() {
 
   await test('renderPage: a header and the ref listing, ready for a model', () => {
     const view = renderPage({ ...makeBrief(), viewport: { width: 1000, height: 800, scrollX: 0, scrollY: 0, contentHeight: 4000 } }, {});
-    assert.match(view.text, /^URL: http:\/\/example\.test\/\nTitle: Example\nViewport: 1000x800, scrolled 0\/4000px \(0%, at top, more below\)\n\nRefs \(valid only until your next action\):\n/);
+    assert.match(view.text, /^URL: http:\/\/example\.test\/\nTitle: Example\nViewport: 1000x800, scrolled 0\/4000px \(0%, at top, more below\)\n\nRefs \(a ref keeps naming the same thing while it is on the page\):\n/);
     assert.ok(view.text.includes('[@e1]') && view.text.includes('[@t1]'));
     assert.strictEqual(view.listing.split('\n').length, 2);
     assert.strictEqual(view.url, 'http://example.test/');
@@ -2489,6 +2492,158 @@ async function browserSuite() {
     })));
     assert.deepStrictEqual(Object.keys(withRegion.lookup), ['@e4', '@t4', '@r1', '@v1']);
     assert.strictEqual(withRegion.regions[0].ref, '@r1');
+  });
+
+  // ── Refs that stay with their element ──────────────────────────────────────
+  // Snapshots that say which document each node is in (as the real reader's do).
+  const onDocument = (token, overrides = {}) => makeBrief({ documents: [token], ...overrides });
+  const withHash = (b) => { b.briefHash = computeBriefHash(b); return b; };
+  const searchPage = (token, overrides = {}) => onDocument(token, {
+    elements: [
+      { ref: '@e1', role: 'textbox', name: 'Search', bbox: [100, 200, 300, 40] },
+      { ref: '@e2', role: 'button', name: 'Go', bbox: [420, 200, 60, 40] },
+    ],
+    lookup: { '@e1': 111, '@e2': 112, '@t1': 222 },
+    ...overrides,
+  });
+  // The same page once results have appeared above the (unchanged) search box.
+  const searchPageWithResults = (token) => searchPage(token, {
+    elements: [
+      { ref: '@e1', role: 'link', name: 'First result', bbox: [100, 300, 200, 20] },
+      { ref: '@e2', role: 'textbox', name: 'Search', bbox: [100, 200, 300, 40] },
+      { ref: '@e3', role: 'button', name: 'Go', bbox: [420, 200, 60, 40] },
+    ],
+    lookup: { '@e1': 333, '@e2': 111, '@e3': 112, '@t1': 222 },
+  });
+
+  await test('RefSpace: the same node keeps its ref while the page changes around it', () => {
+    const refs = new RefSpace();
+    const first = refs.apply(withHash(searchPage('F:L1')));
+    assert.deepStrictEqual(first.lookup, { '@e1': 111, '@e2': 112, '@t1': 222 });
+    const second = refs.apply(withHash(searchPageWithResults('F:L1')));
+    assert.deepStrictEqual(second.elements.map(e => [e.ref, e.name]), [['@e3', 'First result'], ['@e1', 'Search'], ['@e2', 'Go']],
+      'the new link gets a number never used before; the box and the button keep theirs');
+    assert.deepStrictEqual(second.lookup, { '@e3': 333, '@e1': 111, '@e2': 112, '@t1': 222 }, 'the table follows the refs');
+    // Something that leaves the listing and comes back (scrolled away and back) is still itself.
+    refs.apply(withHash(onDocument('F:L1', { elements: [], lookup: { '@t1': 222 } })));
+    const back = refs.apply(withHash(searchPage('F:L1')));
+    assert.deepStrictEqual(back.lookup, { '@e1': 111, '@e2': 112, '@t1': 222 });
+  });
+
+  await test('RefSpace: a node that comes to say something else gets a new ref', () => {
+    const refs = new RefSpace();
+    const follow = (name) => withHash(onDocument('F:L1', {
+      elements: [{ ref: '@e1', role: 'button', name, bbox: [0, 0, 80, 30] }], text: [], lookup: { '@e1': 111 },
+    }));
+    assert.strictEqual(refs.apply(follow('Follow')).elements[0].ref, '@e1');
+    assert.strictEqual(refs.apply(follow('Unfollow')).elements[0].ref, '@e2', 'the same node, saying something else, is a different thing to a model');
+    assert.strictEqual(refs.apply(follow('Follow')).elements[0].ref, '@e3', 'and an old number never comes back');
+    // What is typed into a field is its value, not its name: the field stays itself.
+    const field = (value) => withHash(onDocument('F:L1', {
+      elements: [{ ref: '@e1', role: 'textbox', name: 'Email', value, bbox: [0, 0, 80, 30] }], text: [], lookup: { '@e1': 500 },
+    }));
+    assert.strictEqual(refs.apply(field('')).elements[0].ref, refs.apply(field('me@example.test')).elements[0].ref);
+  });
+
+  await test('RefSpace: another page gets new refs, even where the browser reuses node numbers', () => {
+    const refs = new RefSpace();
+    assert.deepStrictEqual(Object.keys(refs.apply(withHash(onDocument('F:L1'))).lookup), ['@e1', '@t1']);
+    // A new page in a new process: the very same node numbers, a different document.
+    const next = refs.apply(withHash(onDocument('F:L2')));
+    assert.deepStrictEqual(next.lookup, { '@e2': 111, '@t2': 222 });
+    // Going back to the first document: it was forgotten, so its nodes are new again.
+    assert.deepStrictEqual(Object.keys(refs.apply(withHash(onDocument('F:L1'))).lookup), ['@e3', '@t3']);
+  });
+
+  await test('RefSpace: what is inside a frame follows the frame\'s document, not the page\'s', () => {
+    const refs = new RefSpace();
+    const page = (frameToken) => withHash(makeBrief({
+      documents: ['F:L1', frameToken],
+      elements: [
+        { ref: '@e1', role: 'textbox', name: 'Search', bbox: [100, 200, 300, 40] },
+        { ref: '@e2', role: 'button', name: 'Pay now', bbox: [100, 400, 80, 24] },
+      ],
+      lookup: { '@e1': 111, '@e2': 7, '@t1': 222 },
+      frames: { '@e2': 1 },
+    }));
+    const first = refs.apply(page('G:M1'));
+    assert.deepStrictEqual(first.frames, { '@e2': 1 });
+    const reloaded = refs.apply(page('G:M2'));   // only the frame loaded again
+    assert.deepStrictEqual(reloaded.lookup, { '@e1': 111, '@e3': 7, '@t1': 222 }, 'the page keeps its refs; the frame\'s button is new');
+    assert.deepStrictEqual(reloaded.frames, { '@e3': 1 }, 'and the frame table is re-keyed with it');
+    // A frame that could not say which document it holds: its nodes are new whenever anything differs.
+    const unsure = refs.apply(page(''));
+    assert.deepStrictEqual(unsure.lookup, { '@e1': 111, '@e4': 7, '@t1': 222 });
+  });
+
+  await test('RefSpace: an image file keeps its ref by its address, for as long as the page is open', () => {
+    const refs = new RefSpace();
+    const images = (token, urls) => withHash(onDocument(token, {
+      visualImages: urls.map((url, i) => ({ ref: `@v${i + 1}`, role: 'image', url })),
+      lookup: { '@e1': 111, '@t1': 222, ...Object.fromEntries(urls.map((url, i) => [`@v${i + 1}`, url])) },
+    }));
+    const a = refs.apply(images('F:L1', ['https://cdn.test/a.png', 'https://cdn.test/b.png']));
+    assert.deepStrictEqual([a.lookup['@v1'], a.lookup['@v2']], ['https://cdn.test/a.png', 'https://cdn.test/b.png']);
+    const b = refs.apply(images('F:L1', ['https://cdn.test/b.png', 'https://cdn.test/c.png']));   // reordered, one new
+    assert.deepStrictEqual(b.lookup['@v2'], 'https://cdn.test/b.png');
+    assert.deepStrictEqual(b.lookup['@v3'], 'https://cdn.test/c.png');
+    assert.ok(!('@v1' in b.lookup));
+    const next = refs.apply(images('F:L2', ['https://cdn.test/b.png']));
+    assert.deepStrictEqual(next.lookup['@v4'], 'https://cdn.test/b.png', 'on another page the same file is listed anew');
+  });
+
+  await test('RefSpace: the table holds only the open documents, one entry per node', () => {
+    const refs = new RefSpace();
+    for (let i = 0; i < 50; i++) refs.apply(withHash(onDocument(`F:L${i}`)));
+    assert.strictEqual(refs._refs.size, 2, 'fifty pages later it remembers the two nodes of the page that is open');
+    const ticking = (name) => withHash(onDocument('F:L49', { elements: [], text: [{ ref: '@t1', role: 'StaticText', name, bbox: [0, 0, 80, 20] }], lookup: { '@t1': 222 } }));
+    for (let i = 0; i < 50; i++) refs.apply(ticking(`12:00:${i}`));
+    assert.ok(refs._refs.size <= 2, 'and a clock that ticks fifty times is still one entry');
+  });
+
+  await test('two calls written against one listing both run when what the second one names is still there', async () => {
+    const { browser, session, driver } = await openTestBrowser([() => searchPage('F:L1'), () => searchPageWithResults('F:L1')]);
+    const first = await browser.observe();
+    assert.match(first.text, /\[@e1\]\s+textbox\s+"Search"/);
+    assert.match(first.text, /\[@e2\]\s+button\s+"Go"/);
+    // Composed together, before either result was seen: press Go, then click the box again.
+    const went = await browser.call(toolCall('click', { ref: '@e2' }));
+    assert.strictEqual(went.ok, true, went.content);
+    assert.match(went.page.text, /\[@e3\]\s+link\s+"First result"/, 'the page changed: a result appeared');
+    assert.match(went.page.text, /\[@e1\]\s+textbox\s+"Search"/, 'and the box is still @e1');
+    const again = await browser.call(toolCall('click', { ref: '@e1' }));
+    assert.strictEqual(again.ok, true, again.content);
+    const clicks = sent(driver, 'click');
+    assert.strictEqual(clicks.length, 2);
+    // The second click landed on the search box (node 111), not on whatever is first in the new listing.
+    const box = NODE_BOXES.get(111);
+    assert.ok(clicks[1].x >= box[0] && clicks[1].x <= box[0] + box[2] && clicks[1].y >= box[1] && clicks[1].y <= box[1] + box[3],
+      `clicked at ${clicks[1].x},${clicks[1].y}, outside the search box`);
+    assert.ok(session.calls.some(c => c[0] === 'getFrameTree'), 'each ref was checked against the page that is open');
+    await browser.close();
+  });
+
+  await test('a ref is refused when the browser has loaded another page since it was read', async () => {
+    const { browser, session, driver } = await openTestBrowser([() => onDocument('F:L1'), () => onDocument('F:L2')]);
+    await browser.observe();
+    session.page.loader = 'L2';   // a redirect, a timed reload: nothing the controller did
+    for (const call of [toolCall('click', { ref: '@e1' }), toolCall('take_screenshot', { ref: '@e1' }), toolCall('read_text', { ref: '@t1' })]) {
+      const refused = await browser.call(call);
+      assert.strictEqual(refused.ok, false);
+      assert.match(refused.content, /no longer open|has expired/, refused.content);
+    }
+    assert.strictEqual(driver.ops.length, 0, 'nothing was clicked: node 111 on the new page may be anything');
+    // Reading the page gives refs for the page that is open; the old number is not among them.
+    const fresh = await browser.call(toolCall('read_page'));
+    assert.match(fresh.page.text, /\[@e2\]\s+textbox\s+"Search"/);
+    assert.strictEqual((await browser.call(toolCall('click', { ref: '@e1' }))).ok, false);
+    assert.strictEqual((await browser.call(toolCall('click', { ref: '@e2' }))).ok, true);
+    await browser.close();
+  });
+
+  await test('a page that was loaded again counts as changed, even when it reads the same', () => {
+    assert.notStrictEqual(computeBriefHash(onDocument('F:L1')), computeBriefHash(onDocument('F:L2')));
+    assert.strictEqual(computeBriefHash(onDocument('F:L1')), computeBriefHash(onDocument('F:L1')));
   });
 
   await test('with pageInResults off: results are short, and refs expire until the page is read again', async () => {

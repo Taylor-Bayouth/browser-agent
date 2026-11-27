@@ -32,7 +32,7 @@ URL: https://github.com/trending/javascript
 Title: Trending JavaScript repositories
 Viewport: 1280x800, scrolled 0/5200px (0%, at top, more below)
 
-Refs (valid only until your next action):
+Refs (a ref keeps naming the same thing while it is on the page):
 [@t7]   heading     "Trending JavaScript repositories"
 [@e14]  link        "facebook / react"
 [@t18]  StaticText  "The library for web and native user interfaces."
@@ -41,6 +41,10 @@ Refs (valid only until your next action):
 ```
 
 Then it acts on refs. Click `@e14`. Read `@r2`. Save the PDF.
+
+A ref stays with its element: the link that is `@e14` now is `@e14` in every
+later listing, for as long as it is on the page and says the same thing. A new
+page gets new refs, and a number is never used twice.
 
 The listing says what a control is and what state it is in — a ticked box, a
 pressed toggle, what a closed dropdown offers, which field takes several lines —
