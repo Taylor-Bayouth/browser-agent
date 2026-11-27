@@ -54,7 +54,8 @@ export type SnapshotRef = ElementRef | TextRef | RegionRef;
 
 /**
  * Maps each `ref` to what it names: a CDP `backendNodeId` for `@e`/`@t`/`@r`,
- * and the image's URL for `@v`.
+ * and the image's URL for `@v` (the page's image files: listed by get_files,
+ * not by the page listing).
  */
 export type RefLookup = Record<SnapshotRef, number | string>;
 

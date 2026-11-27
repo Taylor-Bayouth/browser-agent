@@ -948,14 +948,14 @@ async function validateSuite() {
     assert.strictEqual(ok.length, 1, 'no ref is valid — full-viewport capture');
   });
 
-  await test('save_file accepts a url, or an image ref (@v / @r)', () => {
-    const lookup = { '@e1': 111, '@r1': 333, '@v1': 'https://cdn.test/cat.jpg' };
-    for (const ref of ['@r1', '@v1']) {
+  await test('save_file accepts a url, or an image ref (@v / @r, or an image listed as text, @t)', () => {
+    const lookup = { '@e1': 111, '@r1': 333, '@t1': 444, '@v1': 'https://cdn.test/cat.jpg' };
+    for (const ref of ['@r1', '@v1', '@t1']) {
       const { ok, errors } = validate([action('save_file', { ref })], lookup, registry);
       assert.strictEqual(ok.length, 1, `${ref} accepted: ${JSON.stringify(errors)}`);
     }
     assert.strictEqual(validate([action('save_file', { args: { url: 'https://x.test/a.pdf' } })], lookup, registry).ok.length, 1);
-    assert.match(validate([action('save_file', { ref: '@e1' })], lookup, registry).errors[0].error, /requires ref type @v or @r/);
+    assert.match(validate([action('save_file', { ref: '@e1' })], lookup, registry).errors[0].error, /requires ref type @v or @r or @t/);
   });
 
   await test('take_screenshot: a present-but-unknown ref is rejected', () => {
@@ -2243,6 +2243,36 @@ async function addressSuite() {
     assert.strictEqual(obs.status, 'ok', obs.error);
   });
 
+  await test('navigate takes a path from the listing, and goes to it on the site of the page it was read from', async () => {
+    const { browser, session } = await openTestBrowser([makeBrief, resultsBrief]);
+    await browser.observe();   // on http://example.test/
+    const went = await browser.call(toolCall('navigate', { url: '/results?q=fox#top' }));
+    assert.strictEqual(went.ok, true, went.content);
+    assert.deepStrictEqual(session.calls.filter(c => c[0] === 'navigate').map(c => c[1]), ['http://example.test/results?q=fox#top']);
+    assert.match(went.summary, /^ok: loaded http:\/\/example\.test\/results\?q=fox/);
+    await browser.close();
+
+    // A page with no web address of its own has no site for a path to be on.
+    const blank = await openTestBrowser([() => makeBrief({ url: 'about:blank' })]);
+    await blank.browser.observe();
+    const refused = await blank.browser.call(toolCall('navigate', { url: '/results' }));
+    assert.strictEqual(refused.ok, false);
+    assert.match(refused.content, /"\/results" is a path on the current site, but the page on screen has no web address to start from/);
+    assert.ok(!blank.session.calls.some(c => c[0] === 'navigate'), 'nothing was loaded');
+    await blank.browser.close();
+  });
+
+  await test('a path is judged by where it leads: on a local page, it leads to a local address', async () => {
+    const local = () => makeBrief({ url: 'http://192.168.1.1/admin' });
+    const { browser, session } = await openTestBrowser([local], { config: { page: { allowLocalAddresses: false } } });
+    await browser.observe();
+    const refused = await browser.call(toolCall('navigate', { url: '/backups' }));
+    assert.strictEqual(refused.ok, false);
+    assert.match(refused.content, /refusing to open http:\/\/192\.168\.1\.1\/backups/);
+    assert.ok(!session.calls.some(c => c[0] === 'navigate'), 'nothing was loaded');
+    await browser.close();
+  });
+
   await test('a local page reached by a link is not shown to the model, and its refs cannot be used', async () => {
     // The click lands on a local service's page.
     const landed = () => resultsBrief({ url: 'http://127.0.0.1:11434/', title: 'Local model server' });
@@ -2945,6 +2975,56 @@ async function browserSuite() {
     const none = await browser.call(toolCall('save_file', {}));
     assert.strictEqual(none.ok, false);
     assert.match(none.content, /save_file requires a url/);
+    await browser.close();
+  });
+
+  await test('get_files lists the image files the page uses, which the page listing leaves out', async () => {
+    const withImages = () => makeBrief({
+      visualImages: [
+        { ref: '@v1', role: 'image', url: 'http://example.test/img/hero.jpg', width: 800, height: 400, alt: 'Hero', visible: true },
+        { ref: '@v2', role: 'image', url: 'https://cdn.test/share.png', visible: false },
+      ],
+      lookup: { '@e1': 111, '@t1': 222, '@v1': 'http://example.test/img/hero.jpg', '@v2': 'https://cdn.test/share.png' },
+    });
+    const { browser, session } = await openTestBrowser([withImages]);
+    // A page that links to no documents.
+    Object.assign(session.client.DOM, {
+      getDocument: async () => ({ root: { nodeId: 1, documentURL: 'http://example.test/' } }),
+      querySelectorAll: async () => ({ nodeIds: [] }),
+    });
+    const page = await browser.observe();
+    assert.ok(!/\[@v/.test(page.text), 'image files are not in the page listing');
+    const files = await browser.call(toolCall('get_files'));
+    assert.strictEqual(files.ok, true, files.content);
+    assert.match(files.content, /No downloadable files found on this page\./);
+    assert.match(files.content, /Image files the page uses \(2\), most prominent first; pass a ref to save_file to save one:/);
+    assert.match(files.content, /\n\[@v1\] image 800×400 "Hero" -> \/img\/hero\.jpg\n/, 'a file on the same site is shown by its path');
+    assert.match(files.content, /\n\[@v2\] image \(not visibly rendered\) -> https:\/\/cdn\.test\/share\.png$/);
+    await browser.close();
+  });
+
+  await test('save_file takes the ref of an image listed by its description, and saves the file it shows', async () => {
+    const png = `data:image/png;base64,${Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').toString('base64')}`;
+    const withPhoto = () => {
+      const brief = makeBrief({
+        text: [
+          { ref: '@t1', role: 'heading', name: 'Welcome', bbox: [100, 50, 300, 30] },
+          { ref: '@t2', role: 'image', name: 'Team photo', bbox: [100, 300, 300, 150] },
+        ],
+        lookup: { '@e1': 111, '@t1': 222, '@t2': 223 },
+      });
+      setHiddenSourceUrl(brief.text[1], png);   // as the reader does for an <img> that has a file
+      return brief;
+    };
+    const { browser } = await openTestBrowser([withPhoto], { outputDir: scratchDir() });
+    const page = await browser.observe();
+    assert.match(page.text, /\[@t2\] image "Team photo"/);
+    const saved = await browser.call(toolCall('save_file', { ref: '@t2' }));
+    assert.strictEqual(saved.ok, true, saved.content);
+    assert.strictEqual(saved.file.mimeType, 'image/png');
+    const text = await browser.call(toolCall('save_file', { ref: '@t1' }));
+    assert.strictEqual(text.ok, false, 'a line of text with no file behind it');
+    assert.match(text.content, /@t1 has no downloadable source; use take_screenshot @t1/);
     await browser.close();
   });
 

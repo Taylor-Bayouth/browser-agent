@@ -33,14 +33,22 @@ Title: Trending JavaScript repositories
 Viewport: 1280x800, scrolled 0/5200px (0%, at top, more below)
 
 Refs (a ref keeps naming the same thing while it is on the page):
-[@t7]   heading     "Trending JavaScript repositories"
-[@e14]  link        "facebook / react"
-[@t18]  StaticText  "The library for web and native user interfaces."
-[@t23]  StaticText  "230,000"
-[@r2]   image       640×320 — unreadable; take_screenshot @r2 to read
+[@t7] heading "Trending JavaScript repositories"
+[@e14] link "facebook / react" -> /facebook/react
+[@t18] "The library for web and native user interfaces."
+[@t23] "230,000"
+[@t24] image "React logo"
+[@r2] image 640×320 — unreadable; take_screenshot @r2 to read
 ```
 
 Then it acts on refs. Click `@e14`. Read `@r2`. Save the PDF.
+
+Every line is written as tightly as it can be without losing what the model
+needs, because the listing is read again on every step: plain text carries no
+role word, a link to the same site is shown by its path (`navigate` takes such
+a path back), and an image the page shows is listed where it is, by its
+description. The page's image *files* — their addresses, hidden images, other
+sizes — are listed by `get_files` when the model asks.
 
 A ref stays with its element: the link that is `@e14` now is `@e14` in every
 later listing, for as long as it is on the page and says the same thing. A new
@@ -206,13 +214,13 @@ Things worth knowing:
 | `type` | Clicks a field, then types into it key by key. Replaces by default; `submit` presses Enter. A line break is the Enter key, so text with line breaks needs a multi-line field. |
 | `press` | One key: Enter, Tab, Escape, Backspace, Space, arrows, Home, End, PageUp, PageDown. |
 | `scroll` | Real wheel scroll: up, down, left, right. |
-| `navigate` | Loads a URL (http and https only; local and private addresses only when allowed). |
+| `navigate` | Loads a URL, or a path on the current site as the listing shows links (http and https only; local and private addresses only when allowed). |
 | `back` | The browser Back button. |
 | `wait` | Pauses for an animation or a slow update. |
 | `read_text` | The full text of one node (listing lines are shortened). |
 | `take_screenshot` | Saves a picture of the page or of one node; offered to the host as `result.image`. |
-| `get_files` | Lists downloadable files linked on the page. |
-| `save_file` | Downloads a file, or the original of an image line, to disk. Says so when a web page came back instead of the file. |
+| `get_files` | Lists the downloadable files linked on the page, and the image files it uses (`@v` refs). |
+| `save_file` | Downloads a file, or the original of an image (an image line of the listing, or an image file from `get_files`), to disk. Says so when a web page came back instead of the file. |
 
 Screenshots and downloads are written to `output/` (or `outputDir`).
 

@@ -19,7 +19,9 @@ const path = require('path');
 
 const { performExtract, STYLE_PROPS, documentTokens } = require('../lib/extract');
 const { RefSpace, documentStillOpen } = require('../lib/browser');
-const { reduce, computeBriefHash, inReadingOrder, truncate } = require('../lib/reduce');
+const { reduce, computeBriefHash, inReadingOrder, truncate, imageFileLines } = require('../lib/reduce');
+const { shortUrl } = require('../lib/url');
+const { sourceUrlForRef } = require('../lib/savefile');
 const { collectVisualImages, srcsetUrls } = require('../lib/visual-images');
 const { buildSnapshotMaps } = require('../lib/snapshot');
 
@@ -300,8 +302,60 @@ async function offlineSuite() {
       '[@t1] heading "Welcome back"',                            // the heading keeps its role
       '[@e1] link "Home" -> https://example.test/home',
       '[@e2] button "Sign in"',
-      '[@t5] StaticText "Free delivery on every order."',       // text with nothing listed around it stays
+      '[@t5] "Free delivery on every order."',                   // text with nothing listed around it stays
     ]);
+  });
+
+  await test('a line is written tightly: one space between its parts, plain text without a role word, a link to the same site by its path', () => {
+    const brief = {
+      url: 'https://shop.example/catalog?page=2',
+      viewport: { width: 1000, height: 800, scrollX: 0, scrollY: 0 },
+      elements: [
+        { ref: '@e1', role: 'link', name: 'Kettles', url: 'https://shop.example/kettles?utm_source=mail', bbox: [10, 10, 80, 20] },
+        { ref: '@e2', role: 'link', name: 'Reviews', url: 'https://shop.example/catalog?page=2#reviews', bbox: [100, 10, 80, 20] },
+        { ref: '@e3', role: 'link', name: 'Maker', url: 'https://maker.example/about', bbox: [190, 10, 80, 20] },
+        { ref: '@e4', role: 'textbox', name: 'Email', value: 'me@example.test', required: true, bbox: [10, 40, 200, 30] },
+      ],
+      text: [
+        { ref: '@t1', role: 'StaticText', name: 'Free delivery', bbox: [10, 80, 100, 20] },
+        { ref: '@t2', role: 'heading', name: 'Our kettles', bbox: [10, 110, 100, 30] },
+      ],
+      regions: [{ ref: '@r1', role: 'canvas', bbox: [10, 150, 300, 150] }],
+      visualImages: [],
+      lookup: {},
+    };
+    assert.deepStrictEqual(reduce(brief, {}).listing.split('\n'), [
+      '[@e1] link "Kettles" -> /kettles',                         // the same site: its path, tracking dropped
+      '[@e2] link "Reviews" -> /catalog?page=2#reviews',          // a section of this very page keeps its #part
+      '[@e3] link "Maker" -> https://maker.example/about',        // another site: the whole address
+      '[@e4] textbox "Email" = "me@example.test" (required)',
+      '[@t1] "Free delivery"',                                    // plain text: no role word
+      '[@t2] heading "Our kettles"',                              // any other text says what it is
+      '[@r1] canvas 300×150 — unreadable; take_screenshot @r1 to read',
+    ]);
+  });
+
+  await test('a link to the same site is shown by its path, and the path leads back to the very link', () => {
+    const page = 'https://en.wikipedia.org/wiki/Web_browser?utm_source=feed';
+    const cases = [
+      ['https://en.wikipedia.org/wiki/Foo', '/wiki/Foo'],
+      ['https://en.wikipedia.org/w/index.php?title=X&action=edit&gclid=1', '/w/index.php?title=X&action=edit'],
+      ['https://en.wikipedia.org/wiki/Web_browser#History', '/wiki/Web_browser#History'],
+      ['https://www.wikipedia.org/', 'https://www.wikipedia.org/'],                 // another host
+      ['http://en.wikipedia.org/wiki/Foo', 'http://en.wikipedia.org/wiki/Foo'],     // another scheme
+      ['https://en.wikipedia.org:8443/x', 'https://en.wikipedia.org:8443/x'],       // another port
+      ['blob:https://en.wikipedia.org/abc', 'blob:https://en.wikipedia.org/abc'],   // not a web address
+      ['mailto:help@example.test', 'mailto:help@example.test'],
+    ];
+    for (const [url, shown] of cases) {
+      assert.strictEqual(shortUrl(url, page), shown, url);
+      if (shown.startsWith('/')) {
+        const back = new URL(url);
+        back.searchParams.delete('gclid');
+        assert.strictEqual(new URL(shown, page).href, back.href, `${shown} leads back to ${url}`);
+      }
+    }
+    assert.strictEqual(shortUrl('https://en.wikipedia.org/wiki/Foo', null), 'https://en.wikipedia.org/wiki/Foo', 'with no page address: whole');
   });
 
   await test('text inside a link that the link\'s own name does not say is kept', async () => {
@@ -309,7 +363,7 @@ async function offlineSuite() {
       { tag: 'A', role: 'link', name: 'Open profile', box: [10, 10, 200, 20], props: { focusable: true }, kids: [textIn('Taylor B.', [10, 10, 80, 20])] },
     ]);
     assert.strictEqual(lines.length, 2);
-    assert.match(lines[1], /StaticText\s+"Taylor B\."/);
+    assert.match(lines[1], /^\[@t\d+\] "Taylor B\."$/);
   });
 
   await test('text hidden by a shortened name is not lost', async () => {
@@ -507,7 +561,7 @@ async function offlineSuite() {
     ]);
     assert.deepStrictEqual(brief.elements.map(e => `${e.role}:${e.name}`), ['gridcell:14', 'gridcell:15']);
     assert.match(lines[0], /gridcell\s+"14"\s+\(selected\)/);
-    assert.match(lines[2], /StaticText\s+"16"/);
+    assert.match(lines[2], /^\[@t\d+\] "16"$/);
   });
 
   await test('a named chart or drawing is listed by its name, where it is; an unnamed one as unreadable', async () => {
@@ -522,25 +576,34 @@ async function offlineSuite() {
       '[@t1] canvas "Revenue by month"',
       '[@t2] image "Route map"',
       '[@t3] image "Seating plan"',
+      // An <img> with a description is listed the same way, where it is. (Its
+      // file is not part of the listing: get_files lists the page's image files.)
+      '[@t4] image "Team photo"',
       '[@r1] canvas 300×150 — unreadable; take_screenshot @r1 to read',
-      // The <img> is a file: it is listed with its alt text among the images.
-      '[@v1] image 300×150 "Team photo" -> https://example.test/team.jpg',
     ]);
   });
 
-  await test('a named image with no file to list is listed by its name instead of vanishing', async () => {
+  await test('a named image is listed by its name where it is, file or no file, and can be saved by its ref when it has one', async () => {
     const page = () => [
       { tag: 'IMG', attrs: { alt: 'Team photo', src: 'https://example.test/team.jpg' }, role: 'image', name: 'Team photo', box: [10, 10, 300, 150] },
       // Made by a script: its address is a blob:, which cannot be listed or saved.
       { tag: 'IMG', attrs: { alt: 'Chart drawn by a script', src: 'blob:https://example.test/1b9d6bcd' }, role: 'image', name: 'Chart drawn by a script', box: [10, 170, 300, 150] },
       { tag: 'IMG', attrs: { alt: 'Photo still loading' }, role: 'image', name: 'Photo still loading', box: [10, 330, 300, 150] },
     ];
-    const { lines } = await read(page());
+    const { brief: lean, lines } = await read(page());
     assert.deepStrictEqual(lines.map(l => l.replace(/\s+/g, ' ')), [
-      '[@t1] image "Chart drawn by a script"',
-      '[@t2] image "Photo still loading"',
-      '[@v1] image 300×150 "Team photo" -> https://example.test/team.jpg',
+      '[@t1] image "Team photo"',
+      '[@t2] image "Chart drawn by a script"',
+      '[@t3] image "Photo still loading"',
     ]);
+    // The line of an image that has a file carries the file's address, hidden:
+    // save_file can be given the line's own ref. The others have none to give.
+    assert.strictEqual(sourceUrlForRef(lean, '@t1'), 'https://example.test/team.jpg');
+    assert.strictEqual(sourceUrlForRef(lean, '@t2'), null);
+    assert.strictEqual(sourceUrlForRef(lean, '@t3'), null);
+    assert.ok(!JSON.stringify(lean.text).includes('team.jpg'), 'the address is not part of the brief\'s content');
+    // The file is still known, for get_files.
+    assert.deepStrictEqual(lean.visualImages.map(v => v.url), ['https://example.test/team.jpg']);
     // Tree format has no list of image files: every named image is there by name.
     const { brief } = await read(page(), { format: 'tree' });
     const names = [];
@@ -598,7 +661,7 @@ async function offlineSuite() {
     ], { inViewportOnly: true });
     assert.deepStrictEqual(brief.regions.map(r => [r.role, r.bbox.y]), [['image', 170], ['image', 220]]);
     assert.strictEqual(lines.filter(l => /unreadable/.test(l)).length, 2);
-    assert.strictEqual(lines.filter(l => /StaticText/.test(l)).length, 3, 'the words that are on the page are listed as words');
+    assert.strictEqual(lines.filter(l => /^\[@t\d+\] "/.test(l)).length, 3, 'the words that are on the page are listed as words');
   });
 
   // ── frames ──
@@ -621,11 +684,11 @@ async function offlineSuite() {
     assert.deepStrictEqual([pay.bbox.x, pay.bbox.y, pay.bbox.width, pay.bbox.height], [60, 172, 80, 24]);
     assert.strictEqual(typeof brief.lookup[pay.ref], 'number');
     assert.deepStrictEqual(lines.map(l => l.replace(/\s+/g, ' ').replace(/^\[@\w+\] /, '')), [
-      'StaticText "Before the frame"',
-      'StaticText "Card number"',
+      '"Before the frame"',
+      '"Card number"',
       'textbox "Card"',
       'button "Pay now"',
-      'StaticText "After the frame"',
+      '"After the frame"',
     ], 'in reading order, between what is above and below the frame; the frame is not "unreadable"');
     assert.strictEqual(brief.regions.length, 0);
     assert.strictEqual(brief.stats.framesRead, 1);
@@ -704,12 +767,12 @@ async function offlineSuite() {
       { tag: 'P', role: 'paragraph', kids: [textIn('Email', [20, 290, 200, 20])] },
     ], { inViewportOnly: true });
     assert.deepStrictEqual(bare(lines), [
-      'StaticText "Before the frame"',
-      'StaticText "Clause 1"',
-      'StaticText "Clause 2"',
-      'StaticText "Clause 3" ↓',
-      'StaticText "Full name"',
-      'StaticText "Email"',
+      '"Before the frame"',
+      '"Clause 1"',
+      '"Clause 2"',
+      '"Clause 3" ↓',
+      '"Full name"',
+      '"Email"',
     ], 'the frame\'s lines come together, where the frame is; what is far down inside it is left out');
     assert.deepStrictEqual(Object.fromEntries(brief.text.map(t => [t.name, t.inViewport])),
       { 'Before the frame': true, 'Clause 1': true, 'Clause 2': true, 'Clause 3': false, 'Full name': true, Email: true });
@@ -766,7 +829,7 @@ async function offlineSuite() {
     assert.deepStrictEqual(client.asked.filter(a => a !== 'tree:MAIN'), ['tree:WIDGET'], 'neither was asked what is in it');
     assert.deepStrictEqual(judged.sort(), ['http://router.example.test/admin', 'https://example.test/widget']);
     assert.deepStrictEqual(bare(lines), [
-      'StaticText "Public page"',
+      '"Public page"',
       `iframe 314×214 — from ${reason}, not a site on the web: its content is not shown`,
       'button "Fine"',
     ]);
@@ -897,11 +960,11 @@ async function offlineSuite() {
       ] },
     ]);
     assert.deepStrictEqual(plain(lines), [
-      'StaticText "The quick brown fox, known in"',
+      '"The quick brown fox, known in"',
       'link "Latin"',
-      'StaticText "as vulpes, is a small mammal found from the"',
+      '"as vulpes, is a small mammal found from the"',
       'link "Arctic Circle"',
-      'StaticText "to the deserts."',
+      '"to the deserts."',
     ]);
   });
 
@@ -917,11 +980,11 @@ async function offlineSuite() {
       ] },
     ]);
     assert.deepStrictEqual(plain(lines), [
-      'StaticText "To delete your account click"',
+      '"To delete your account click"',
       'link "here"',
-      'StaticText ", or to keep it and only pause billing click"',
+      '", or to keep it and only pause billing click"',
       'link "here"',
-      'StaticText "."',
+      '"."',
     ]);
   });
 
@@ -938,10 +1001,10 @@ async function offlineSuite() {
       cell([447, 173, 73, 51], [button('Buy Widget', [448, 180, 70, 36])]),
     ]);
     assert.deepStrictEqual(plain(lines), [
-      'StaticText "Widget"',
-      'StaticText "A small widget that does a great many things, see"',
+      '"Widget"',
+      '"A small widget that does a great many things, see"',
       'link "details"',
-      'StaticText "$10"',
+      '"$10"',
       'button "Buy Widget"',
     ]);
   });
@@ -956,7 +1019,7 @@ async function offlineSuite() {
         textIn('Trailing', [20, 88, 70, 18]),
       ] },
     ]);
-    assert.deepStrictEqual(plain(lines), ['StaticText "Intro"', 'StaticText "Paragraph"', 'StaticText "Trailing"']);
+    assert.deepStrictEqual(plain(lines), ['"Intro"', '"Paragraph"', '"Trailing"']);
   });
 
   await test('shortening counts whole characters: an emoji is never cut in half', () => {
@@ -1055,19 +1118,22 @@ async function offlineSuite() {
     assert.strictEqual(computeBriefHash(a.brief), computeBriefHash(b.brief));
   });
 
-  await test('the listing gives image files a share of its lines, most prominent first, and says how many are left', async () => {
+  await test('image files are not in the listing; get_files lists them, most prominent first, as many as a listing may hold', async () => {
     const kids = Array.from({ length: 100 }, (_, i) => ({ tag: 'IMG', attrs: { src: `/img/${i}.png` }, box: [0, i * 30, 20 + i, 20] }));
-    const { lines } = await read(kids, { view: { maxListingLines: 500 } });   // 4% of 500 lines = 20 image lines
-    const imageLines = lines.filter(l => l.startsWith('[@v'));
-    assert.strictEqual(imageLines.length, 20);
-    assert.match(imageLines[0], /img\/99\.png/, 'the largest first');
-    assert.strictEqual(lines[lines.length - 1], '… (80 smaller or hidden images not listed)');
+    const { brief, lines } = await read(kids, { view: { maxListingLines: 30 } });
+    assert.ok(!lines.some(l => l.startsWith('[@v')), 'no image-file lines in the page listing');
+    const files = imageFileLines(brief, { maxListingLines: 30 });
+    assert.strictEqual(files.length, 31, 'one listing\'s worth of lines, and a count of the rest');
+    assert.match(files[0], /^\[@v\d+\] image 119×20 -> https:\/\/example\.test\/img\/99\.png$/, 'the largest first');
+    assert.strictEqual(files[30], '… (70 more image files)');
+    // A file on the same site as the page is shown by its path, as links are.
+    assert.match(imageFileLines({ ...brief, url: 'https://example.test/gallery' })[0], / -> \/img\/99\.png$/);
   });
 
   await test('an embedded image is described, not printed', async () => {
     const data = `data:image/png;base64,${'A'.repeat(4000)}`;
-    const { lines } = await read([{ tag: 'IMG', attrs: { src: data, alt: 'Chart' }, box: [0, 0, 200, 100] }]);
-    assert.strictEqual(lines[0].replace(/\s+/g, ' '), '[@v1] image 200×100 "Chart" (embedded image/png, 3 KB)');
+    const { brief } = await read([{ tag: 'IMG', attrs: { src: data, alt: 'Chart' }, box: [0, 0, 200, 100] }]);
+    assert.strictEqual(imageFileLines(brief)[0], '[@v1] image 200×100 "Chart" (embedded image/png, 3 KB)');
   });
 
   // ── file links ──
@@ -1204,26 +1270,28 @@ async function browserSuite() {
       assert.strictEqual(brief.elements.find(e => e.name === 'Country').nativeChoices, true, 'a <select>: the browser draws its menu');
       assert.match(line(lines, /gridcell "14"/), /\(selected\)$/);
       assert.ok(line(lines, /gridcell "15"/));
-      assert.ok(line(lines, /StaticText "16"/), 'a cell that cannot take focus is plain text');
+      assert.ok(line(lines, /^\[@t\d+\] "16"$/), 'a cell that cannot take focus is plain text');
     });
 
     await test('graphics: named ones by name, unnamed ones as unreadable; video and PDF reported', async () => {
-      const { lines } = await readNow();
+      const { brief, lines } = await readNow();
       assert.ok(line(lines, /canvas "Revenue chart"/));
       assert.ok(line(lines, /image "Logo mark"/));
       assert.ok(line(lines, /image "Div picture"/));
       assert.ok(line(lines, /\[@r\d+\] canvas 100×50 — unreadable/));
       assert.ok(line(lines, /\[@r\d+\] video 120×60 — unreadable/));
       assert.ok(line(lines, /\[@r\d+\] embedded 120×60 application\/pdf — unreadable; take_screenshot @r\d+ to read, save_file @r\d+ to download/));
-      assert.ok(line(lines, /\[@v\d+\] image 40×40 "Alt photo" \(embedded image\/svg\+xml, \d+ bytes\)/));
+      assert.ok(line(lines, /^\[@t\d+\] image "Alt photo"$/), 'an image with a description is listed by it, where it is');
+      assert.ok(!lines.some(l => l.startsWith('[@v')), 'image files are not part of the listing');
+      assert.ok(line(imageFileLines(brief), /\[@v\d+\] image 40×40 "Alt photo" \(embedded image\/svg\+xml, \d+ bytes\)/), 'get_files lists its file');
       assert.ok(!lines.some(l => l.includes('w3.org')), 'no XML namespace listed as an image');
     });
 
     await test('frames: content inside a same-site frame, and a frame inside it, is read in place', async () => {
       const { brief, lines } = await readNow();
       const at = (re) => lines.findIndex(l => re.test(l));
-      assert.ok(at(/StaticText "Before frame"/) < at(/StaticText "Inner text"/), 'after what is above the frame');
-      assert.ok(at(/button "Inner Button"/) < at(/StaticText "After frame"/), 'before what is below it');
+      assert.ok(at(/\] "Before frame"/) < at(/\] "Inner text"/), 'after what is above the frame');
+      assert.ok(at(/button "Inner Button"/) < at(/\] "After frame"/), 'before what is below it');
       assert.ok(at(/button "Nested Button"/) > 0);
       assert.ok(!lines.some(l => /iframe .*unreadable/.test(l)), 'a frame that was read is not reported as unreadable');
       assert.strictEqual(brief.stats.framesRead >= 2, true);
@@ -1362,15 +1430,15 @@ async function browserSuite() {
       const { lines } = await readNow();
       const at = (re) => lines.findIndex(l => re.test(l));
       const inOrder = (...res) => res.map(at).every((n, i, all) => n >= 0 && (i === 0 || n > all[i - 1]));
-      assert.ok(inOrder(/StaticText "The quick brown fox, known in"/, /link "Latin"/, /StaticText "as vulpes, is a small/, /link "Arctic Circle"/, /StaticText "to the deserts/),
+      assert.ok(inOrder(/\] "The quick brown fox, known in"/, /link "Latin"/, /\] "as vulpes, is a small/, /link "Arctic Circle"/, /\] "to the deserts/),
         `the sentence reads in order:\n${lines.join('\n')}`);
-      assert.ok(inOrder(/StaticText "Widget"/, /StaticText "A small widget/, /StaticText "\$10"/, /button "Buy Widget"/),
+      assert.ok(inOrder(/\] "Widget"/, /\] "A small widget/, /\] "\$10"/, /button "Buy Widget"/),
         `the table row reads across:\n${lines.join('\n')}`);
     });
 
     await test('on a real page: text with a background icon is text, and a secret does not show in the heading it is in', async () => {
       const { brief, lines } = await readNow();
-      assert.ok(line(lines, /StaticText "First benefit of the plan"/));
+      assert.ok(line(lines, /\] "First benefit of the plan"/));
       assert.ok(!lines.some(l => /unreadable/.test(l)), `nothing is reported as an unreadable image:\n${lines.join('\n')}`);
       assert.ok(line(lines, /heading "Wi-Fi key ••••••"/), lines.join('\n'));
       assert.ok(!JSON.stringify(brief).includes('hdsecretK1'));

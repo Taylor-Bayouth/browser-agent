@@ -35,8 +35,10 @@ const SYSTEM = `You operate a real Chrome browser for the user, using the tools 
 
 How to work:
 - The page is shown to you as a listing. Each line starts with a ref such as [@e12].
-  @e is something you can click or type into, @t is text, @r is an image or other
-  region the listing cannot read, and @v is an image file.
+  @e is something you can click or type into, @t is text (an image is listed as
+  text too, by its description), and @r is an image or other region the listing
+  cannot read. A link to the same site is shown by its path (-> /about), and
+  navigate accepts such a path. get_files lists the page's files and image files.
 - To act on something, pass its ref exactly as written. A ref keeps naming the
   same thing while it is on the page; after a new page loads, use refs from the
   newest listing.
