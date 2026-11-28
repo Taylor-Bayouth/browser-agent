@@ -4359,6 +4359,98 @@ async function guardSuite() {
     assert.strictEqual(sent(r.driver, 'type')[0].text, 'first\nsecond');
   });
 
+  // What Chrome says about the keyboard focus, as its accessibility tree says
+  // it (lib/executors/os.js, "Where the keyboard is"). `inField` answers "is it
+  // in the field, or inside it?" each time that is asked, in order, the last
+  // answer repeating; `elsewhere` is the other node that holds it, if one does.
+  // A session without this cannot say, as in the tests above.
+  function sessionWhereTheKeyboardIs({ inField, elsewhere = null, brief } = {}) {
+    const session = makeFakeSession([placeNodes(brief || makeBrief())]);
+    const focused = { name: 'focused', value: { type: 'booleanOrUndefined', value: true } };
+    let asked = 0;
+    session.focusQuestions = [];
+    session.client.Accessibility = {
+      queryAXTree: async ({ backendNodeId }) => {
+        session.focusQuestions.push(backendNodeId);
+        const answer = inField[Math.min(asked++, inField.length - 1)];
+        if (answer === 'unknown') throw new Error('No node with given id found');
+        return { nodes: [{ role: { value: 'textbox' }, properties: answer ? [focused] : [] }] };
+      },
+      getFullAXTree: async () => ({
+        nodes: [
+          { role: { value: 'RootWebArea' }, name: { value: 'Example' }, properties: [focused] },   // a document always says so
+          ...(elsewhere ? [{ ...elsewhere, properties: [focused, ...(elsewhere.properties || [])] }] : []),
+        ],
+      }),
+    };
+    return session;
+  }
+  const editable = { name: 'editable', value: { type: 'token', value: 'plaintext' } };
+  const opNames = (driver) => driver.ops.map(o => (o.op === 'key' ? `key ${[...(o.modifiers || []), o.key].join('+')}` : o.op));
+
+  await test('type asks where the keyboard is: in the field, it selects what is there and types', async () => {
+    const session = sessionWhereTheKeyboardIs({ inField: [true] });
+    const r = await run(action('type', { ref: '@e1', args: { text: 'hi' } }), { session });
+    assert.strictEqual(r.obs.status, 'ok', r.obs.error);
+    assert.deepStrictEqual(opNames(r.driver), ['move', 'click', 'key cmd+a', 'type']);
+    assert.deepStrictEqual(session.focusQuestions, [111, 111], 'asked about the field itself, after the click and after Select All');
+  });
+
+  await test('type: a page that moves the keyboard out of an empty field on Select All gets a second click, then the text', async () => {
+    // Gmail's To field: Select All selects the recipient chips and takes the keyboard out of the box.
+    const session = sessionWhereTheKeyboardIs({ inField: [true, false, true], elsewhere: { role: { value: 'listbox' }, name: { value: 'Recipients' } } });
+    const r = await run(action('type', { ref: '@e1', args: { text: 'someone@example.test' } }), { session });
+    assert.strictEqual(r.obs.status, 'ok', r.obs.error);
+    assert.deepStrictEqual(opNames(r.driver), ['move', 'click', 'key cmd+a', 'move', 'click', 'type'], 'no second Select All');
+    assert.strictEqual(sent(r.driver, 'type')[0].text, 'someone@example.test');
+  });
+
+  await test('type: when Select All moves the keyboard out of a field that holds text, nothing is typed and the answer says why', async () => {
+    const brief = makeBrief({ elements: [{ ref: '@e1', role: 'combobox', name: 'To', value: 'old text', bbox: [100, 200, 300, 40] }] });
+    const session = sessionWhereTheKeyboardIs({ inField: [true, false], brief });
+    const r = await run(action('type', { ref: '@e1', args: { text: 'new' } }), { session, brief });
+    assert.strictEqual(r.obs.status, 'error');
+    assert.match(r.obs.error, /nothing was typed: @e1 holds text.*Select All moves the keyboard cursor out of the field.*clear:false/);
+    assert.strictEqual(sent(r.driver, 'type').length, 0);
+  });
+
+  await test('type: when the click leaves the keyboard nowhere, or on something that takes no text, nothing is typed', async () => {
+    let session = sessionWhereTheKeyboardIs({ inField: [false] });
+    let r = await run(action('type', { ref: '@e1', args: { text: 'hello' } }), { session });
+    assert.strictEqual(r.obs.status, 'error');
+    assert.match(r.obs.error, /nothing was typed: clicking @e1 did not put the keyboard cursor in it \(nothing on the page has it\)/);
+    assert.deepStrictEqual(opNames(r.driver), ['move', 'click'], 'no Select All and no letters went to the page');
+
+    session = sessionWhereTheKeyboardIs({ inField: [false], elsewhere: { role: { value: 'button' }, name: { value: 'Archive' } } });
+    r = await run(action('type', { ref: '@e1', args: { text: 'hello' } }), { session });
+    assert.strictEqual(r.obs.status, 'error');
+    assert.match(r.obs.error, /the cursor is on button "Archive"/);
+    assert.deepStrictEqual(opNames(r.driver), ['move', 'click']);
+  });
+
+  await test('type: when the click sends the keyboard to another field that takes text, the text is typed there, with no Select All', async () => {
+    // A search box that opens a larger one over the page; an editor that draws its own page.
+    const session = sessionWhereTheKeyboardIs({ inField: [false], elsewhere: { role: { value: 'searchbox' }, name: { value: 'Search' }, properties: [editable] } });
+    const r = await run(action('type', { ref: '@e1', args: { text: 'pigeons' } }), { session });
+    assert.strictEqual(r.obs.status, 'ok', r.obs.error);
+    assert.deepStrictEqual(opNames(r.driver), ['move', 'click', 'type']);
+  });
+
+  await test('type: when Chrome cannot say where the keyboard is, it types as it always has', async () => {
+    const session = sessionWhereTheKeyboardIs({ inField: ['unknown'] });
+    const r = await run(action('type', { ref: '@e1', args: { text: 'hi' } }), { session });
+    assert.strictEqual(r.obs.status, 'ok', r.obs.error);
+    assert.deepStrictEqual(opNames(r.driver), ['move', 'click', 'key cmd+a', 'type']);
+  });
+
+  await test('type with clear:false still refuses to type when the keyboard is not in a text field', async () => {
+    const session = sessionWhereTheKeyboardIs({ inField: [false] });
+    const r = await run(action('type', { ref: '@e1', args: { text: 'hello', clear: false } }), { session });
+    assert.strictEqual(r.obs.status, 'error');
+    assert.match(r.obs.error, /nothing was typed/);
+    assert.strictEqual(sent(r.driver, 'type').length, 0);
+  });
+
   await test('scroll: the amount must be a positive number; one larger than the document is cut back to it', async () => {
     for (const amount of [-300, 0, Infinity]) {
       const { obs, driver } = await run(action('scroll', { args: { direction: 'down', amount } }));
