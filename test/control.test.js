@@ -4680,6 +4680,52 @@ async function connectSuite() {
     await assert.rejects(() => client.send('bad'), /boom/);
   });
 
+  // A session on a made-up window, for maximizeWindow: `state` is the window's
+  // state as Chrome reports it; `fail` makes Chrome's window command fail.
+  function sessionOnWindow({ state, fail } = {}) {
+    const asked = [];
+    const client = {
+      Browser: {
+        getWindowForTarget: async ({ targetId }) => { asked.push(['getWindowForTarget', targetId]); return { windowId: 7, bounds: { windowState: state } }; },
+        setWindowBounds: async (params) => { asked.push(['setWindowBounds', params]); if (fail) throw new Error('Browser window not found'); },
+      },
+    };
+    const session = Object.create(Session.prototype);
+    session._client = client;
+    session._target = { id: 'T1' };
+    return { session, asked };
+  }
+
+  await test('maximizeWindow: an ordinary window is made to fill the screen, by Chrome\'s own window command', async () => {
+    const { session, asked } = sessionOnWindow({ state: 'normal' });
+    assert.strictEqual(await session.maximizeWindow(), true);
+    assert.deepStrictEqual(asked, [
+      ['getWindowForTarget', 'T1'],
+      ['setWindowBounds', { windowId: 7, bounds: { windowState: 'maximized' } }],
+    ], 'the window of the tab this session is on, and only its state');
+  });
+
+  await test('maximizeWindow: a window already maximized, full screen or minimized is left as it is', async () => {
+    for (const state of ['maximized', 'fullscreen', 'minimized']) {
+      const { session, asked } = sessionOnWindow({ state });
+      assert.strictEqual(await session.maximizeWindow(), false, state);
+      assert.ok(!asked.some(([name]) => name === 'setWindowBounds'), `${state}: not changed`);
+    }
+  });
+
+  await test('maximizeWindow: when Chrome cannot do it, the run goes on', async () => {
+    const { session } = sessionOnWindow({ state: 'normal', fail: true });
+    assert.strictEqual(await session.maximizeWindow(), false);
+  });
+
+  await test('a controller on a Chrome the host manages leaves its window alone', async () => {
+    let touched = false;
+    const session = makeFakeSession([makeBrief()]);
+    session.maximizeWindow = async () => { touched = true; return true; };
+    const browser = await openBrowser({ session, preflight: false });
+    try { assert.strictEqual(touched, false); } finally { await browser.close(); }
+  });
+
   // A made-up browser for lib/connect.js. `world.tabs` is what exists (in the
   // order /json/list gives: most recently used first); `world.targetOrder` is
   // the order Target.getTargets gives (no useful order); `world.dead` holds tab

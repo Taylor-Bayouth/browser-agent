@@ -18,6 +18,7 @@
     "pauseOnUserInput": true,
     "userIdleMs": null,
     "raiseChromeOnStart": true,
+    "maximizeChromeOnStart": true,
     "frontmostTimeoutMs": 0,
     "humanize": {
       "enabled": true,

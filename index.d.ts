@@ -440,6 +440,11 @@ export interface ExecutorOptions {
   /** Foreground the agent Chrome at start. Default: true. */
   raiseChromeOnStart?: boolean;
   /**
+   * When setup has run, make the agent tab's window fill the screen (a Mac
+   * window's zoom, not full screen) if it is an ordinary window. Default: true.
+   */
+  maximizeChromeOnStart?: boolean;
+  /**
    * While input cannot reach the browser (it is not the frontmost app, or its
    * window is covered where the input is aimed), wait this long (ms) at most
    * before a fatal error. Default: 0 — wait for as long as it takes; the run

@@ -127,8 +127,9 @@ The first run sets the machine up:
 - checks OS input permission: requests Accessibility permission and opens the
   correct System Settings pane; grant access, then re-run if macOS has not
   reported it yet
-- launches regular Chrome with an isolated profile at `~/.browser-agent/profile`
-  and brings it to the front
+- launches regular Chrome with an isolated profile at `~/.browser-agent/profile`,
+  brings it to the front, and makes its window fill the screen (turn that off
+  with `executor.maximizeChromeOnStart: false`)
 
 The native helper binary is not committed to git; `native/macos/browser-input/bin/`
 is a local build/download output. To build it yourself:
