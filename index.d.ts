@@ -67,6 +67,8 @@ export interface FullElement {
   source: 'role' | 'focusable' | 'cursor';
   /** What the field holds; a fixed placeholder for a password field. */
   value: string | number | null;
+  /** true for a password field (one that is, or only looks like one): its value is never read back. */
+  secret: true | null;
   focusable: boolean | null;
   focused: boolean | null;
   expanded: boolean | null;
@@ -101,6 +103,8 @@ export interface LeanElement {
   inViewport: boolean;
   /** What the field holds; a fixed placeholder for a password field. */
   value?: string | number;
+  /** A password field (one that is, or only looks like one): its value is never read back. */
+  secret?: true;
   url?: string;
   /** Present when the control has the state: true, false, or `'mixed'` (partly ticked). */
   checked?: boolean | 'mixed';
@@ -211,6 +215,8 @@ export interface TreeInteractiveNode {
   bbox: BBoxArray;
   inViewport?: true;
   value?: string | number;
+  /** A password field: its value is never read back. */
+  secret?: true;
   url?: string;
   checked?: boolean | 'mixed';
   pressed?: boolean | 'mixed';

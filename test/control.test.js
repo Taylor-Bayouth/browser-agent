@@ -4364,7 +4364,9 @@ async function guardSuite() {
   // in the field, or inside it?" each time that is asked, in order, the last
   // answer repeating; `elsewhere` is the other node that holds it, if one does.
   // A session without this cannot say, as in the tests above.
-  function sessionWhereTheKeyboardIs({ inField, elsewhere = null, brief } = {}) {
+  // `held` is what the field holds after typing, as Chrome reports it ('unknown':
+  // Chrome cannot say; left out: the text arrived exactly as typed).
+  function sessionWhereTheKeyboardIs({ inField, elsewhere = null, brief, held } = {}) {
     const session = makeFakeSession([placeNodes(brief || makeBrief())]);
     const focused = { name: 'focused', value: { type: 'booleanOrUndefined', value: true } };
     let asked = 0;
@@ -4382,7 +4384,15 @@ async function guardSuite() {
           ...(elsewhere ? [{ ...elsewhere, properties: [focused, ...(elsewhere.properties || [])] }] : []),
         ],
       }),
+      // What the field holds: the last text the fake driver typed, unless `held` says otherwise.
+      getPartialAXTree: async ({ backendNodeId }) => {
+        session.readBack.push({ backendNodeId, afterOps: lastDriver.ops.length });
+        if (held === 'unknown') throw new Error('No node with given id found');
+        const typed = lastDriver.ops.filter(o => o.op === 'type').map(o => o.text).pop() ?? '';
+        return { nodes: [{ backendDOMNodeId: backendNodeId, role: { value: 'textbox' }, value: { type: 'string', value: held ?? typed } }] };
+      },
     };
+    session.readBack = [];
     return session;
   }
   const editable = { name: 'editable', value: { type: 'token', value: 'plaintext' } };
@@ -4441,6 +4451,94 @@ async function guardSuite() {
     const r = await run(action('type', { ref: '@e1', args: { text: 'hi' } }), { session });
     assert.strictEqual(r.obs.status, 'ok', r.obs.error);
     assert.deepStrictEqual(opNames(r.driver), ['move', 'click', 'key cmd+a', 'type']);
+  });
+
+  await test('type reads the field back: text that arrived as typed gets the plain answer', async () => {
+    const session = sessionWhereTheKeyboardIs({ inField: [true] });
+    const r = await run(action('type', { ref: '@e1', args: { text: 'hello there' } }), { session });
+    assert.strictEqual(r.obs.status, 'ok', r.obs.error);
+    assert.strictEqual(r.obs.detail, undefined, 'nothing to report');
+    assert.deepStrictEqual(session.readBack.map(q => q.backendNodeId), [111], 'the field itself was read back, once');
+  });
+
+  await test('type reads the field back: a word the page changed is named in the answer', async () => {
+    // Gmail's autocorrect, measured: "crumblers," became "crumbles," as the comma went in.
+    const session = sessionWhereTheKeyboardIs({ inField: [true], held: 'You place blocks (teleports, crumbles, movers) so he reaches a key.' });
+    const r = await run(action('type', { ref: '@e1', args: { text: 'You place blocks (teleports, crumblers, movers) so he reaches a key.' } }), { session });
+    assert.strictEqual(r.obs.status, 'ok', 'every key went in; the page changed the text');
+    assert.strictEqual(r.obs.detail.differs, 'where "crumblers," was typed, it has "crumbles,"');
+  });
+
+  await test('type reads the field back: an emptied field, a field cut short, a field with none of it', async () => {
+    let session = sessionWhereTheKeyboardIs({ inField: [true], held: '' });
+    let r = await run(action('type', { ref: '@e1', args: { text: 'a, b' } }), { session });
+    assert.strictEqual(r.obs.detail.differs, 'the field is empty');
+
+    session = sessionWhereTheKeyboardIs({ inField: [true], held: 'Thanks, Tay' });
+    r = await run(action('type', { ref: '@e1', args: { text: 'Thanks, Taylor and friends' } }), { session });
+    assert.strictEqual(r.obs.detail.differs, 'it stops before "Taylor"');
+
+    session = sessionWhereTheKeyboardIs({ inField: [true], held: '(555) 123-4567' });
+    r = await run(action('type', { ref: '@e1', args: { text: '5551234567' } }), { session });
+    assert.strictEqual(r.obs.detail.differs, 'where "5551234567" was typed, it has "(555)"', 'a field that imposes a format');
+
+    session = sessionWhereTheKeyboardIs({ inField: [true], held: 'xyz' });
+    r = await run(action('type', { ref: '@e1', args: { text: 'abc' } }), { session });
+    assert.strictEqual(r.obs.detail.differs, 'none of it is in the field');
+  });
+
+  await test('type reads the field back: line breaks and spacing as a rich-text field draws them are not differences', async () => {
+    // Measured in Chrome: a contenteditable reports "Hi,\n\nI saw your  video." as "Hi,\n\n\nI saw your video."
+    const session = sessionWhereTheKeyboardIs({ inField: [true], held: 'Hi,\n\n\nI saw your video.\nThanks' });
+    const brief = makeBrief({ elements: [{ ref: '@e1', role: 'textbox', name: 'Body', multiline: true, bbox: [100, 200, 300, 40] }] });
+    const r = await run(action('type', { ref: '@e1', args: { text: 'Hi,\n\nI saw your  video.\nThanks' } }), { session, brief });
+    assert.strictEqual(r.obs.status, 'ok', r.obs.error);
+    assert.strictEqual(r.obs.detail, undefined);
+  });
+
+  await test('type reads the field back: added to what was there (clear:false) is fine; the check comes before Enter', async () => {
+    let session = sessionWhereTheKeyboardIs({ inField: [true], held: 'pigeons and more pigeons' });
+    let r = await run(action('type', { ref: '@e1', args: { text: ' and more pigeons', clear: false } }), { session });
+    assert.strictEqual(r.obs.detail, undefined, 'the typed text is in the field, after what was there');
+
+    session = sessionWhereTheKeyboardIs({ inField: [true] });
+    r = await run(action('type', { ref: '@e1', args: { text: 'pigeons', submit: true } }), { session });
+    const typedAt = r.driver.ops.findIndex(o => o.op === 'type');
+    const enterAt = r.driver.ops.findIndex((o, i) => i > typedAt && o.op === 'key');
+    assert.ok(enterAt > typedAt, 'Enter was pressed after the text');
+    assert.ok(session.readBack[0].afterOps <= enterAt, 'the field was read before Enter, which may empty it');
+  });
+
+  await test('type never reads back a password field, nor a field the keyboard was not in', async () => {
+    const secret = makeBrief({ elements: [{ ref: '@e1', role: 'textbox', name: 'Password', secret: true, bbox: [100, 200, 300, 40] }] });
+    let session = sessionWhereTheKeyboardIs({ inField: [true], held: '•••••', brief: secret });
+    let r = await run(action('type', { ref: '@e1', args: { text: 'hunter2' } }), { session, brief: secret });
+    assert.strictEqual(r.obs.status, 'ok', r.obs.error);
+    assert.deepStrictEqual(session.readBack, [], 'a password is never read back');
+    assert.strictEqual(r.obs.detail, undefined);
+
+    // The click sent the keyboard to another field that takes text: the text went there, not into @e1.
+    session = sessionWhereTheKeyboardIs({ inField: [false], elsewhere: { role: { value: 'searchbox' }, name: { value: 'Search' }, properties: [editable] }, held: '' });
+    r = await run(action('type', { ref: '@e1', args: { text: 'pigeons' } }), { session });
+    assert.deepStrictEqual(session.readBack, [], '@e1 is not asked about text that went elsewhere');
+  });
+
+  await test('type: when Chrome cannot say what the field holds, the answer claims nothing', async () => {
+    const session = sessionWhereTheKeyboardIs({ inField: [true], held: 'unknown' });
+    const r = await run(action('type', { ref: '@e1', args: { text: 'hi' } }), { session });
+    assert.strictEqual(r.obs.status, 'ok', r.obs.error);
+    assert.strictEqual(r.obs.detail, undefined);
+  });
+
+  await test('the model is told when the field does not hold the text as typed', async () => {
+    const session = sessionWhereTheKeyboardIs({ inField: [true], held: 'teleports, crumbles, movers' });
+    const browser = await openBrowser({ session, preflight: false, outputDir: scratchDir(), pageInResults: false, config: TEST_CONFIG });
+    try {
+      await browser.observe();
+      const result = await browser.call({ id: 'c1', type: 'function', function: { name: 'type', arguments: JSON.stringify({ ref: '@e1', text: 'teleports, crumblers, movers' }) } });
+      assert.strictEqual(result.ok, true);
+      assert.match(result.summary, /^ok: typed "teleports, crumblers, movers" into .*, but the field does not hold it as typed: where "crumblers," was typed, it has "crumbles,"\. .*autocorrect.*read_text shows the whole field$/);
+    } finally { await browser.close(); }
   });
 
   await test('type with clear:false still refuses to type when the keyboard is not in a text field', async () => {
