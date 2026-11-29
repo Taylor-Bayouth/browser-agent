@@ -4320,6 +4320,42 @@ async function guardSuite() {
     assert.deepStrictEqual(driver.ops.map(o => o.op), ['move', 'click', 'move', 'click']);
   });
 
+  // What the driver reports when another app's window is over the spot (the owner rides in the data).
+  const covered = (name) => refusal('not-over-window', `the window at (250, 220) belongs to ${name}, not to process 4242`, { owner: { pid: 501, name } });
+
+  await test('another app\'s window over the spot: the caller is told at once which app, instead of waiting behind it', async () => {
+    const started = Date.now();
+    const { obs, driver } = await run(action('click', { ref: '@e1' }), { driver: { click: () => { throw covered('UserNotificationCenter'); } } });
+    assert.strictEqual(obs.status, 'error');
+    assert.match(obs.error, /the input was not sent: a window of UserNotificationCenter lies over the page where it would land.*needs a person.*Try again once it is gone/);
+    assert.deepStrictEqual(driver.ops.map(o => o.op), ['move', 'click'], 'one attempt, no loop of re-aiming');
+    assert.ok(Date.now() - started < 2000, 'no waiting');
+  });
+
+  await test('typing into a field with another app\'s window over it sends no letters and says which app', async () => {
+    const { obs, driver } = await run(action('type', { ref: '@e1', args: { text: 'hello' } }), { driver: { click: () => { throw covered('Zoom'); } } });
+    assert.strictEqual(obs.status, 'error');
+    assert.match(obs.error, /a window of Zoom lies over the page/);
+    assert.strictEqual(sent(driver, 'type').length, 0);
+  });
+
+  await test('the answer names the app but never the window\'s own text', async () => {
+    const { obs } = await run(action('click', { ref: '@e1' }), {
+      driver: { click: () => { throw refusal('not-over-window', 'the window at (250, 220) belongs to NotificationCenter, not to process 4242', { owner: { pid: 502, name: 'NotificationCenter' }, text: 'Mom: the door code is 4417' }); } },
+    });
+    assert.match(obs.error, /NotificationCenter/);
+    assert.ok(!/4417|door code/.test(obs.error), 'nothing from inside the other window');
+  });
+
+  await test('a spot under the Dock or the menu bar (no other app\'s window) is still waited out', async () => {
+    let clicks = 0;
+    const { obs, driver } = await run(action('click', { ref: '@e1' }), {
+      driver: { click: () => { if (++clicks === 1) throw refusal('not-over-window', 'the point (250, 220) is under the menu bar or the Dock, or off screen'); return {}; } },
+    });
+    assert.strictEqual(obs.status, 'ok', obs.error);
+    assert.deepStrictEqual(driver.ops.map(o => o.op), ['move', 'click', 'move', 'click']);
+  });
+
   await test('when input cannot reach the browser for the configured time, the session ends', async () => {
     nextDriver({ click: () => { throw refusal('not-over-window', 'the window at (250, 220) belongs to Finder, not to process 4242'); } });
     const exec = createExecutor({ ...TEST_EXECUTOR, frontmostTimeoutMs: 1 });

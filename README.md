@@ -254,6 +254,9 @@ and every click, key and scroll carries it: the executor waits for that process
 to be frontmost, and the driver checks again at the instant it sends — and, for
 a click or scroll, that the window under the pointer belongs to it. Another
 Chrome that happens to be in front, your everyday one included, does not count.
+If another app's window, such as a system alert, lies over the spot while Chrome
+is in front, the action stops and its answer names that app instead of waiting
+behind it.
 
 Reading the page uses Chrome DevTools Protocol, and so do three actions that are
 not mouse or keyboard input: loading a URL (the address-bar typing you see is
