@@ -879,6 +879,36 @@ test('chooseTab: stays put when nothing changed', () => {
       waitServer.closeAllConnections?.();
     }
 
+    // A private window, in a real Chrome: none of the other windows' cookies,
+    // only its own tabs, and gone once the session closes.
+    await testAsync('privateWindow: none of the other windows\' cookies, only its own tabs, removed on close', async () => {
+      // The ordinary window (where a person would be signed in) holds a cookie for this site.
+      await session.client.Page.navigate({ url: fixtureUrl });
+      await new Promise(r => setTimeout(r, 300));
+      await session.client.Network.enable();
+      await session.client.Network.setCookie({ name: 'signedIn', value: 'taylor', url: fixtureUrl });
+      const cookieIn = async (s) => (await s.client.Runtime.evaluate({ expression: 'document.cookie', returnByValue: true })).result.value;
+      assert.match(await cookieIn(session), /signedIn=taylor/);
+
+      const priv = await connect({ port: chromePort, privateWindow: true });
+      let privateTab;
+      try {
+        assert.strictEqual(priv.privateWindow, true);
+        privateTab = (await priv.tabs()).find(t => t.current).id;
+        assert.deepStrictEqual((await priv.tabs()).map(t => t.id), [privateTab], 'only its own tab, not the ordinary one');
+        await priv.client.Page.enable();
+        await priv.client.Page.navigate({ url: fixtureUrl });
+        await new Promise(r => setTimeout(r, 300));
+        assert.strictEqual(await cookieIn(priv), '', 'the same site, but none of the ordinary window\'s cookies');
+        assert.match(await cookieIn(session), /signedIn=taylor/, 'and the ordinary window keeps its own');
+      } finally {
+        await priv.close();
+      }
+      const open = (await CDP.List({ port: chromePort })).map(t => t.id);
+      assert.ok(!open.includes(privateTab), 'the private window is gone');
+      assert.ok(open.includes((await session.tabs()).find(t => t.current).id), 'the ordinary tab is still there');
+    });
+
   } finally {
     if (session) await session.close();
     server.close();

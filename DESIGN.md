@@ -295,6 +295,16 @@ Adding an action is one registry entry plus one handler in `lib/executors/os.js`
 | `get_files` | List downloadable file links, and the page's image files | Asks the page (CSS selectors, through DevTools — no page JS) for exactly the links that say they are files: a `download` attribute, or an address ending in a known file extension, on `<a>`, `<embed>`, `<object>` or `<iframe>`. Then the page's image files (`[@v]` lines, from the snapshot), most prominent first, as many as one listing may hold. |
 | `save_file` | Download bytes to disk | Takes a `url` (a path is resolved against the page), or the ref of an image to save its original: an image line of the listing (`@t` image, `@r`) or an image file from `get_files` (`@v`). No page JS: `data:` decode → `Page.getResourceContent` (cached, exact) → `Network.loadNetworkResource` (cold, CSP-limited, without credentials). http/https/data only, no local or private address unless allowed, 12 MB cap. A server error is reported with its status. The file's type comes from its bytes, then from what the server said, then from the address; when a web page comes back where a file was expected it is saved as a web page and the answer says so. See `lib/savefile.js`. |
 
+### A private window
+
+Everything the model reads goes to whoever runs the model. If the person is signed in to anything in the agent's Chrome (they signed in to their mail there to send from it), the tab used most recently, which is where a controller attaches by default, may be their inbox. `openBrowser({ privateWindow: true })` keeps the model out of all of that.
+
+- **What it is:** a browser context of its own (Chrome's `Target.createBrowserContext`, what an incognito window is), opened with a first tab on `about:blank` in a new window. None of the other windows' sign-ins, cookies or history are in it. It is the same Chrome process, so real input works exactly as in any other window.
+- **Only its tabs:** the session's list of tabs is cut down to that context, and listing, switching, closing and following a newly opened tab all go through that list. A tab a click opens from the private window is in the same context and is followed as usual. A tab the person opens in their own window is not.
+- **No way out:** if the private window has no tab left, the session does not fall back to the tab used most recently (that could be the inbox); it reports that the private window is gone.
+- **Removed:** `close()` disposes of the context, which closes its window and drops everything made in it. It is created with `disposeOnDetach`, on a browser connection the session keeps, so Chrome removes it even if the program ends without closing.
+- **Not with:** `url` (which picks a tab already open) or a `session` passed in.
+
 ### Where the keyboard is
 
 `type` used to assume that the click put the keyboard in the field and that Select All left it there. Neither is promised: a page can answer a click, or a shortcut, by moving the keyboard focus. Measured on Gmail's compose window: in an empty To field, Select All selects the recipient chips and takes the focus out of the box, so the text typed next went nowhere, and the action still reported that it had typed.

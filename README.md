@@ -113,6 +113,10 @@ OPENAI_BASE_URL=http://127.0.0.1:11434/v1 OPENAI_MODEL=<a model that can call to
   node examples/openai/agent.js "…"
 ```
 
+If you are signed in to anything in the agent's Chrome, add `--private-window`:
+the model then works in a window of its own, with none of those sign-ins,
+cookies or history.
+
 The example is about 200 lines and is the only code in the repo that talks to a
 model. Read [`examples/openai/`](examples/openai/) to see the whole wiring.
 
@@ -177,7 +181,7 @@ await browser.close();
 
 | | |
 |---|---|
-| `openBrowser(opts)` | Sets up, connects, starts the driver. Options: `port`, `url`, `preflight`, `session`, `config`, `outputDir`, `pageInResults`. |
+| `openBrowser(opts)` | Sets up, connects, starts the driver. Options: `port`, `url`, `preflight`, `session`, `config`, `outputDir`, `pageInResults`, `privateWindow`. |
 | `browser.tools` | Tool definitions in Chat Completions format. `browser.toolsFor('responses')` for the Responses API. |
 | `browser.observe()` | Reads the page now: `{ url, title, viewport, listing, briefHash, text }`. |
 | `browser.call(toolCall)` | Carries out one tool call: `{ ok, name, summary, content, message, page, image?, file? }`. |
@@ -290,6 +294,11 @@ untrusted.
 Guardrails today:
 
 - dedicated Chrome profile at `~/.browser-agent/profile`
+- `openBrowser({ privateWindow: true })` works in a window of its own, with none
+  of the sign-ins, cookies or history of the other windows in that Chrome: use it
+  when you are signed in to anything there, since everything the model reads goes
+  to whoever runs the model. Only that window's tabs can be listed, switched to or
+  followed, and the window goes when the controller is closed
 - navigation and file saving reject everything but http and https (and `data:`
   for saving), and — unless you allow them — addresses on this computer and its
   network, judged by where a name actually leads

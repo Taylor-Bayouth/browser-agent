@@ -4838,7 +4838,7 @@ async function connectSuite() {
     world.opened = [];
     world.dead = world.dead || new Set();
     world.refuse = world.refuse || new Set();
-    const info = (t) => ({ targetId: t.id, type: 'page', url: t.url || `https://example.test/${t.id}`, title: t.id, openerId: t.openerId });
+    const info = (t) => ({ targetId: t.id, type: 'page', url: t.url || `https://example.test/${t.id}`, title: t.id, openerId: t.openerId, browserContextId: t.context || 'DEFAULT' });
     const fakeCDP = async ({ target }) => {
       const isBrowser = typeof target === 'string' && target.startsWith('ws://');
       const id = isBrowser ? 'browser' : (typeof target === 'string' ? target : target.id);
@@ -4862,6 +4862,17 @@ async function connectSuite() {
           getTargets: async () => ({ targetInfos: (world.targetOrder || world.tabs.map(t => t.id)).map(tid => world.tabs.find(t => t.id === tid)).filter(Boolean).map(info) }),
           getTargetInfo: async ({ targetId }) => { guard(); return { targetInfo: info(world.tabs.find(t => t.id === targetId)) }; },
           closeTarget: async ({ targetId }) => { (world.closed = world.closed || []).push(targetId); world.tabs = world.tabs.filter(t => t.id !== targetId); },
+          // A private window: a browser context of its own, and a first tab in a new window.
+          createBrowserContext: async (p) => { world.contextAsks = [...(world.contextAsks || []), p]; return { browserContextId: 'PRIVATE' }; },
+          createTarget: async ({ url, browserContextId, newWindow }) => {
+            world.created = [...(world.created || []), { url, browserContextId, newWindow }];
+            world.tabs = [{ id: 'P1', url, context: browserContextId }, ...world.tabs];
+            return { targetId: 'P1' };
+          },
+          disposeBrowserContext: async ({ browserContextId }) => {
+            world.disposed = [...(world.disposed || []), browserContextId];
+            world.tabs = world.tabs.filter(t => (t.context || 'DEFAULT') !== browserContextId);
+          },
         },
         SystemInfo: { getProcessInfo: async () => { world.pidAsks = (world.pidAsks || 0) + 1; return { processInfo: [{ type: 'GPU', id: 9 }, { type: 'browser', id: 4242 }] }; } },
       };
@@ -4895,6 +4906,61 @@ async function connectSuite() {
       delete require.cache[launchPath];
     }
   }
+
+  await test('privateWindow: a window of its own, not the tab used most recently', async () => {
+    // The person's own Gmail tab is the one used most recently.
+    await withBrowser({ tabs: [{ id: 'GMAIL', url: 'https://mail.google.com/mail/u/0/' }] }, async ({ connect }, world) => {
+      const session = await connect({ port: 9222, privateWindow: true });
+      assert.strictEqual(session.privateWindow, true);
+      assert.deepStrictEqual(world.contextAsks, [{ disposeOnDetach: true }], 'removed by Chrome even if this program ends without closing it');
+      assert.deepStrictEqual(world.created, [{ url: 'about:blank', browserContextId: 'PRIVATE', newWindow: true }]);
+      assert.strictEqual((await session.extract()).readFrom, 'P1');
+      assert.ok(!world.opened.includes('GMAIL'), 'the Gmail tab was never connected to');
+    });
+  });
+
+  await test('privateWindow: only the window\'s own tabs are listed, switched to, or followed', async () => {
+    await withBrowser({ tabs: [{ id: 'GMAIL', url: 'https://mail.google.com/mail/u/0/' }] }, async ({ connect }, world) => {
+      const session = await connect({ port: 9222, privateWindow: true });
+      assert.deepStrictEqual((await session.tabs()).map(t => t.id), ['P1']);
+      await assert.rejects(() => session.switchToTab('GMAIL'), /no longer open/);
+      await session.followActiveTab(false);   // the baseline: what is open now
+
+      // A tab opened in the person's own window, right after an action, is not followed...
+      world.tabs = [{ id: 'MINE' }, ...world.tabs];
+      assert.strictEqual(await session.followActiveTab(true), false);
+      // ...a tab the private window opens is.
+      world.tabs = [{ id: 'P2', url: 'https://example.test/p2', context: 'PRIVATE', openerId: 'P1' }, ...world.tabs];
+      assert.strictEqual(await session.followActiveTab(true), true);
+      assert.strictEqual((await session.extract()).readFrom, 'P2');
+      assert.deepStrictEqual((await session.tabs()).map(t => t.id).sort(), ['P1', 'P2']);
+    });
+  });
+
+  await test('privateWindow: when its window has no tab left, the session goes nowhere else', async () => {
+    await withBrowser({ tabs: [{ id: 'GMAIL', url: 'https://mail.google.com/mail/u/0/' }] }, async ({ connect }, world) => {
+      const session = await connect({ port: 9222, privateWindow: true });
+      world.tabs = world.tabs.filter(t => t.id !== 'P1');   // the person closed the private window
+      await assert.rejects(() => session._reconnect(), /private window this session worked in is gone/);
+      assert.ok(!world.opened.includes('GMAIL'), 'it did not fall back to the tab used most recently');
+    });
+  });
+
+  await test('privateWindow: closing the session removes the window, and with it its cookies', async () => {
+    await withBrowser({ tabs: [{ id: 'GMAIL' }] }, async ({ connect }, world) => {
+      const session = await connect({ port: 9222, privateWindow: true });
+      await session.close();
+      assert.deepStrictEqual(world.disposed, ['PRIVATE']);
+      assert.deepStrictEqual(world.tabs.map(t => t.id), ['GMAIL'], 'the person\'s own tab is left alone');
+    });
+  });
+
+  await test('privateWindow cannot be combined with url, or with a session passed in', async () => {
+    await withBrowser({ tabs: [{ id: 'A' }] }, async ({ connect }) => {
+      await assert.rejects(() => connect({ port: 9222, privateWindow: true, url: 'example.test' }), /use one or the other/);
+    });
+    await assert.rejects(() => openBrowser({ session: makeFakeSession([makeBrief()]), preflight: false, privateWindow: true }), /cannot be used with a session that is passed in/);
+  });
 
   await test('connect attaches to the tab used most recently', async () => {
     await withBrowser({ tabs: [{ id: 'C' }, { id: 'B' }, { id: 'A' }] }, async ({ connect }) => {

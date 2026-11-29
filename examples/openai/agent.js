@@ -23,6 +23,8 @@
 //   --max-turns <n>     stop after this many model turns (default 30)
 //   --images            also show the model the screenshots it takes
 //                       (only for a model that can read images)
+//   --private-window    work in a window of its own, with none of the sign-ins,
+//                       cookies or history of the other windows (see openBrowser)
 
 require('dotenv').config({ quiet: true });
 
@@ -63,6 +65,8 @@ Options:
   --base-url <url>    OpenAI-compatible server (or OPENAI_BASE_URL)
   --max-turns <n>     stop after this many model turns (default ${DEFAULT_MAX_TURNS})
   --images            also show the model the screenshots it takes
+  --private-window    work in a window of its own, with none of the sign-ins,
+                      cookies or history of the other windows
   --help, -h          show this help
 
 Put "--" before a task that starts with a dash.
@@ -71,7 +75,7 @@ The API key comes from OPENAI_API_KEY; if it is not set you are asked for it.`);
 }
 
 function parseArgs(argv) {
-  const args = { task: null, model: null, baseUrl: null, maxTurns: DEFAULT_MAX_TURNS, images: false };
+  const args = { task: null, model: null, baseUrl: null, maxTurns: DEFAULT_MAX_TURNS, images: false, privateWindow: false };
   const words = [];
   const value = (i, flag) => {
     if (argv[i + 1] === undefined || argv[i + 1].startsWith('--')) usage(`${flag} requires a value`);
@@ -88,6 +92,7 @@ function parseArgs(argv) {
       if (!Number.isInteger(args.maxTurns) || args.maxTurns <= 0) usage('--max-turns must be a positive whole number');
     }
     else if (a === '--images') args.images = true;
+    else if (a === '--private-window') args.privateWindow = true;
     else if (a === '--help' || a === '-h') usage();
     else if (a.startsWith('-')) usage(`unknown option: ${a}`);
     else words.push(a);
@@ -174,7 +179,7 @@ async function main() {
 
   // Sets up what real input needs (driver, permission, the project's own Chrome
   // brought to the front), then connects.
-  browser = await openBrowser();
+  browser = await openBrowser({ privateWindow: args.privateWindow });
 
   try {
     const messages = [{ role: 'system', content: SYSTEM }];

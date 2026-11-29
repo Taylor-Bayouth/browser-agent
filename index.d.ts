@@ -320,6 +320,8 @@ export interface LaunchOptions {
 export declare class Session {
   /** Raw CDP client for direct protocol access. */
   readonly client: object;
+  /** Whether this session works in a private window of its own (openBrowser's privateWindow). */
+  readonly privateWindow: boolean;
   extract(opts?: ExtractOptions): Promise<ExtractionResult>;
   /**
    * The process id of the Chrome this session is connected to, as that Chrome
@@ -612,6 +614,14 @@ export interface OpenBrowserOptions {
   outputDir?: string;
   /** false to leave the page listing out of tool results. Default: config.page.inResults. */
   pageInResults?: boolean;
+  /**
+   * true to work in a window of its own: a separate browser context (an
+   * incognito window, in effect) with none of the sign-ins, cookies or history
+   * of the other windows. Only that window's tabs are listed, switched to or
+   * followed, and the window is removed by close(). Not with `url` or `session`.
+   * Default: false.
+   */
+  privateWindow?: boolean;
 }
 
 export declare class Browser {
