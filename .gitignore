@@ -7,8 +7,7 @@ out.json
 # scraped page content; never commit it
 output/
 
-# Left over from the removed task loop (run logs and run folders)
-logs/
+# The runner's run folders: what each run saved, and its log
 runs/
 
 # Secrets — the example's API key lives here

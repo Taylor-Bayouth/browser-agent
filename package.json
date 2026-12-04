@@ -1,10 +1,11 @@
 {
   "name": "browser-agent",
   "version": "2.0.0",
-  "description": "Browser control for AI models: read a live Chrome page as a compact listing and act on it with real OS-level mouse and keyboard input, through OpenAI-style tool calls.",
+  "description": "Browser control for AI models: read a live Chrome page as a compact listing and act on it with real OS-level mouse and keyboard input, through OpenAI-style tool calls. With a small runner that gives the browser a goal.",
   "main": "index.js",
   "types": "index.d.ts",
   "bin": {
+    "browser-agent": "./runner/cli.js",
     "browser-agent-extract": "./cli.js"
   },
   "files": [
@@ -12,6 +13,7 @@
     "index.d.ts",
     "cli.js",
     "launch.js",
+    "runner/",
     "lib/",
     "native/macos/browser-input/main.swift",
     "native/macos/browser-input/build.sh",
@@ -23,10 +25,9 @@
   "scripts": {
     "launch": "node launch.js",
     "extract": "node cli.js --tree --pretty",
-    "example": "node examples/openai/agent.js",
-    "test": "node test/control.test.js && node test/test.js && node test/reader.test.js && node test/driver.test.js",
+    "test": "node test/control.test.js && node test/runner.test.js && node test/test.js && node test/reader.test.js && node test/driver.test.js",
     "test:e2e": "BROWSER_AGENT_E2E=1 node test/test.js && BROWSER_AGENT_E2E=1 node test/reader.test.js && BROWSER_AGENT_E2E=1 node test/input.test.js",
-    "test:unit": "node test/control.test.js",
+    "test:unit": "node test/control.test.js && node test/runner.test.js",
     "test:input": "BROWSER_AGENT_E2E=1 node test/input.test.js"
   },
   "keywords": [
@@ -57,8 +58,7 @@
   "dependencies": {
     "chrome-remote-interface": "^0.34.0"
   },
-  "devDependencies": {
-    "dotenv": "^17.4.2",
+  "optionalDependencies": {
     "openai": "^7.65.0"
   }
 }

@@ -1,0 +1,54 @@
+import type { Browser } from '..';
+
+/** The model's reply to one turn, in Chat Completions shape. */
+export interface Completion {
+  message: { content?: string | null; tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }> };
+  usage?: { prompt_tokens: number; completion_tokens: number };
+}
+
+export interface RunOptions {
+  /** The run's folder. Default: a new one under runs/. A folder an earlier run used continues that run. */
+  dir?: string;
+  /** For the default model connection (OpenAI's client; needs the optional `openai` package). */
+  model?: string;
+  apiKey?: string;
+  baseURL?: string;
+  /** Which OpenAI API that server speaks. Default 'chat' (Chat Completions). */
+  api?: 'chat' | 'responses';
+  /** Your own model connection, instead of the default. */
+  complete?: (request: { messages: unknown[]; tools: unknown[]; signal?: AbortSignal }) => Promise<Completion>;
+  /** Work in the agent Chrome's ordinary windows, with whatever is signed in there. Default: a private window. */
+  signedIn?: boolean;
+  /** Puts the model's question to a person. Without it the model is told nobody is there. */
+  ask?: (question: string) => Promise<string>;
+  /** Also show the model the screenshots it takes. */
+  images?: boolean;
+  /** Default 100. */
+  maxTurns?: number;
+  /** Default 30. */
+  minutes?: number;
+  /** Stops the run. */
+  signal?: AbortSignal;
+  /** Receives each line of progress. Default: standard error. */
+  log?: (line: string) => void;
+  /** A controller that is already open. The caller closes it. */
+  browser?: Browser;
+}
+
+export interface RunResult {
+  /** 'done': the model ended the run. 'stopped': a limit or the signal. 'failed': something broke. */
+  status: 'done' | 'stopped' | 'failed';
+  /** true only when the model reported the goal met. */
+  success: boolean;
+  summary: string;
+  /** The run's folder, as an absolute path. */
+  dir: string;
+  /** The files in it, without the runner's log. */
+  files: string[];
+  turns: number;
+  tokens: { in: number; out: number };
+}
+
+export function run(goal: string, options?: RunOptions): Promise<RunResult>;
+export const SYSTEM: string;
+export const DEFAULTS: { maxTurns: number; minutes: number };

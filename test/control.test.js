@@ -1305,7 +1305,7 @@ async function executeSuite() {
         else if (isScript(entry.name)) check(full);
       }
     };
-    for (const dir of ['lib', 'tools', 'examples']) scan(path.join(root, dir));
+    for (const dir of ['lib', 'tools', 'runner']) scan(path.join(root, dir));
     for (const name of fs.readdirSync(root)) {
       if (isScript(name)) check(path.join(root, name));
     }
@@ -1314,9 +1314,10 @@ async function executeSuite() {
 
   await test('no source file connects to a model (the core stays browser-only)', () => {
     // Static guard for the other removed thing: model connection code. Only the
-    // example is allowed to load a model client or name a model endpoint.
+    // runner (runner/) may load a model client or name a model endpoint, and
+    // nothing here may load the runner.
     const root = path.resolve(__dirname, '..');
-    const modelCode = /require\(\s*['"](openai|@anthropic-ai\/sdk|@google\/genai|ollama)['"]\s*\)|api\.openai\.com|api\.anthropic\.com|generativelanguage\.googleapis\.com|chat\/completions|_API_KEY/;
+    const modelCode = /require\(\s*['"](openai|@anthropic-ai\/sdk|@google\/genai|ollama)['"]\s*\)|api\.openai\.com|api\.anthropic\.com|generativelanguage\.googleapis\.com|chat\/completions|_API_KEY|require\(\s*['"][^'"]*runner[^'"]*['"]\s*\)/;
     const isScript = (name) => /\.(js|mjs|cjs)$/.test(name);
     const offenders = [];
     const check = (full) => {
@@ -4658,6 +4659,15 @@ async function guardSuite() {
     session.page.loadError = 'net::ERR_ABORTED';
     r = await run(action('navigate', { args: { url: 'https://example.test/report.zip' } }), { session });
     assert.match(r.obs.error, /did not open as a page .*download/);
+  });
+
+  await test('toFront raises the Chrome this controller works in, by its process', async () => {
+    const { browser, driver } = await openTestBrowser([makeBrief()]);
+    try {
+      await browser.toFront();
+      assert.deepStrictEqual(sent(driver, 'raise').map(o => o.pid), [CHROME_PID]);
+    } finally { await browser.close(); }
+    assert.strictEqual(await browser.toFront(), false, 'a closed controller raises nothing');
   });
 
   await test('navigate sends no mouse or keyboard input, and leaves the keyboard with the page', async () => {

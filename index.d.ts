@@ -642,6 +642,12 @@ export declare class Browser {
   call(toolCall: ResponsesToolCall): Promise<ToolResult<ResponsesToolAnswer>>;
   call(toolCall: ChatToolCall): Promise<ToolResult<ChatToolAnswer>>;
   /**
+   * Bring the browser's window back to the front, for a host that sent the
+   * person to another app. Resolves to false when it could not be done; input
+   * then waits for the browser to be in front, as it always does.
+   */
+  toFront(): Promise<boolean>;
+  /**
    * Stop the input driver, and close the CDP session if this controller opened
    * it. Waits for a call already in flight.
    */

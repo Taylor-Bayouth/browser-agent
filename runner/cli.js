@@ -1,0 +1,170 @@
+#!/usr/bin/env node
+'use strict';
+
+// browser-agent "<goal>": the runner (./index.js) from a terminal.
+//
+// It supplies what a terminal has and the loop does not: flags, the model id
+// and key (asked for when they are not set), the user's answers to ask_user,
+// and Ctrl-C.
+
+const readline = require('readline');
+const { Writable } = require('stream');
+const { run, DEFAULTS } = require('./index');
+
+const USAGE = `Usage: browser-agent [options] <goal>
+
+Gives the browser a goal. A model works toward it in a real Chrome, and what it
+produces (data, notes, downloads) is saved in a folder for the run.
+
+  --model <id>        model id (or OPENAI_MODEL)
+  --base-url <url>    a server that speaks the OpenAI Chat Completions API
+                      (or OPENAI_BASE_URL), for example a local Ollama at
+                      http://127.0.0.1:11434/v1
+  --api <chat|responses>
+                      which OpenAI API that server speaks (or OPENAI_API).
+                      Default chat (Chat Completions); responses for a server
+                      that offers only the Responses API
+  --out <folder>      the run's folder (default: a new one under runs/). Name
+                      the folder of an earlier run to continue it
+  --signed-in         work in the agent Chrome's ordinary windows, with whatever
+                      is signed in there. Without it the run gets a private
+                      window with no sign-ins, cookies or history
+  --images            also show the model the screenshots it takes (only for a
+                      model that can read images)
+  --max-turns <n>     stop after this many model turns (default ${DEFAULTS.maxTurns})
+  --minutes <n>       stop after this many minutes (default ${DEFAULTS.minutes})
+  --help, -h          show this help
+
+Put "--" before a goal that starts with a dash.
+The API key comes from OPENAI_API_KEY; if it is not set you are asked for it.
+These settings can go in a .env file in the folder you run from.`;
+
+function usage(message) {
+  if (message) console.error(`error: ${message}\n`);
+  console.error(USAGE);
+  process.exit(message ? 2 : 0);
+}
+
+function parseArgs(argv) {
+  const args = { goal: null, model: null, baseUrl: null, api: null, dir: null, signedIn: false, images: false, maxTurns: undefined, minutes: undefined };
+  const words = [];
+  const value = (i, flag) => {
+    if (argv[i + 1] === undefined || argv[i + 1].startsWith('--')) usage(`${flag} requires a value`);
+    return argv[i + 1];
+  };
+  const positive = (i, flag) => {
+    const n = Number(value(i, flag));
+    if (!(n > 0)) usage(`${flag} must be a number above zero`);
+    return n;
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    // Everything after a bare "--" is the goal, even words that start with "-".
+    if (a === '--') { words.push(...argv.slice(i + 1)); break; }
+    if (a === '--model') args.model = value(i++, a);
+    else if (a === '--base-url') args.baseUrl = value(i++, a);
+    else if (a === '--api') args.api = value(i++, a);
+    else if (a === '--out') args.dir = value(i++, a);
+    else if (a === '--signed-in') args.signedIn = true;
+    else if (a === '--images') args.images = true;
+    else if (a === '--max-turns') args.maxTurns = Math.ceil(positive(i++, a));
+    else if (a === '--minutes') args.minutes = positive(i++, a);
+    else if (a === '--help' || a === '-h') usage();
+    else if (a.startsWith('-')) usage(`unknown option: ${a}`);
+    else words.push(a);
+  }
+  if (words.length) args.goal = words.join(' ');
+  return args;
+}
+
+// Ask a question on the terminal. With `hidden`, what is typed is not echoed —
+// for the API key, so it does not end up on screen or in a terminal recording.
+// The question itself stays visible: readline writes through a stream that is
+// switched to silent once the question has been printed.
+function ask(question, { hidden = false } = {}) {
+  let silent = false;
+  const output = new Writable({
+    write(chunk, encoding, done) {
+      if (!silent) process.stderr.write(chunk, encoding);
+      done();
+    },
+  });
+  const rl = readline.createInterface({ input: process.stdin, output, terminal: true });
+  return new Promise(resolve => {
+    let answered = false;
+    rl.question(question, answer => {
+      answered = true;
+      if (hidden) process.stderr.write('\n');
+      rl.close();
+      resolve(answer.trim());
+    });
+    silent = hidden;
+    // Ctrl-C or Ctrl-D at the prompt closes readline without an answer.
+    rl.on('close', () => {
+      if (answered) return;
+      process.stderr.write('\ncancelled.\n');
+      process.exit(130);
+    });
+  });
+}
+
+async function main() {
+  // A .env file in the working folder, if there is one.
+  try { process.loadEnvFile(); } catch { /* none */ }
+
+  const args = parseArgs(process.argv.slice(2));
+  const attended = Boolean(process.stdin.isTTY);
+  const need = (what, question, options) => {
+    if (!attended) usage(`no ${what} given, and this is not a terminal to ask on. Set it in the environment or in .env`);
+    return ask(question, options);
+  };
+
+  const goal = args.goal || await need('goal', 'What should the browser do? ');
+  if (!goal) usage('no goal given');
+  const baseURL = args.baseUrl || process.env.OPENAI_BASE_URL || undefined;
+  const api = args.api || process.env.OPENAI_API || 'chat';
+  if (api !== 'chat' && api !== 'responses') usage('--api must be chat or responses');
+  const model = args.model || process.env.OPENAI_MODEL || await need('model id', 'Model id: ');
+  if (!model) usage('no model id given');
+  let apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey && baseURL) {
+    // Another server may need no key at all; the client still wants a value.
+    apiKey = (attended && await ask('API key (press Enter if this server needs none): ', { hidden: true })) || 'none';
+  } else if (!apiKey) {
+    apiKey = await need('API key', 'OpenAI API key: ', { hidden: true });
+  }
+  if (!apiKey) usage('no API key given');
+
+  // Ctrl-C stops the run after the step in hand, so the browser is closed
+  // properly; a second one exits at once.
+  const stopper = new AbortController();
+  process.on('SIGINT', () => {
+    if (stopper.signal.aborted) process.exit(130);
+    console.error('\nstopping…');
+    stopper.abort();
+  });
+
+  console.error(`model: ${model}${baseURL ? ` at ${baseURL}` : ''}${api === 'responses' ? ' (Responses API)' : ''}`);
+  const result = await run(goal, {
+    model, apiKey, baseURL, api,
+    dir: args.dir || undefined,
+    signedIn: args.signedIn,
+    images: args.images,
+    maxTurns: args.maxTurns,
+    minutes: args.minutes,
+    signal: stopper.signal,
+    ask: attended ? (question) => ask(`\nThe model asks: ${question}\n> `) : undefined,
+  });
+
+  // The summary goes to standard output; everything else went to standard error.
+  console.error(`\n${result.status}${result.status === 'done' ? (result.success ? ', goal met' : ', goal not met') : ''}:`);
+  console.log(result.summary);
+  console.error(`\nfolder: ${result.dir}${result.files.length ? `\nfiles:  ${result.files.join(', ')}` : ''}`);
+  console.error(`${result.turns} turns · ${result.tokens.in} tokens in / ${result.tokens.out} out`);
+  process.exit(result.status === 'stopped' && stopper.signal.aborted ? 130 : result.success ? 0 : 1);
+}
+
+main().catch(err => {
+  console.error(`failed: ${err?.message || err}`);
+  process.exit(1);
+});

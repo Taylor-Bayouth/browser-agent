@@ -2,15 +2,14 @@
 
 **Regular Chrome. A page your model can read. Real mouse and keyboard.**
 
-Browser Agent is browser control for AI models, and nothing else. It reads a
-live Chrome page into a compact listing, describes what it can do as
-OpenAI-style tool definitions, and carries out the tool calls a model sends back
-with OS-level input.
+Browser Agent is browser control for AI models. It reads a live Chrome page into
+a compact listing, describes what it can do as OpenAI-style tool definitions,
+and carries out the tool calls a model sends back with OS-level input.
 
-It does not connect to a model. You bring the model — OpenAI, a local Ollama,
-anything that speaks OpenAI's function-calling schema, or an agent framework —
-and pass three kinds of objects through: tool definitions out, tool calls in,
-tool answers out.
+The library does not connect to a model. You bring the model — OpenAI, a local
+Ollama, anything that speaks OpenAI's function-calling schema, or an agent
+framework — and pass three kinds of objects through: tool definitions out, tool
+calls in, tool answers out.
 
 ```js
 const { openBrowser } = require('browser-agent');
@@ -20,6 +19,14 @@ const page = await browser.observe();        // what the model reads
 // → give `browser.tools` and `page.text` to your model, get tool calls back
 const result = await browser.call(toolCall); // real click, real keys
 messages.push(result.message);               // the answer, ready to send back
+```
+
+If you would sooner hand it a goal than write that loop, a small runner comes
+with it:
+
+```bash
+node runner/cli.js "Collect the name, price and rating of the ten best-selling \
+desk lamps on …"
 ```
 
 ## What the model sees
@@ -97,28 +104,15 @@ cd browser-agent
 npm install
 ```
 
-Watch a model drive the browser:
+Give it a goal:
 
 ```bash
-node examples/openai/agent.js "Go to github.com/trending/javascript and tell me \
-the top three repositories."
+node runner/cli.js "Go to github.com/trending/javascript and tell me the top \
+three repositories."
 ```
 
 It asks for a model id and an API key, then you see each step as it happens.
-Both can also be set in `.env` (see `.env.example`). To use a local model
-instead, point it at any OpenAI-compatible server:
-
-```bash
-OPENAI_BASE_URL=http://127.0.0.1:11434/v1 OPENAI_MODEL=<a model that can call tools> \
-  node examples/openai/agent.js "…"
-```
-
-If you are signed in to anything in the agent's Chrome, add `--private-window`:
-the model then works in a window of its own, with none of those sign-ins,
-cookies or history.
-
-The example is about 200 lines and is the only code in the repo that talks to a
-model. Read [`examples/openai/`](examples/openai/) to see the whole wiring.
+See [Give it a goal](#give-it-a-goal) below.
 
 The first run sets the machine up:
 
@@ -150,6 +144,92 @@ the helper's behavior or protocol changes.
 
 If Chrome is installed somewhere unusual, set `BROWSER_AGENT_CHROME_PATH` or
 `chrome.executablePath` in `browser-agent.config.json`.
+
+## Give it a goal
+
+The runner is one loop and one folder. A model works the browser toward your
+goal, and whatever the goal produces is saved as files in a folder for the run:
+
+| Goal | What ends up in the folder |
+|---|---|
+| "Collect the name and price of every kettle on …" | `kettles.csv`, added to a few rows at a time |
+| "Research … and write up what you find" | a markdown report with its sources |
+| "Download ten pictures of cats from …" | the image files |
+| "What year was Ada Lovelace born?" | nothing: the answer is the summary |
+
+```bash
+node runner/cli.js [options] "<goal>"
+```
+
+Installed as a package, the same command is `browser-agent`.
+
+| Setting | Flag | What it is |
+|---|---|---|
+| `OPENAI_MODEL` | `--model <id>` | The model to use. It must support tool (function) calling. |
+| `OPENAI_API_KEY` | | The key for it. Asked for if not set. |
+| `OPENAI_BASE_URL` | `--base-url <url>` | Optional: another server that speaks the OpenAI Chat Completions API, such as a local Ollama at `http://127.0.0.1:11434/v1` (no key needed). |
+| `OPENAI_API` | `--api <chat\|responses>` | Which OpenAI API that server speaks. Default `chat` (Chat Completions, which most compatible servers offer); `responses` for a server that offers only the Responses API. |
+| | `--out <folder>` | The run's folder. Default: a new one under `runs/`. Name the folder of an earlier run to continue it. |
+| | `--signed-in` | Work in the agent Chrome's ordinary windows, with whatever is signed in there. |
+| | `--images` | Also show the model the screenshots it takes. Only for a model that can read images. |
+| | `--max-turns <n>`, `--minutes <n>` | Limits. Default 100 turns and 30 minutes. |
+
+The first four can go in a `.env` file in the folder you run from (see
+`.env.example`). To keep settings for a second server, put them in a file of
+their own and start with `node --env-file=<that file> runner/cli.js …`: what it
+sets wins over `.env`. The summary goes to standard output, everything else to
+standard error, and the exit status is 0 only when the model reports the goal
+met. Chrome must stay in front while it works, because the clicks and keystrokes
+are real; if you touch the mouse or keyboard, it pauses until you stop.
+
+What the runner adds to the browser's own tools is small on purpose:
+
+- **Three file tools** (`write_file`, `append_file`, `read_file`) that work only
+  inside the run's folder. Downloads and screenshots land in the same folder.
+  There is no spreadsheet tool and no report tool: a CSV file is the sheet and a
+  markdown file is the report. The model is told to save as it goes, so a run
+  that is stopped keeps what it found, and long text is cut from the
+  conversation once it is in a file.
+- **A memo on every browser step.** Only the newest page listing is kept in
+  full, so each browser tool takes a note of what the page said and why the step
+  is taken. Without it a model forgets the previous page and goes round in
+  circles.
+- **`ask_user`**, which puts a question to you in the terminal and waits. The
+  model is told to ask before anything that spends money, sends or posts in your
+  name, or cannot be undone, and to have you sign in yourself, never to ask for
+  a password. With nobody at the terminal it is told to leave such steps undone.
+- **`done`**, which ends the run with a summary and whether the goal was met.
+
+It does not plan, reflect, detect loops or write reports. A run ends when the
+model calls `done`, a limit is reached, or you press Ctrl-C.
+
+**What a run is allowed to touch.** By default a run gets a private window with
+no sign-ins, cookies or history, so there is no account it could spend from or
+post as. `--signed-in` is what hands it your accounts in the agent's Chrome.
+Asking before a purchase is an instruction the model is given, not a lock: the
+runner cannot tell which click pays. Use `--signed-in` with goals you would
+trust a new assistant with, and stay at the terminal.
+
+**Continuing a run.** The folder is the run's whole state. Start again with
+`--out <the same folder>` and the model is told which files are there and to
+carry on from them.
+
+From code:
+
+```js
+const { run } = require('browser-agent/runner');
+
+const result = await run('Download ten pictures of cats from …', { model, apiKey });
+// → { status: 'done' | 'stopped' | 'failed', success, summary, dir, files, turns, tokens }
+```
+
+`run` takes the same settings as the command (`api`, `dir`, `signedIn`, `images`,
+`maxTurns`, `minutes`), plus `ask` (how to put a question to a person),
+`signal` (an AbortSignal that stops it), `browser` (a controller you opened
+yourself) and `complete`: your own function from the conversation and the tools
+to the model's reply, for a model that does not speak Chat Completions. Without
+`complete` it uses OpenAI's official Node library, which is installed as an
+optional dependency: the browser-control library does not load it.
 
 ## Use it from your own code
 
@@ -185,6 +265,7 @@ await browser.close();
 | `browser.tools` | Tool definitions in Chat Completions format. `browser.toolsFor('responses')` for the Responses API. |
 | `browser.observe()` | Reads the page now: `{ url, title, viewport, listing, briefHash, text }`. |
 | `browser.call(toolCall)` | Carries out one tool call: `{ ok, name, summary, content, message, page, image?, file? }`. |
+| `browser.toFront()` | Brings the browser's window back to the front, after your code sent the person to another app. |
 | `browser.close()` | Stops the driver and closes the connection it opened. |
 
 Things worth knowing:
@@ -193,7 +274,7 @@ Things worth knowing:
   the page, `result.content` is `ok: …` followed by the fresh listing, so a plain
   tool-calling loop needs no extra glue. `result.summary` is the outcome without
   the listing; keep just that for older steps if you manage your own context
-  (the example does). Pass `pageInResults: false` to get short answers and call
+  (the runner does). Pass `pageInResults: false` to get short answers and call
   `observe()` yourself.
 - **Mistakes come back as answers, not exceptions.** A wrong ref, bad JSON, an
   unknown tool or a covered button is an `ok: false` result worded for the model
@@ -326,7 +407,7 @@ Guardrails today:
 Things it does not do for you:
 
 - Prompt injection is not solved. Page text is data, but a model may still obey
-  it; say so in your system prompt (the example does) and do not hand an
+  it; say so in your system prompt (the runner does) and do not hand an
   unattended browser high-stakes accounts.
 - Chrome's debugging port is open on localhost while it runs. Any program on the
   same machine can connect to it and control that browser.
@@ -345,7 +426,8 @@ npm run test:input   # the real mouse-and-keyboard test alone
 ```
 
 `npm test` runs the real executor against a fake driver, the page reader against
-canned browser data, and asks the built driver its read-only questions. The
+canned browser data, the runner against a stand-in browser and a scripted
+model, and asks the built driver its read-only questions. The
 page-reading browser tests start their own hidden Chrome on a throwaway profile
 and touch nothing you have open. The real-input test (`test/input.test.js`)
 checks that clicks, typing, key presses and scrolling physically reach a page —
@@ -359,7 +441,7 @@ screen is missing.
 Good places to push:
 
 - reading and acting inside frames from other sites (same-site frames are read)
-- more examples: other clients, the Responses API, agent frameworks
+- examples for other hosts: the Responses API, agent frameworks
 - better detector-facing measurements for humanized input
 
 Full contracts live in [`DESIGN.md`](DESIGN.md).

@@ -8,15 +8,17 @@ This document captures the architecture, contracts, and conventions of Browser A
 
 ## Scope
 
-Browser Agent is **browser control and nothing else**. It does three things:
+The library is **browser control and nothing else**. It does three things:
 
 1. **Reads** a page into a compact, deterministic text listing with refs.
 2. **Describes** its actions as tool definitions in OpenAI's function-calling schema.
 3. **Carries out** tool calls in that schema, through an OS-level input driver.
 
-It does **not** connect to a model, choose a model, hold an API key, plan a task, keep a memory of a run, or write a report. Whatever runs the model — an OpenAI client, a compatible local server, an agent framework — lives outside this repo and passes tool definitions, tool calls and tool answers through. The one place in the repo that talks to a model is the example in [`examples/openai/`](examples/openai/), which exists to show the wiring.
+It does **not** connect to a model, choose a model, hold an API key, plan a task, keep a memory of a run, or write a report. Whatever runs the model — an OpenAI client, a compatible local server, an agent framework — passes tool definitions, tool calls and tool answers through.
 
-Earlier versions carried a full agent: four provider connectors, a task loop with stuck detection, an up-front plan, reflection turns and a report writer. All of that was removed. Two unit tests keep it out: no script in `lib/`, `tools/` or the repo root may load a model client or name a model endpoint, and no script in `lib/`, `tools/`, `examples/` or the repo root may use CDP's `Input` domain.
+Earlier versions carried a full agent inside the library: four provider connectors, a task loop with stuck detection, an up-front plan, reflection turns and a report writer. All of that was removed. Two unit tests keep it out: no script in `lib/`, `tools/` or the repo root may load a model client, name a model endpoint or load the runner, and no script in `lib/`, `tools/`, `runner/` or the repo root may use CDP's `Input` domain.
+
+The one place in the repo that talks to a model is the **runner** in [`runner/`](runner/), a host like any other that happens to ship in the same package. It is described in [The runner](#the-runner-runner) below.
 
 ---
 
@@ -71,9 +73,10 @@ await browser.close();
 - **`call(toolCall)`** carries out one tool call and returns the answer:
   - `message` — the object to send back to the model, in the call's own format (`{ role: 'tool', tool_call_id, content }` or `{ type: 'function_call_output', call_id, output }`).
   - `content` — the text in it: `ok: …` or `error: …`, followed by the fresh page listing when one is included.
-  - `summary` — the outcome without the page listing. A host that manages its own context keeps only this once a newer listing has made the old one redundant (the example does exactly that). It is one line for most actions and several for `read_text` and `get_files`, whose outcome *is* the text.
+  - `summary` — the outcome without the page listing. A host that manages its own context keeps only this once a newer listing has made the old one redundant (the runner does exactly that). It is one line for most actions and several for `read_text` and `get_files`, whose outcome *is* the text.
   - `page` — the fresh observation, when one was taken.
   - `image` — `{ path, mimeType, base64 }` for `take_screenshot`; `file` — `{ path, filename, mimeType, size, sourceUrl }` for `save_file`. The text the model reads names the file but never its location: a local path carries the user name, and the model may be a remote service.
+- **`toFront()`** brings the browser's window back to the front (the driver's `raise`, by process id). Input waits while another app is in front, so a host that sent the person elsewhere, such as the runner asking a question in a terminal, calls it when they are done. It resolves to `false` when it could not be done.
 - **One at a time.** `call()` and `observe()` run in the order they were made, each after the previous one has finished, even if the host starts several together. There is one mouse and one keyboard; calls in flight together would interleave their input and check their refs against the same listing.
 - **Errors.** Anything a model can fix — an unknown tool, bad JSON arguments, a ref that isn't on the page, an element that has gone or is covered, an address that may not be opened — is an `ok: false` result with wording written for the model. So is a page that cannot be read after an action and a file that cannot be written. None of these throw, so every tool call gets an answer. Two things do throw, and the host should stop on either: a *fatal* driver error (the driver died or stopped answering, the browser's process could not be identified, or input could not reach the browser for `executor.frontmostTimeoutMs`) — a model must not be allowed to retry input into whatever app took focus — and a call on a controller that has been closed.
 
@@ -437,6 +440,7 @@ None of these dispatch input events. CDP's `Input` domain is not used anywhere i
   name: 'os',
   async init() {},                          // spawn the browser-input helper
   async close() {},                         // tear it down
+  async toFront(session) {},                // bring that session's Chrome to the front
   handlers: {                               // one per action in actions.js
     async click({ session, brief, ref }) {},
     async type({ session, brief, ref, text, clear, submit }) {},
@@ -508,6 +512,28 @@ Mouse motion is a cubic Bezier from current cursor position to target with a sma
 
 ---
 
+## The runner (`runner/`)
+
+`run(goal, opts)` in `runner/index.js` is the loop; `runner/cli.js` is the `browser-agent` command around it. The runner uses the library only through `openBrowser()`, `browser.tools`, `observe()`, `call()`, `toFront()` and `close()`, plus `safeName` for file names. Nothing in `lib/` knows it exists.
+
+**One folder per run.** Every run has a folder (`runs/<date>-<time>-<goal>` unless one is given). `openBrowser({ outputDir })` points downloads and screenshots at it, the three file tools work only in it, and the runner's own `run.log` is there too, out of the model's reach. The folder is the run's whole state: a run given a folder that already holds files tells the model so, which is all "continue" needs.
+
+**Files instead of features.** The earlier agent had `save_record`, `save_text`, `save_image` and a report writer. The runner has `write_file`, `append_file` and `read_file`, and leaves the form to the model: CSV for rows, markdown for findings. A file name must be a plain name (`safeName(name) === name`), so nothing is written outside the folder or to a hidden file.
+
+**What keeps a long run small.** Three things, and no summarizing step:
+
+- Only the newest page listing is kept in full; each older tool answer is cut back to its `summary`.
+- Every browser tool gets a required `memo` argument, removed before the call reaches the library. Chat Completions does not carry a model's reasoning between turns, so the memo, which stays in the conversation as part of the tool call, is the model's memory of pages that are gone. This is what stops a model going back and forth between two pages.
+- Text written to a file is cut to its first 300 characters in the conversation as soon as it is saved, so collected rows leave the conversation as they are written. `append_file` answers with the file's new line count.
+
+**Ending.** Only `done` ends a run as finished; words without a tool call get a one-line reminder, because models think aloud. Limits (turns, minutes) and an AbortSignal end it as `stopped`, an exception as `failed`. `run` does not throw once it has started: the outcome is `status` in the result. There is no dollar limit, because that needs a price list per model, which would have to be kept current here.
+
+**Authority.** A run gets a private window unless `signedIn` is set, so by default it has no account to act from. `ask_user` hands a question to the host's `ask` function and waits, then calls `browser.toFront()`, because answering took the person to another app and input waits for the browser to be in front; without one, the model is told nobody is there and to leave undone what needs approval. Asking before a purchase or a send is in the system prompt and is not enforced: the runner cannot tell which click pays.
+
+**The model connection** is one function, `complete({ messages, tools, signal })` → `{ message, usage }` in Chat Completions shape. The default uses the `openai` package (an optional dependency) against OpenAI or any compatible server, over Chat Completions or, with `api: 'responses'`, the Responses API. The loop itself only knows Chat Completions shape: for the Responses API the conversation is rewritten item by item on the way out (`toResponsesItems`) and the reply on the way back, with `store: false`, so nothing about a run is kept on the server and the memo remains the model's memory. A host with another kind of model passes its own `complete`; there are no provider adapters in the repo.
+
+**What it leaves out, deliberately:** planning steps, reflection turns, stuck detection, report writing, per-task schemas. A goal that needs structure says so in its own text. If one of these seems needed, the first question is whether the system prompt or the goal can carry it.
+
 ## Output files (`lib/output.js`)
 
 `take_screenshot` and `save_file` write into one directory: `output.dir` (default `output/`, relative to the working directory), or `openBrowser({ outputDir })`. File names for downloads come from a URL the page supplied, so they are treated as untrusted: reduced to a base name (no directory part, no control or reserved characters, no leading dots), shortened to fit the filesystem with the extension kept, and never allowed to overwrite — a taken name gets `-2`, `-3`, … and the file is opened with `wx`.
@@ -578,6 +604,6 @@ The driver is built from the source in the checkout whenever a compiler is prese
 - **Action** — one parsed tool call: a verb, an optional ref, and args.
 - **Observation** — the outcome of one executed Action.
 - **Controller** — the `Browser` object from `openBrowser()`: tools, `observe()`, `call()`.
-- **Host** — whatever uses the controller and owns the model: your code, an agent framework, the example.
+- **Host** — whatever uses the controller and owns the model: your code, an agent framework, the runner.
 - **Driver** — the native `browser-input` helper that posts real mouse and keyboard events.
 - **Settle** — the wait after an action until the page has reacted and come to rest, judged by its own signals (`lib/watch.js`).
