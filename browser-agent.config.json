@@ -31,8 +31,7 @@
       "preClickPauseMsMin": 40,
       "preClickPauseMsMax": 160,
       "scrollDurationMs": 300,
-      "scrollJitterPx": 4,
-      "typeOmnibox": true
+      "scrollJitterPx": 4
     }
   },
   "screenshot": {

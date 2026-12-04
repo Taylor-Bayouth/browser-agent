@@ -337,7 +337,7 @@ While a page shows a JavaScript dialog — `alert`, `confirm`, `prompt`, or "lea
 
 - The session hears of a dialog as it opens (`Page.javascriptDialogOpening`) and as it closes, and keeps the one that is open (`Session.dialog`). A read does not start while one is open, and one under way stops waiting the moment one opens (`untilDialog` → `DialogOpenError`).
 - The controller shows the dialog in place of the listing (`PageView.dialog`) and refuses every tool but `answer_dialog`, `read_page` and `wait` until it is answered. A dialog from a page that is held back is shown without its text.
-- `navigate` and `back` stop at a "leave this page?" question: the load waits for its answer, and the question is the result. The address-bar typing that `navigate` shows is done *before* the load, so that no key is still going in when the question appears.
+- `navigate` and `back` stop at a "leave this page?" question: the load waits for its answer, and the question is the result.
 - `answer_dialog` uses the real keyboard. Measured on macOS: with Chrome in front, `Page.bringToFront` leaves the keyboard with the dialog; Return presses OK (or Leave), Escape cancels, and the suggested answer of a question is selected, so typed text replaces it. The session then waits for Chrome to say the dialog closed.
 
 A dialog that was already open before the controller connected is never announced (`Page.enable` is answered only once it closes), so reading such a page waits until the browser's time limit. Keys typed into a page that opens a dialog part-way through the typing go to the dialog.
@@ -424,7 +424,7 @@ A driver that does not answer within its allowance — 60 s plus the time the op
 
 Perception (extract, screenshots, file discovery and download) and three actions that are **not mouse or keyboard input**:
 
-- `navigate` → `Page.navigate`. The omnibox typing you see is cosmetic and runs alongside it (see `osNavigate`); the load itself was moved off the keyboard deliberately, because Cmd+L → type → Enter dropped characters and opened stray tabs under tight timing.
+- `navigate` → `Page.navigate`. Nothing is typed in the address bar. A page cannot observe the address bar at all, and measured against a local server, a load started with `Page.navigate` carries what a typed address does: no referrer, `Sec-Fetch-Site: none`, `Sec-Fetch-Mode: navigate`, `Sec-Fetch-User: ?1`. An earlier version typed the address there for show (cursor to the bar, Cmd+L, the URL key by key) before loading; it cost a second or more per navigation and hid nothing, so it was removed.
 - `back` → `Page.navigateToHistoryEntry` (or closing a history-less tab).
 - scrolling a click target into view → `DOM.scrollIntoViewIfNeeded`, inside `clickablePoint`.
 
@@ -497,7 +497,6 @@ On by default. All knobs flow through `executor.humanize` in the config:
       preClickPauseMsMax: 160,
       scrollDurationMs: 300,
       scrollJitterPx: 4,
-      typeOmnibox: true,
     }
   }
 }
@@ -565,7 +564,7 @@ The driver is built from the source in the checkout whenever a compiler is prese
 ## Open / deferred decisions
 
 - **Per-element interaction inside a cross-origin frame.** A cross-origin iframe is reported as one unreadable region. Reading and acting inside it needs multi-target stitching — deferred.
-- **Typing a URL for real.** `navigate` uses `Page.navigate`; the address-bar typing is cosmetic. Doing the load itself from the keyboard was tried and removed (dropped characters, stray tabs). Revisit only with a reliable way to hold off the first keystroke until the modifier is released.
+- **Typing a URL for real.** `navigate` uses `Page.navigate`, and nothing is typed in the address bar. Doing the load from the keyboard was tried and removed (dropped characters, stray tabs), and so was typing the address for show. There is no reason to revisit either: a page cannot see the address bar, and the request looks the same.
 - **Local addresses reached by a link.** The rule in `lib/address.js` covers the addresses given to `navigate` and `save_file`, and keeps a local page from being shown. Stopping the request itself — a link, a redirect — needs interception at the network level (`Fetch`).
 - **Fixed waits in the input path.** The waits for the page are event-driven (*Waiting for the page*). The pauses inside the input executor (`postFocusPauseMs`, `postClearPauseMs`, the pre-click pause, typing and mouse speeds) and the input guards (`userIdleMs`, `frontmostTimeoutMs`, the driver's reply allowance) are still fixed durations.
 

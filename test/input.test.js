@@ -299,8 +299,8 @@ const bboxOf = (node) => {
     };
 
     await testAsync('navigate: the page loads, and the next key press reaches the page, not the address bar', async () => {
-      // Through the executor, so the visible address-bar typing runs if it is
-      // configured — that is what used to leave the keyboard focus up there.
+      // A fresh window has the keyboard focus in the address bar; navigate
+      // hands it to the page.
       const obs = await run(act('navigate', null, { url: fixtureUrl }), await extract());
       assert.strictEqual(obs.status, 'ok', obs.error);
       const loaded = await until(state, s => s && s.log, session);

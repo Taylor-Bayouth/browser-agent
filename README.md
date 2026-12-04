@@ -259,8 +259,8 @@ is in front, the action stops and its answer names that app instead of waiting
 behind it.
 
 Reading the page uses Chrome DevTools Protocol, and so do three actions that are
-not mouse or keyboard input: loading a URL (the address-bar typing you see is
-cosmetic), going back in history, and scrolling a click target into view.
+not mouse or keyboard input: loading a URL (a page cannot see the address bar,
+so nothing is typed there), going back in history, and scrolling a click target into view.
 
 ## Configuration
 

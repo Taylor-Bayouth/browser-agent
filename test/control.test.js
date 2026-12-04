@@ -4660,31 +4660,14 @@ async function guardSuite() {
     assert.match(r.obs.error, /did not open as a page .*download/);
   });
 
-  await test('navigate with address-bar typing: the URL is typed for our process, then the page gets the focus back', async () => {
+  await test('navigate sends no mouse or keyboard input, and leaves the keyboard with the page', async () => {
     const session = makeFakeSession([makeBrief()]);
-    const quick = { enabled: true, typeOmnibox: true, keystrokeDelayMsMin: 0, keystrokeDelayMsMax: 0, mouseSpeedPxPerSec: 1e9, mouseJitterPx: 0 };
-    const { obs, driver } = await run(action('navigate', { args: { url: 'https://example.test/' } }), {
-      session, executor: { humanize: quick },
-      driver: { type: (cmd) => { session.calls.push(['typed-url']); return { typed: cmd.text.length, total: cmd.text.length }; } },
-    });
+    const { obs, driver } = await run(action('navigate', { args: { url: 'https://example.test/' } }), { session });
     assert.strictEqual(obs.status, 'ok', obs.error);
-    assert.deepStrictEqual(driver.ops.map(o => o.op), ['move', 'key', 'type']);
-    assert.ok(driver.ops.every(o => o.pid === CHROME_PID));
-    assert.strictEqual(sent(driver, 'type')[0].text, 'https://example.test/');
+    assert.deepStrictEqual(driver.ops, [], 'nothing is typed in the address bar');
     const order = session.calls.map(c => c[0]);
-    assert.strictEqual(order[order.length - 1], 'bringToFront', 'the last thing: focus back from the address bar to the page');
-    assert.ok(order.indexOf('typed-url') < order.lastIndexOf('bringToFront'));
-  });
-
-  await test('navigate with address-bar typing: a refusal of the cosmetic typing does not stop the load', async () => {
-    const session = makeFakeSession([makeBrief()]);
-    const quick = { enabled: true, typeOmnibox: true, keystrokeDelayMsMin: 0, keystrokeDelayMsMax: 0, mouseSpeedPxPerSec: 1e9, mouseJitterPx: 0 };
-    const { obs } = await run(action('navigate', { args: { url: 'https://example.test/' } }), {
-      session, executor: { humanize: quick },
-      driver: { key: () => { throw refusal('not-frontmost', 'the app changed'); } },
-    });
-    assert.strictEqual(obs.status, 'ok', obs.error);
-    assert.ok(session.calls.some(c => c[0] === 'navigate'));
+    assert.ok(order.includes('navigate'));
+    assert.strictEqual(order[order.length - 1], 'bringToFront', 'the last thing: the keyboard focus goes to the page');
   });
 }
 

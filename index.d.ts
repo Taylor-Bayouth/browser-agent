@@ -426,8 +426,6 @@ export interface HumanizeOptions {
   scrollDurationMs?: number;
   /** Per-tick variation in that gesture, in pixels. Default: 4. */
   scrollJitterPx?: number;
-  /** On navigate, type the URL into the address bar for show. Default: true. */
-  typeOmnibox?: boolean;
 }
 
 /**
