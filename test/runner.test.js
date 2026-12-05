@@ -342,6 +342,15 @@ const statusOf = (turn) => {
     assert.ok(seen[2].messages.some(m => m.content === '(earlier pictures were shown here)'));
   });
 
+  await test('the burst tools are offered only when the model sees screenshots', async () => {
+    const browser = () => { const b = fakeBrowser(); b.tools = [...b.tools, ...['capture_burst', 'keep_frame'].map(name => ({ type: 'function', function: { name, description: name, parameters: { type: 'object', properties: {}, required: [] } } }))]; return b; };
+    const names = (seen) => seen[0].tools.map(t => t.function.name);
+    const off = await go([[done()]], { browser: browser() });
+    assert.ok(!names(off.seen).includes('capture_burst') && !names(off.seen).includes('keep_frame'));
+    const on = await go([[done()]], { browser: browser(), images: true });
+    assert.ok(names(on.seen).includes('capture_burst') && names(on.seen).includes('keep_frame'));
+  });
+
   await test('the opening message says whether the model sees its screenshots', async () => {
     const off = await go([[done()]]);
     assert.match(off.seen[0].messages[1].content, /You cannot see screenshots in this run/);
