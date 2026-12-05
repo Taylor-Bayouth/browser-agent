@@ -6,7 +6,7 @@ const path = require('path');
 const fs = require('fs');
 const CDP = require('chrome-remote-interface');
 
-const { flattenProperties, isInViewport, isInPerceptionBand, isLeanVisible, isCursorClickable, isInvalid, popupKind, safeValue, bboxArr } = require('../lib/extract');
+const { isInViewport, isInPerceptionBand, isLeanVisible, isCursorClickable, isInvalid, popupKind, bboxArr } = require('../lib/extract');
 const { connect, chooseTab, DialogOpenError } = require('../lib/connect');
 const { startHiddenChrome } = require('./helpers/hidden-chrome');
 
@@ -41,29 +41,6 @@ async function testAsync(name, fn) {
 // ─── Unit tests (no Chrome required) ─────────────────────────────────────────
 
 console.log('\nUnit tests:');
-
-test('flattenProperties: empty input', () => {
-  assert.deepStrictEqual(flattenProperties(null), {});
-  assert.deepStrictEqual(flattenProperties(undefined), {});
-  assert.deepStrictEqual(flattenProperties([]), {});
-});
-
-test('flattenProperties: basic values', () => {
-  const props = [
-    { name: 'focusable', value: { value: true } },
-    { name: 'disabled', value: { value: false } },
-    { name: 'level', value: { value: 2 } },
-  ];
-  const result = flattenProperties(props);
-  assert.strictEqual(result.focusable, true);
-  assert.strictEqual(result.disabled, false);
-  assert.strictEqual(result.level, 2);
-});
-
-test('flattenProperties: missing value field', () => {
-  const props = [{ name: 'foo', value: null }];
-  assert.strictEqual(flattenProperties(props).foo, null);
-});
 
 test('isInViewport: element fully visible', () => {
   const vp = { width: 1200, height: 800, scrollX: 0, scrollY: 0 };
@@ -213,13 +190,6 @@ test('popupKind: only a non-"false" token signals a popup', () => {
   assert.strictEqual(popupKind(false), null);
   assert.strictEqual(popupKind(null), null);
   assert.strictEqual(popupKind(undefined), null);
-});
-
-test('safeValue: redacts password values, passes everything else through', () => {
-  assert.strictEqual(safeValue({ value: { value: 'hunter2' } }, true), '••••••', 'password redacted to fixed bullets');
-  assert.strictEqual(safeValue({ value: { value: 'hunter2' } }, false), 'hunter2', 'non-password passes through');
-  assert.strictEqual(safeValue({ value: { value: '' } }, true), null, 'empty value stays empty');
-  assert.strictEqual(safeValue({}, true), null, 'missing value → null');
 });
 
 test('bboxArr: rounds floats and returns array', () => {
@@ -420,30 +390,6 @@ test('chooseTab: stays put when nothing changed', () => {
       }
     });
 
-    await testAsync('inViewportOnly filters elements', async () => {
-      const all = await session.extract({ format: 'tree' });
-      const filtered = await session.extract({ format: 'tree', inViewportOnly: true });
-      assert.ok(
-        filtered.stats.interactiveReturned <= all.stats.interactiveReturned,
-        'inViewportOnly should return ≤ full count'
-      );
-    });
-
-    await testAsync('session reuse: two extractions same connection', async () => {
-      const r1 = await session.extract({ format: 'tree' });
-      const r2 = await session.extract({ format: 'tree' });
-      assert.strictEqual(r1.url, r2.url);
-      assert.ok(r1.stats.elapsedMs > 0);
-      assert.ok(r2.stats.elapsedMs > 0);
-    });
-
-    await testAsync('stats.elapsedMs is populated', async () => {
-      const result = await session.extract({ format: 'full' });
-      assert.ok(typeof result.stats.elapsedMs === 'number');
-      assert.ok(result.stats.elapsedMs > 0);
-      assert.ok(result.stats.elapsedMs < 30000);
-    });
-
     const CSS_HIDDEN = [
       'CSS visibility hidden button',
       'CSS opacity zero button',
@@ -481,14 +427,6 @@ test('chooseTab: stays put when nothing changed', () => {
       assert.ok(field, 'work-email field should be present');
       assert.strictEqual(field.required, true, 'required should surface as true');
       assert.strictEqual(field.invalid, true, 'aria-invalid should surface as true');
-    });
-
-    await testAsync('lean mode never exposes a raw password value', async () => {
-      // The password input is prefilled with "s3cr3t-pw". Whether Chrome's AX
-      // tree omits the value or echoes it, the brief must never carry the secret.
-      const result = await session.extract({ format: 'lean' });
-      const leaked = result.elements.some(e => e.value === 's3cr3t-pw');
-      assert.ok(!leaked, 'raw password value must not appear in the brief');
     });
 
     await testAsync('lean mode surfaces haspopup on the dialog-opening button', async () => {

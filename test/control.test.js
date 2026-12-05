@@ -405,7 +405,9 @@ async function reduceSuite() {
     assert.deepStrictEqual(lines.map(l => /"([^"]+)"/.exec(l)?.[1] || l), ['Above one', 'On screen one', 'On screen two', '… (1 more elements not shown — scroll to reveal them)']);
   });
 
-  await test('dedupeText collapses consecutive identical text', () => {
+  await test('two things that say the same are two things: both are listed', () => {
+    // (Neighbours with equal text used to be taken for one: of two table cells
+    // holding "3", or two list items "Pass", the second was left out.)
     const brief = makeBrief({
       elements: [],
       text: [
@@ -415,17 +417,15 @@ async function reduceSuite() {
       ],
       lookup: {},
     });
-    const v = reduce(brief, { dedupeText: true });
-    assert.strictEqual((v.listing.match(/Same/g) || []).length, 1, 'adjacent identical collapses');
-    assert.ok(v.listing.includes('Other'));
+    assert.deepStrictEqual(reduce(brief, { dedupeText: true }).listing.split('\n'), ['[@t1] paragraph "Same"', '[@t2] paragraph "Same"', '[@t3] paragraph "Other"']);
   });
 
-  await test('bbox-less nodes do not throw and order deterministically', () => {
+  await test('nodes without a position are listed last, in the order they came', () => {
     const brief = makeBrief({
-      elements: [{ ref: '@e1', role: 'button', name: 'A' }, { ref: '@e2', role: 'link', name: 'B' }],
-      text: [], lookup: { '@e1': 1, '@e2': 2 },
+      elements: [{ ref: '@e1', role: 'button', name: 'A' }, { ref: '@e2', role: 'link', name: 'B' }, { ref: '@e3', role: 'link', name: 'Placed', bbox: [0, 500, 50, 10] }],
+      text: [], lookup: { '@e1': 1, '@e2': 2, '@e3': 3 },
     });
-    assert.strictEqual(reduce(brief, {}).listing, reduce(brief, {}).listing);
+    assert.deepStrictEqual(reduce(brief, {}).listing.split('\n').map(l => /"([^"]+)"/.exec(l)[1]), ['Placed', 'A', 'B']);
   });
 
   await test('computeBriefHash: stable on content, ignores bbox, changes on name', () => {
