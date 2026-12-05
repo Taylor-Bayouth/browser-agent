@@ -440,6 +440,7 @@ const statusOf = (turn) => {
       '- Finish line: the things are collected',
       '- Turn 3 of 50, 0 of 120 minutes used.',
       '- Folder: empty.',
+      "- Save tokens: send the steps that do not depend on seeing each other's result together in one reply, as several tool calls.",
       "- Before any step that spends money, sends or posts something in the user's name, or cannot be undone: ask_user first, and go ahead only on a clear yes.",
     ].join('\n'));
     const auto = await go([[done()]], { autoApprove: true });
