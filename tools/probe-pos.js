@@ -5,7 +5,7 @@
 // screen coords, the same space browser-input posts clicks to) every 500ms.
 //
 // Usage:
-//   node probe-pos.js
+//   node tools/probe-pos.js
 // Then physically hover your mouse over the target element and read the x,y.
 // Compare against the [coords] "screen" value the agent computed for that
 // element to find the offset/scale error in lib/executors/os.js pageToScreen.

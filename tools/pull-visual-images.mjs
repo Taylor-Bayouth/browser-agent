@@ -14,7 +14,7 @@ if (!pageUrl) {
   process.exit(1);
 }
 
-const output = process.argv[3] || process.env.OUT || 'outputs/visual-images.json';
+const output = process.argv[3] || process.env.OUT || 'output/visual-images.json';
 const endpoint = process.env.CDP_ENDPOINT || 'http://127.0.0.1:9222';
 const waitMs = Number(process.env.WAIT_MS || 2000);
 

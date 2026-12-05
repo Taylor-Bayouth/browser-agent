@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 'use strict';
 
-require('dotenv').config();
-
 // Verification tool: extracts the SAME lean brief a model is shown,
 // then paints a labeled box over every detected element on the live page. This
 // confirms the whole extract→reduce pipeline end-to-end:
@@ -13,8 +11,8 @@ require('dotenv').config();
 //   - box present but labeled wrong → naming/selection problem, not geometry
 //
 // Usage:
-//   node debug-overlay.js            # draw boxes, leave them up
-//   node debug-overlay.js --clear    # remove a previous overlay
+//   node tools/debug-overlay.js            # draw boxes, leave them up
+//   node tools/debug-overlay.js --clear    # remove a previous overlay
 //
 // Boxes are drawn in page (document) coordinates, matching brief bbox space.
 // Color shows click hittability at the current scroll position:
@@ -66,7 +64,7 @@ async function main() {
     await session.client.Runtime.evaluate({
       expression: `(${overlayFn.toString()})(${JSON.stringify(els)})`,
     });
-    console.log('overlay drawn. Run "node debug-overlay.js --clear" to remove.');
+    console.log('overlay drawn. Run "node tools/debug-overlay.js --clear" to remove.');
   } finally {
     await session.close();
   }
