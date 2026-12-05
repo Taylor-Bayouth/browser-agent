@@ -49,14 +49,20 @@ function lanAddress() {
   return null;
 }
 
-const sameKey = (given, key) => {
-  if (typeof given !== 'string' || given.length !== key.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(given), Buffer.from(key));
-};
+// Whether the key given is the key. Both are hashed first and the hashes
+// compared in constant time: two hashes are always the same length, so no key
+// of any length or characters can make the comparison itself fail. (Comparing
+// the keys directly threw on a wrong key of the same length in characters but
+// not in bytes, and that one request, from anyone on the network, ended the
+// server and the run in it.)
+const hashed = (text) => crypto.createHash('sha256').update(text).digest();
+const sameKey = (given, key) => typeof given === 'string' && crypto.timingSafeEqual(hashed(given), hashed(key));
 
 // One picture of the main display, pointer included, shrunk to FRAME_WIDTH.
 // The capture runs as the process that started the server, so the Terminal it
-// was started from needs Screen Recording permission.
+// was started from needs Screen Recording permission. The two programs work on
+// files, which are removed as soon as the picture is read: a picture of the
+// screen is not left on the disk between requests, or after the server.
 function captureScreen(dir) {
   const raw = path.join(dir, 'screen.jpg');
   const small = path.join(dir, 'small.jpg');
@@ -64,15 +70,19 @@ function captureScreen(dir) {
     execFile(cmd, args, { timeout: 10000 }, (err) => (err ? reject(err) : resolve())));
   return run('/usr/sbin/screencapture', ['-x', '-C', '-m', '-t', 'jpg', raw])
     .then(() => run('/usr/bin/sips', ['-Z', String(FRAME_WIDTH), '-s', 'formatOptions', '60', raw, '--out', small]))
-    .then(() => fs.readFileSync(small));
+    .then(() => fs.readFileSync(small))
+    .finally(() => { for (const file of [raw, small]) fs.rmSync(file, { force: true }); });
 }
 
 // `watch()` says what the run is doing: { running, lines, question }.
 // `capture` is replaceable for tests.
 function createViewServer({ key, watch, capture, stop } = {}) {
   if (!key) throw new Error('the view page needs a key');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ba-view-'));
-  const grab = capture || (() => captureScreen(dir));
+  // The folder the capture programs work in: made when the first picture is
+  // taken, and removed when the server closes or the process ends.
+  let dir = null;
+  const grab = capture || (() => captureScreen(dir ??= fs.mkdtempSync(path.join(os.tmpdir(), 'ba-view-'))));
+  const removeDir = () => { if (dir) fs.rmSync(dir, { recursive: true, force: true }); };
   let frame = null;        // { at, bytes }
   let taking = null;       // the capture under way, shared by everyone asking
 
@@ -86,12 +96,13 @@ function createViewServer({ key, watch, capture, stop } = {}) {
     return taking;
   };
 
-  const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://view');
+  const answer = async (req, res) => {
     const send = (status, type, body) => {
       res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff' });
       res.end(body);
     };
+    let url;
+    try { url = new URL(req.url, 'http://view'); } catch { return send(400, 'text/plain', 'not an address this page has'); }
     const stopping = req.method === 'POST' && url.pathname === '/stop';
     if (req.method !== 'GET' && !stopping) return send(405, 'text/plain', 'this page can only show, and stop a run');
     if (!sameKey(url.searchParams.get('k'), key)) return send(403, 'text/plain', 'Open the address browser-agent printed, with its key.');
@@ -128,8 +139,19 @@ function createViewServer({ key, watch, capture, stop } = {}) {
       catch (err) { return send(503, 'text/plain', `could not take a picture of the screen: ${err?.message || err}`); }
     }
     return send(404, 'text/plain', 'not found');
+  };
+
+  // Whatever a request holds, it gets an answer and nothing more. Nothing that
+  // goes wrong in answering one may end the process: it has a run going in it,
+  // and this is the one server other devices can reach.
+  const server = http.createServer((req, res) => {
+    answer(req, res).catch(() => {
+      if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain', 'cache-control': 'no-store' });
+      res.end();
+    });
   });
-  server.on('close', () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* already gone */ } });
+  process.once('exit', removeDir);
+  server.on('close', () => { process.removeListener('exit', removeDir); removeDir(); });
   return server;
 }
 
@@ -269,4 +291,4 @@ const PAGE = `<!doctype html>
 </script>
 `;
 
-module.exports = { createViewServer, viewKey, lanAddress, KEY_FILE };
+module.exports = { createViewServer, viewKey, lanAddress };

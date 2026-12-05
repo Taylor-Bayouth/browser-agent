@@ -56,6 +56,12 @@
   </div>
 </details>
 
+<section id="tellBox" class="card" hidden>
+  <label for="tell">Tell it something while it works</label>
+  <div class="row"><input type="text" id="tell" placeholder="A fact, a correction, a place to look. It reads this before its next step."><button id="tellSend">Tell it</button></div>
+  <div class="hint" id="tellNote"></div>
+</section>
+
 <section id="askBox" class="card ask" hidden>
   <label for="answer">The model asks</label>
   <div id="question"></div>
@@ -117,6 +123,8 @@
 
     $('go').disabled = state.running;
     $('stop').hidden = !state.running;
+    $('tellBox').hidden = !state.running;
+    if (!state.running) $('tellNote').textContent = '';
     $('logBox').hidden = next === 0;
     $('note').textContent = state.running ? 'Working in the browser. Leave the mouse and keyboard alone; this page comes back when it is done or has a question.' : '';
 
@@ -139,7 +147,7 @@
       const moved = versions.length > 1 ? ` (it was first: ${versions[0].line}; changed because: ${versions.at(-1).why || 'no reason was given'})` : '';
       $('finishLine').textContent = result.finishLine ? `The model's finish line: ${result.finishLine}${moved}` : '';
       $('summary').textContent = result.summary;
-      $('files').textContent = [result.files.length ? `Saved: ${result.files.slice(0, 20).join(', ')}${result.files.length > 20 ? `, … and ${result.files.length - 20} more` : ''}` : 'No files were saved.', `${result.turns} steps · ${result.tokens.in + result.tokens.out} tokens`].join('  ·  ');
+      $('files').textContent = [result.files.length ? `Saved: ${result.files.slice(0, 20).join(', ')}${result.files.length > 20 ? `, … and ${result.files.length - 20} more` : ''}` : 'No files were saved.', `${result.turns} steps · ${result.tokens.in + result.tokens.out} tokens${result.cost != null ? ` · $${result.cost.toFixed(4)}` : ''}`].join('  ·  ');
       $('open').hidden = !folder;
     }
   }
@@ -162,6 +170,14 @@
   };
   $('stop').onclick = () => call('POST', '/stop');
   $('send').onclick = () => call('POST', '/answer', { text: $('answer').value });
+  $('tellSend').onclick = async () => {
+    try {
+      await call('POST', '/tell', { text: $('tell').value });
+      $('tell').value = '';
+      $('tellNote').textContent = 'Passed on. It will see it before its next step.';
+    } catch (err) { $('tellNote').textContent = err.message; }
+  };
+  $('tell').onkeydown = (e) => { if (e.key === 'Enter') $('tellSend').click(); };
   $('answer').onkeydown = (e) => { if (e.key === 'Enter') $('send').click(); };
   $('open').onclick = () => call('POST', '/open', { folder }).catch(err => { $('note').textContent = err.message; });
   // Choosing an earlier run brings its goal back, to continue toward it.

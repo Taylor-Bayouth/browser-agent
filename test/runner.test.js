@@ -902,9 +902,12 @@ const statusOf = (turn) => {
   });
 
   await test('the start page takes requests only from the page it served', async () => {
-    const { server, token, runFolder } = require('../runner/ui');
+    const { createStartServer } = require('../runner/ui');
+    const started = [];
+    const { server, token } = createStartServer({ run: async (goal) => { started.push(goal); throw new Error('no run was to start'); }, runsDir: tmp(), env: {} });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    const base = `http://127.0.0.1:${server.address().port}`;
+    const port = server.address().port;
+    const base = `http://127.0.0.1:${port}`;
     try {
       const status = async (path, init) => (await fetch(base + path, init)).status;
       assert.strictEqual(await status('/'), 403, 'the page, without the token');
@@ -913,11 +916,76 @@ const statusOf = (turn) => {
       assert.strictEqual(await status('/state', { headers: { 'x-token': token } }), 200);
       assert.strictEqual(await status('/run', { method: 'POST', body: '{"goal":"x"}' }), 403, 'another page cannot start a run');
       // Reached under a name pointed at this computer, even with the token.
-      const named = await new Promise((resolve, reject) => require('http')
-        .get(`${base}/state`, { headers: { 'x-token': token, host: 'evil.example' } }, res => { res.resume(); resolve(res.statusCode); }).on('error', reject));
-      assert.strictEqual(named, 403);
+      const raw = (path, headers = {}) => new Promise((resolve, reject) => require('http')
+        .get({ host: '127.0.0.1', port, path, headers }, res => { res.resume(); resolve(res.statusCode); }).on('error', reject));
+      assert.strictEqual(await raw('/state', { 'x-token': token, host: 'evil.example' }), 403);
+      // An address the parser refuses is answered, and the server goes on (it used to end the process).
+      assert.strictEqual(await raw('//'), 400);
+      assert.strictEqual(await status('/state', { headers: { 'x-token': token } }), 200);
+      assert.deepStrictEqual(started, [], 'none of it started a run');
     } finally { server.close(); server.closeAllConnections(); }
-    for (const name of ['..', '../x', '/tmp', 'a/b', '', 'no-such-run']) assert.strictEqual(runFolder(name), null, name);
+  });
+
+  await test('the start page runs one run at a time: its steps, its question and the answer, Stop, and its folder', async () => {
+    const { createStartServer } = require('../runner/ui');
+    const runsDir = tmp();
+    const earlier = '2026-01-01-000000-an-earlier-goal';
+    fs.mkdirSync(path.join(runsDir, earlier));
+    fs.writeFileSync(path.join(runsDir, earlier, 'run.log'), '2026-01-01T00:00:00.000Z\ngoal: an earlier goal\n');
+    // A run that says a line, asks, says the answer, and then works until it is stopped.
+    let given = null;
+    const run = async (goal, opts) => {
+      given = { goal, opts };
+      opts.log('turn 1');
+      opts.log(`answered: ${await opts.ask('which colour?')}`);
+      await new Promise(resolve => opts.signal.addEventListener('abort', resolve));
+      return { status: 'stopped', success: false, summary: 'stopped by the user', dir: path.join(runsDir, 'the-new-run'), files: [], turns: 1, tokens: { in: 1, out: 1, cached: 0 }, cost: null };
+    };
+    const revealed = [];
+    const quiet = console.error;
+    console.error = () => {};   // the server also prints each step
+    const { server, token } = createStartServer({ run, runsDir, env: { OPENAI_MODEL: 'test-model' }, reveal: (dir) => revealed.push(dir) });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const api = async (method, path, body) => {
+      const res = await fetch(base + path, { method, headers: { 'x-token': token, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+      return { status: res.status, body: await res.json() };
+    };
+    try {
+      const idle = (await api('GET', '/state')).body;
+      assert.deepStrictEqual([idle.running, idle.defaults.model, idle.runs], [false, 'test-model', [{ name: earlier, goal: 'an earlier goal' }]]);
+      // A run's goal is read from its log once, not on every request.
+      fs.rmSync(path.join(runsDir, earlier, 'run.log'));
+      assert.deepStrictEqual((await api('GET', '/state')).body.runs, idle.runs);
+
+      assert.strictEqual((await api('POST', '/run', { goal: '  ' })).body.error, 'type what the browser should do');
+      assert.strictEqual((await api('POST', '/run', { goal: 'find it', continueFrom: 'no-such-run' })).body.error, 'that earlier run is no longer there');
+      assert.strictEqual((await api('POST', '/run', { goal: ' find it ' })).status, 200);
+      assert.strictEqual((await api('POST', '/run', { goal: 'another' })).body.error, 'a run is already going');
+      assert.deepStrictEqual([given.goal, given.opts.model, given.opts.signedIn, given.opts.autoApprove, given.opts.images, given.opts.maxTurns, given.opts.minutes],
+        ['find it', 'test-model', true, false, false, 1000, 120], 'the defaults are run()\'s own: signed in, asking first, no pictures');
+
+      const asking = (await api('GET', '/state?from=0')).body;
+      assert.deepStrictEqual([asking.running, asking.question, asking.lines], [true, 'which colour?', ['turn 1']]);
+      await api('POST', '/answer', { text: 'red' });
+      const answered = (await api('GET', `/state?from=${asking.next}`)).body;
+      assert.deepStrictEqual([answered.question, answered.lines], [null, ['answered: red']], 'only the lines not yet shown');
+
+      // Something told to the run while it works is handed over the next time it asks, once.
+      assert.strictEqual((await api('POST', '/tell', { text: '  ' })).body.error, 'type what the run should know');
+      assert.strictEqual((await api('POST', '/tell', { text: ' look in Lisbon ' })).status, 200);
+      assert.deepStrictEqual([given.opts.hear(), given.opts.hear()], [['look in Lisbon'], []]);
+
+      await api('POST', '/stop');
+      assert.strictEqual((await api('POST', '/tell', { text: 'too late' })).body.error, 'no run is going');
+      const done = (await api('GET', '/state')).body;
+      assert.deepStrictEqual([done.running, done.result.status, done.result.folder], [false, 'stopped', 'the-new-run']);
+
+      // A folder is shown only by its plain name under the runs folder.
+      assert.strictEqual((await api('POST', '/open', { folder: earlier })).status, 200);
+      for (const name of ['..', '../x', '/tmp', 'a/b', '', 'no-such-run']) assert.strictEqual((await api('POST', '/open', { folder: name })).status, 400, name);
+      assert.deepStrictEqual(revealed, [path.join(runsDir, earlier)]);
+    } finally { console.error = quiet; server.close(); server.closeAllConnections(); }
   });
 
   await test('temperature and thinking effort come from the environment, and are left out when not set', () => {
@@ -948,6 +1016,14 @@ const statusOf = (turn) => {
       assert.strictEqual((await get('/')).status, 403, 'no key');
       const wrong = key.slice(0, -1) + (key.endsWith('0') ? '1' : '0');
       assert.strictEqual((await get('/status?k=' + wrong)).status, 403, 'wrong key');
+      assert.strictEqual((await get('/status?k=' + key)).status, 200);
+      // A wrong key as long as the real one in characters but not in bytes, and an
+      // address the parser refuses: each is answered, and the server goes on. (Either
+      // one used to end the process, and the run with it, with no key needed.)
+      assert.strictEqual((await get('/status?k=' + encodeURIComponent('é' + key.slice(1)))).status, 403);
+      const refused = await new Promise((resolve, reject) => require('http')
+        .get({ host: '127.0.0.1', port: server.address().port, path: '//' }, res => { res.resume(); resolve(res.statusCode); }).on('error', reject));
+      assert.strictEqual(refused, 400);
       assert.strictEqual((await get('/status?k=' + key)).status, 200);
       assert.strictEqual((await get('/frame.jpg?k=' + key)).status, 409, 'no run, no picture');
       assert.strictEqual(taken, 0);
