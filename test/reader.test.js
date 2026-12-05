@@ -67,7 +67,7 @@ function buildPage(kids, opts = {}) {
   function buildDoc(rootKids, { frameId, url, htmlStyle = {} }) {
     const doc = {
       documentURL: intern(url), frameId: intern(frameId),
-      nodes: { nodeName: [], nodeType: [], parentIndex: [], backendNodeId: [], attributes: [], contentDocumentIndex: { index: [], value: [] } },
+      nodes: { nodeName: [], nodeType: [], nodeValue: [], parentIndex: [], backendNodeId: [], attributes: [], contentDocumentIndex: { index: [], value: [] } },
       layout: { nodeIndex: [], bounds: [], styles: [] },
       textBoxes: { layoutIndex: [], bounds: [], start: [], length: [] },
     };
@@ -75,11 +75,12 @@ function buildPage(kids, opts = {}) {
     documents.push(doc);
     const ax = [];
 
-    const addDom = (tag, parent, attrs, box, style, type = 1) => {
+    const addDom = (tag, parent, attrs, box, style, type = 1, value = '') => {
       const index = doc.nodes.nodeName.length;
       const backend = nextBackend++;
       doc.nodes.nodeName.push(intern(tag));
       doc.nodes.nodeType.push(type);
+      doc.nodes.nodeValue.push(intern(value));
       doc.nodes.parentIndex.push(parent);
       doc.nodes.backendNodeId.push(backend);
       const flat = [];
@@ -101,7 +102,8 @@ function buildPage(kids, opts = {}) {
 
     const walk = (n, parentDom, parentAx) => {
       // A run of text is a node of type 3; everything else here is an element.
-      const dom = addDom(n.tag || 'DIV', parentDom, n.attrs, n.box, n.style, n.tag === '#text' ? 3 : 1);
+      // `text` is what a run of text says in the DOM (its name, if left out).
+      const dom = addDom(n.tag || 'DIV', parentDom, n.attrs, n.box, n.style, n.tag === '#text' ? 3 : 1, n.tag === '#text' ? (n.text ?? n.name ?? '') : '');
       n.backend = dom.backend;
       if (n.box && n.tag === '#text') {
         const layoutIndex = doc.layout.nodeIndex.length - 1;
@@ -305,6 +307,38 @@ async function offlineSuite() {
     assert.match(lines[0], /\(opens menu\)/);
     assert.match(lines[1], /\(opens dialog\)/);
     assert.doesNotMatch(lines[2], /opens/);
+  });
+
+  await test('a dialog that is drawn but hidden from the accessibility tree is read from the page itself', async () => {
+    // What cnn.com does: the dialog sits in an aria-hidden wrapper, so Chrome's
+    // tree has nothing for it (no node here has a role or a name).
+    const dom = (name, box) => ({ tag: '#text', text: name, box });
+    const dialog = (extra = {}) => ({ attrs: { 'aria-hidden': 'true' }, box: [0, 0, 1000, 800], kids: [{
+      attrs: { role: 'dialog', 'aria-modal': 'true' }, box: [300, 200, 400, 300], ...extra, kids: [
+        { tag: 'H2', box: [320, 210, 300, 30], kids: [dom('Legal Terms', [320, 210, 300, 30])] },
+        { tag: 'SPAN', kids: [{ tag: '#text', text: 'not drawn' }] },
+        { tag: 'P', box: [320, 250, 360, 60], kids: [
+          dom('  You agree to the ', [320, 250, 120, 20]),
+          { tag: 'A', attrs: { href: '/terms' }, box: [440, 250, 90, 20], kids: [dom('Terms of Use', [440, 250, 90, 20])] },
+        ] },
+        { tag: 'SPAN', attrs: { 'aria-hidden': 'true' }, box: [320, 320, 20, 20], kids: [dom('★', [320, 320, 20, 20])] },
+        { tag: 'A', attrs: { role: 'button' }, box: [440, 400, 120, 40], kids: [dom('Agree', [440, 400, 120, 40])] },
+      ],
+    }] });
+    const { lines, brief } = await read([dialog()]);
+    assert.deepStrictEqual(lines, [
+      '[@t1] heading "Legal Terms"',
+      '[@t3] "You agree to the"',
+      '[@e1] link "Terms of Use" -> https://example.test/terms',
+      '[@e2] button "Agree"',
+    ]);
+    assert.ok(Number.isInteger(brief.lookup['@e2']), 'the button can be acted on: its ref leads to its DOM node');
+
+    // Not drawn (a closed dialog kept in the page): nothing is listed.
+    assert.deepStrictEqual((await read([dialog({ style: { visibility: 'hidden' } })])).lines, []);
+    // Hidden content that is no dialog stays out: the page behind an open one.
+    const behind = { attrs: { 'aria-hidden': 'true' }, box: [0, 0, 1000, 800], kids: [{ tag: 'A', attrs: { href: '/x' }, box: [10, 10, 80, 20], kids: [dom('Home', [10, 10, 80, 20])] }] };
+    assert.deepStrictEqual((await read([behind])).lines, []);
   });
 
   await test('a label is listed once: not again as the text inside its link, button or heading', async () => {

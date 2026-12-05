@@ -20,7 +20,7 @@ async function extract(opts = {}) {
 
 module.exports = {
   // Browser control for a model, in OpenAI's tool schema.
-  openBrowser,        // → Browser { tools, toolsFor(format), observe(), call(toolCall), toFront(), close() }
+  openBrowser,        // → Browser { tools, toolsFor(format), observe(), call(toolCall), toFront(), stepBack(), close() }
   toolDefinitions,    // the tool definitions on their own, without opening a browser
 
   // Reading a page without acting on it.

@@ -648,8 +648,17 @@ export declare class Browser {
    */
   toFront(): Promise<boolean>;
   /**
+   * Give the front back to the app the browser took it from when the controller
+   * was set up (usually the terminal the host runs in), if the browser is still
+   * in front. Resolves to whether it was given back.
+   */
+  stepBack(): Promise<boolean>;
+  /**
    * Stop the input driver, and close the CDP session if this controller opened
-   * it. Waits for a call already in flight.
+   * it. Waits for a call already in flight. Before anything is shut down, the
+   * front goes back to the app the browser took it from when the controller
+   * was set up, whatever is in front by then; when that app is not known or
+   * has quit, to the app this program was started from.
    */
   close(): Promise<void>;
 }

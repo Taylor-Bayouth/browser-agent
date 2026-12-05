@@ -692,6 +692,44 @@ async function screenshotSuite() {
     assert.strictEqual(out.ref, '@r1');
   });
 
+  await test('a link around a picture is cropped to take the picture in, and the size is reported', async () => {
+    // The link is a line of text at [100,200,300,40]; its poster is drawn above it.
+    const dom = (children) => ({
+      describeNode: async ({ backendNodeId }) => { assert.strictEqual(backendNodeId, 111); return { node: { nodeName: 'A', children } }; },
+      // Viewport coordinates: the page is scrolled 500 down.
+      getBoxModel: async ({ backendNodeId }) => { assert.strictEqual(backendNodeId, 900); return { model: { border: [100, -450, 264, -450, 264, -204, 100, -204] } }; },
+    });
+    const s = fakeSession();
+    s.client.Page.getLayoutMetrics = async () => ({ cssVisualViewport: { pageX: 0, pageY: 500 } });
+    s.client.DOM = dom([{ nodeName: 'SPAN', children: [{ nodeName: 'IMG', backendNodeId: 900 }] }]);
+    const out = await screenshot({ session: s, brief: makeBrief(), ref: '@e1' });
+    assert.deepStrictEqual(s.calls[0].clip, { x: 100, y: 50, width: 300, height: 246, scale: 1 });
+    assert.deepStrictEqual([out.width, out.height], [300, 246]);
+
+    // The picture is not written inside the link but slotted into it by the page.
+    const slotted = fakeSession();
+    slotted.client.Page.getLayoutMetrics = async () => ({ cssVisualViewport: { pageX: 0, pageY: 500 } });
+    slotted.client.DOM = {
+      describeNode: async ({ backendNodeId }) => ({ node: backendNodeId === 111
+        ? { nodeName: 'A', children: [{ nodeName: 'SLOT', distributedNodes: [{ nodeName: 'RT-IMG', backendNodeId: 800 }] }] }
+        : { nodeName: 'RT-IMG', shadowRoots: [{ nodeName: '#document-fragment', children: [{ nodeName: 'IMG', backendNodeId: 900 }] }] } }),
+      getBoxModel: s.client.DOM.getBoxModel,
+    };
+    await screenshot({ session: slotted, brief: makeBrief(), ref: '@e1' });
+    assert.deepStrictEqual(slotted.calls[0].clip, { x: 100, y: 50, width: 300, height: 246, scale: 1 });
+
+    // No picture inside, or Chrome will not say: the node's own box.
+    for (const DOM of [dom([{ nodeName: 'SPAN', children: [] }]), { describeNode: async () => { throw new Error('gone'); }, getBoxModel: async () => ({}) }]) {
+      const plain = fakeSession();
+      plain.client.Page.getLayoutMetrics = async () => ({ cssVisualViewport: { pageX: 0, pageY: 0 } });
+      plain.client.DOM = DOM;
+      await screenshot({ session: plain, brief: makeBrief(), ref: '@e1' });
+      assert.deepStrictEqual(plain.calls[0].clip, { x: 100, y: 200, width: 300, height: 40, scale: 1 });
+    }
+    // A picture of the visible page has no crop size.
+    assert.strictEqual((await screenshot({ session: fakeSession(), brief: makeBrief() })).width, null);
+  });
+
   await test('element ref with array bbox is normalized to a clip', async () => {
     const s = fakeSession();
     const out = await screenshot({ session: s, brief: makeBrief(), ref: '@e1' });  // bbox [100,200,300,40]
@@ -4668,6 +4706,34 @@ async function guardSuite() {
       assert.deepStrictEqual(sent(driver, 'raise').map(o => o.pid), [CHROME_PID]);
     } finally { await browser.close(); }
     assert.strictEqual(await browser.toFront(), false, 'a closed controller raises nothing');
+  });
+
+  await test('stepBack gives the front to the app Chrome took it from, only while Chrome has it; close steps back', async () => {
+    const { browser, driver } = await openTestBrowser([makeBrief()]);
+    assert.strictEqual(await browser.stepBack(), false, 'nothing to go back to when setup raised nothing');
+    browser._cameFrom = 777;
+    await browser.stepBack();
+    assert.deepStrictEqual(sent(driver, 'raise').map(o => o.pid), [777]);
+    await browser.close();
+    assert.deepStrictEqual(sent(driver, 'raise').map(o => o.pid), [777, 777], 'close steps back too');
+
+    nextDriver({ frontapp: () => ({ pid: 9999, name: 'Mail' }) });
+    const other = await openTestBrowser([makeBrief()]);
+    other.browser._cameFrom = 777;
+    try {
+      assert.strictEqual(await other.browser.stepBack(), false);
+      assert.deepStrictEqual(sent(other.driver, 'raise'), [], 'the person is in another app: nothing is moved');
+    } finally { await other.browser.close(); }
+    assert.deepStrictEqual(sent(other.driver, 'raise').map(o => o.pid), [777], 'close gives the front back whatever has it');
+
+    // The app the front was taken from is gone (or was never known): the app
+    // this program was started from gets it, and nothing past it is tried.
+    nextDriver({ raise: (op) => ({ raised: op.pid === 55 }) });
+    const gone = await openTestBrowser([makeBrief()]);
+    gone.browser._cameFrom = 777;
+    gone.browser._callers = [44, 55, 66];
+    await gone.browser.close();
+    assert.deepStrictEqual(sent(gone.driver, 'raise').map(o => o.pid), [777, 44, 55]);
   });
 
   await test('navigate sends no mouse or keyboard input, and leaves the keyboard with the page', async () => {
