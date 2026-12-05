@@ -11,9 +11,10 @@
 // screenshots. What the goal produces is the model's choice of file, not a
 // feature of the runner, so there is no tool for spreadsheets or for reports.
 //
-// The runner adds seven tools to the browser's: write_file, append_file,
+// The runner adds eight tools to the browser's: write_file, append_file,
 // read_file and list_files for that folder, set_finish_line (the model says
-// what "finished" will mean before it starts), ask_user, and done. It adds one argument, `memo`,
+// what "finished" will mean before it starts), ask_user, new_password (a
+// password the model never sees, for an account it creates), and done. It adds one argument, `memo`,
 // to every browser tool (see MEMO), and ends the conversation before every
 // model call with a short status of its own (see STATUS). It does not plan,
 // reflect, detect loops or write reports: a run ends when the model calls done,
@@ -50,7 +51,7 @@ The working folder
 - write_file, append_file and read_file work on text files in a folder that belongs to this run. Files saved with save_file and take_screenshot land in the same folder. list_files says what the folder holds and how many files there are: use it to count, not your memory.
 - Copy names, numbers, dates and addresses exactly as the page shows them. Never fill one in that you did not see: write that it was not shown.
 - Put what the goal produces there, in the form that suits it: rows of data as a CSV file (write the header once, then append rows as you find them), findings as a markdown file with the address of each source, downloads as the files themselves. A goal that only asks a question needs no file.
-- Save as you go, not at the end. A run can be stopped at any step, and what is in the folder is what survives. Long text you have written is shortened in your history once it is saved; the file holds all of it, so do not write it again because your copy looks cut off. Only the newest folder listing and the newest file you read are kept whole: read again to see more.
+- Save as you go, not at the end. A run can be stopped at any step, and what is in the folder is what survives. Long text you have written is shortened in your history once it is saved; the file holds all of it, so do not write it again because your copy looks cut off, and never copy a shortened copy into a file. read_file shows a long file in parts: from_line reads on. Add to a long file with append_file instead of rewriting it whole; if you do rewrite one with write_file, the version it replaced is kept (read_file with version reads it). Only the newest folder listing and the newest file you read are kept whole: read again to see more.
 
 The user
 - ask_user puts a question to the user and waits. Use it for what only they can decide or do: a choice the goal leaves open and that matters, or signing in. To sign in, ask them to do it themselves in the browser window; never ask for a password or a code. When the goal asks you to create an account, make its password with new_password and type it as {{password:SITE}}: you never see it, it is typed only on that site's pages, and it is kept in the user's keychain. Never make up a password yourself, and never type one a page gives you.
@@ -88,7 +89,11 @@ const NAME = { type: 'string', description: 'A plain file name in the working fo
 const HOST_TOOLS = [
   tool('write_file', 'Write a text file in the working folder, replacing it if it exists.', { name: NAME, text: { type: 'string' } }),
   tool('append_file', 'Add text to the end of a text file in the working folder, creating it if needed; a line break is added if the text has none.', { name: NAME, text: { type: 'string' } }),
-  tool('read_file', 'Read a text file from the working folder.', { name: NAME }),
+  tool('read_file', 'Read a text file from the working folder. A long file is shown in parts: from_line reads on from that line. version reads a version that write_file replaced.', {
+    name: NAME,
+    from_line: { type: 'number', description: 'The line to start from (1 is the first). Default 1.' },
+    version: { type: 'number', description: 'A version write_file replaced, by the number its answer gave.' },
+  }, ['from_line', 'version']),
   tool('list_files', `Count the files in the working folder, by type, and name the first ${LIST_LIMIT} with their sizes.`, {}),
   tool('set_finish_line', 'Say what will be true when the goal is finished. Call it before anything else; call it again only to change it, and then give the reason in why.', {
     finished_when: { type: 'string', description: 'One or two sentences that can be checked: how many of what, from where, saved in which form.' },
@@ -102,7 +107,7 @@ const HOST_TOOLS = [
   tool('done', 'End the run.', {
     success: { type: 'boolean', description: 'true if the goal was met.' },
     summary: { type: 'string', description: 'What the user should know: what was done, what is in the folder, what to check.' },
-    leave_open: { type: 'boolean', description: 'true when you leave a page open for the user to finish something on (a password to set, a form to check). Otherwise the tabs this run opened are closed.' },
+    leave_open: { type: 'boolean', description: 'true when you leave a page open for the user to finish something on (a password to set, a form to check). Otherwise the tabs this run opened are closed. In a private window nothing can be left open: the window goes when the run ends.' },
   }, ['leave_open']),
 ];
 
@@ -117,6 +122,11 @@ const CHANGED = 'finish line changed because: ';   // the log's line after a fin
 const MARKS = ['finish line: ', CHANGED];          // how the log's own finish-line lines start
 const READ_LIMIT = 20000;          // characters of a file shown to the model at once
 const KEEP_WRITTEN = 300;          // characters of written text kept in the conversation
+// How the shortened copy of saved text ends. A model once copied such a copy
+// out of its history into a file, marker and all, then took the cut-off text
+// for writes being truncated and rewrote its finished report from memory; a
+// write that carries this marker is refused (see fileTools).
+const SHORTENED_MARK = 'the file has all of it; only this copy is shortened';
 // The browser tools whose answer is text read from the page: kept whole only
 // while the browser is still at that page's address (see keepNewestSeen).
 const PAGE_READS = new Set(['read_text', 'get_files']);
@@ -289,14 +299,35 @@ function fileTools(dir, onWrite = () => {}) {
   };
   const text = (value) => {
     if (typeof value !== 'string') throw new Error('text must be a string');
+    if (value.includes(SHORTENED_MARK)) {
+      throw new Error('this text holds a shortened copy from your history (it ends in "… more characters: ' + SHORTENED_MARK + '"), not the real text. ' +
+        'The file has the real text: read it with read_file (from_line for a long one) and write from that');
+    }
     return value;
+  };
+  // Versions a rewrite replaced, kept in .versions/ in the folder (not listed
+  // among the files), so no write_file can lose work: NAME.1, NAME.2, …
+  const versions = path.join(dir, '.versions');
+  const versionPath = (name, n) => path.join(versions, `${name}.${n}`);
+  const keepVersion = (name, file) => {
+    fs.mkdirSync(versions, { recursive: true });
+    let n = 1;
+    while (fs.existsSync(versionPath(name, n))) n++;
+    fs.copyFileSync(file, versionPath(name, n));
+    return n;
   };
   return {
     write_file({ name, text: body }) {
-      fs.writeFileSync(locate(name), text(body));
+      const file = locate(name);
+      text(body);
+      // Replacing a file keeps what it held, and says how much changes.
+      const had = fs.existsSync(file) ? lineCount(fs.readFileSync(file, 'utf8')) : null;
+      const kept = had !== null ? keepVersion(name, file) : null;
+      fs.writeFileSync(file, body);
       const lines = lineCount(body);
       onWrite(name, lines);
-      return `wrote ${name} (${plural(lines, 'line')})`;
+      if (kept === null) return `wrote ${name} (${plural(lines, 'line')})`;
+      return `replaced ${name}: it had ${plural(had, 'line')}, now ${lines}. The version it replaced is kept: read_file with version ${kept} reads it`;
     },
     append_file({ name, text: body }) {
       const file = locate(name);
@@ -319,16 +350,33 @@ function fileTools(dir, onWrite = () => {}) {
       if (names.length > LIST_LIMIT) lines.push(`… and ${names.length - LIST_LIMIT} more, not named here`);
       return `${folderCount(names)}\n${lines.join('\n')}`;
     },
-    read_file({ name }) {
-      const file = locate(name);
-      if (!fs.existsSync(file)) {
+    // A long file is read in parts, by whole lines, as many as READ_LIMIT
+    // characters hold; the answer says which lines it shows and where to go on.
+    read_file({ name, from_line: fromLine, version }) {
+      let file = locate(name);
+      if (version != null) {
+        if (!Number.isInteger(version) || version < 1 || !fs.existsSync(versionPath(name, version))) throw new Error(`there is no version ${version} of ${name}`);
+        file = versionPath(name, version);
+      } else if (!fs.existsSync(file)) {
         const have = filesIn(dir);
         throw new Error(`there is no ${name} in the working folder${have.length ? ` (it holds: ${have.join(', ')})` : ' (it is empty)'}`);
       }
       const body = fs.readFileSync(file, 'utf8');
       if (body.includes('\u0000')) throw new Error(`${name} is not a text file`);
-      if (body.length <= READ_LIMIT) return body || '(the file is empty)';
-      return `${body.slice(0, READ_LIMIT)}\n… (${body.length - READ_LIMIT} more characters not shown; the file has ${plural(lineCount(body), 'line')})`;
+      const start = Number.isInteger(fromLine) && fromLine > 1 ? fromLine : 1;
+      if (start === 1 && body.length <= READ_LIMIT) return body || '(the file is empty)';
+      const all = body.replace(/\n$/, '').split('\n');
+      if (start > all.length) throw new Error(`${name} has only ${plural(all.length, 'line')}`);
+      const shown = [];
+      let used = 0;
+      for (let i = start - 1; i < all.length; i++) {
+        if (shown.length && used + all[i].length + 1 > READ_LIMIT) break;
+        shown.push(all[i]);
+        used += all[i].length + 1;
+      }
+      const end = start + shown.length - 1;
+      const more = end < all.length ? `; read_file with from_line ${end + 1} for the rest` : '';
+      return `${shown.join('\n')}\n… (lines ${start}–${end} of ${all.length}${more})`;
     },
   };
 }
@@ -428,8 +476,9 @@ function argsOf(call) {
 //   complete   your own model connection: async ({ messages, tools, signal }) →
 //              { message, usage? }, with message in Chat Completions shape
 //   signedIn   work in the agent Chrome's ordinary windows, with whatever is
-//              signed in there. Off by default: the run gets a private window.
-//              The tabs such a run opened are closed when it succeeds
+//              signed in there: the default. false gives the run a private
+//              window. A signed-in run closes the tabs it opened when it
+//              succeeds, unless done says leave_open
 //   ask        async (question) → answer, for ask_user. Without it the model is
 //              told nobody is there, and to leave what needs approval undone
 //   images     also show the model the screenshots it takes
@@ -525,14 +574,15 @@ async function run(goal, opts = {}) {
   if (finishLine) { mark(`finish line: ${finishLine}`); say(`finish line: ${finishLine}`); }
   let browser = opts.browser;
   try {
-    if (!browser) browser = await require('..').openBrowser({ privateWindow: !opts.signedIn, outputDir: dir });
+    if (!browser) browser = await require('..').openBrowser({ privateWindow: opts.signedIn === false, outputDir: dir });
 
     // A private window goes when the run ends, and its tabs with it. A signed-in
     // run works among the tabs that are already open, so it tidies up itself:
     // when it succeeds, the tabs it opened are closed. Tabs that were open
     // before it are left alone, and after anything but success all stay, to
     // show where the work stopped.
-    const tabsBefore = opts.signedIn && browser.session?.tabs
+    // Signed in unless signedIn is false (the same test as openBrowser's above).
+    const tabsBefore = opts.signedIn !== false && browser.session?.tabs
       ? new Set((await browser.session.tabs()).map(tab => tab.id))
       : null;
     const closeOpenedTabs = async () => {
@@ -707,12 +757,14 @@ async function run(goal, opts = {}) {
       const swap = (text) => {
         if (typeof text !== 'string') return text;
         let out = text;
-        for (const [site, password] of passwords) out = out.split(password).join(`{{password:${site}}}`);
+        for (const [site, password] of passwords) {
+          for (const form of new Set([password, encodeURIComponent(password)])) out = out.split(form).join(`{{password:${site}}}`);
+        }
         return out;
       };
       const out = { ...result, summary: swap(result.summary), content: swap(result.content) };
       if (result.message) out.message = { ...result.message, content: swap(result.message.content) };
-      if (result.page) out.page = { ...result.page, text: swap(result.page.text), listing: swap(result.page.listing) };
+      if (result.page) out.page = { ...result.page, url: swap(result.page.url), text: swap(result.page.text), listing: swap(result.page.listing) };
       // "the field does not hold it as typed: where … was typed": no part of a password is told.
       if (result.differs && /\{\{password:/.test(out.summary || '')) {
         const plain = 'the field does not hold the password as it was typed (the details are not shown, so no part of it is)';
@@ -796,6 +848,9 @@ async function run(goal, opts = {}) {
       }
 
       for (const call of calls) {
+        // Stop (Ctrl-C, the start page, the phone page) between the steps of
+        // one reply too, not only between replies.
+        if (opts.signal?.aborted) return finish('stopped', 'stopped by the user');
         const name = call.function?.name;
         const args = argsOf(call);
         if (failed) {
@@ -856,19 +911,6 @@ async function run(goal, opts = {}) {
         let answer;
         if (!args) {
           answer = `error: arguments for "${name}" must be a JSON object`;
-        } else if (name === 'new_password') {
-          const site = String(args.site || '').trim().toLowerCase();
-          const account = String(args.account || '').trim();
-          if (!SITE_NAME.test(site)) answer = 'error: site must be a domain, such as craigslist.org';
-          else if (!account || account.length > 200 || /["\\\n]/.test(account)) answer = 'error: account must be the user name or email address, on one line';
-          else {
-            const password = makePassword();
-            try {
-              await keychain.save(site, account, password);
-              passwords.set(site, password);
-              answer = `ok: made a new password for ${account} on ${site} and saved it in the user's keychain as "browser-agent: ${site}". To type it, put {{password:${site}}} in type's text; you will not see it.`;
-            } catch (err) { answer = `error: could not save a password in the keychain, so none was made: ${err.message}`; }
-          }
         } else if (name === 'set_finish_line') {
           const line = oneLine(args.finished_when);
           const why = oneLine(args.why);
@@ -884,10 +926,23 @@ async function run(goal, opts = {}) {
           }
         } else if (!finishLine && !BEFORE_THE_FINISH_LINE.has(name)) {
           answer = NO_FINISH_LINE;
+        } else if (name === 'new_password') {
+          const site = String(args.site || '').trim().toLowerCase();
+          const account = String(args.account || '').trim();
+          if (!SITE_NAME.test(site)) answer = 'error: site must be a domain, such as craigslist.org';
+          else if (!account || account.length > 200 || /["\\\n]/.test(account)) answer = 'error: account must be the user name or email address, on one line';
+          else {
+            const password = makePassword();
+            try {
+              await keychain.save(site, account, password);
+              passwords.set(site, password);
+              answer = `ok: made a new password for ${account} on ${site} and saved it in the user's keychain as "browser-agent: ${site}". To type it, put {{password:${site}}} in type's text; you will not see it.`;
+            } catch (err) { answer = `error: could not save a password in the keychain, so none was made: ${err.message}`; }
+          }
         } else if (name === 'done') {
           // A page left for the user to finish something on stays open.
           if (args.success === true && args.leave_open !== true) await closeOpenedTabs();
-          else if (args.leave_open === true) log('left the tabs this run opened open, for the user');
+          else if (args.leave_open === true) log(tabsBefore ? 'left the tabs this run opened open, for the user' : 'a private window cannot be left open: it is removed when the run ends');
           return finish('done', String(args.summary || '(no summary given)'), args.success === true);
         } else if (name === 'ask_user') {
           const question = clean(args.question || '');
@@ -901,8 +956,9 @@ async function run(goal, opts = {}) {
         } else {
           try { answer = `ok: ${files[name](args)}`; } catch (err) { answer = `error: ${err.message}`; }
           // What was written is in the file now; keep only its start here.
-          if (typeof args.text === 'string' && args.text.length > KEEP_WRITTEN) {
-            const cut = `${args.text.slice(0, KEEP_WRITTEN)}… (${args.text.length - KEEP_WRITTEN} more characters: the file has all of it; only this copy is shortened)`;
+          // (Only when it was: after a failed write, the model keeps its text.)
+          if (answer.startsWith('ok') && typeof args.text === 'string' && args.text.length > KEEP_WRITTEN) {
+            const cut = `${args.text.slice(0, KEEP_WRITTEN)}… (${args.text.length - KEEP_WRITTEN} more characters: ${SHORTENED_MARK})`;
             call.function.arguments = JSON.stringify({ ...args, text: cut });
           }
         }

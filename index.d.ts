@@ -162,6 +162,10 @@ export interface FlatStats {
   visualImagesReturned?: number;
   /** How many same-site frames were read along with the page. */
   framesRead?: number;
+  /** Text left out because a person could not see it, how many for each reason, and a few of them. */
+  hiddenText?: number;
+  hiddenWhy?: Record<string, number>;
+  hiddenSamples?: Array<{ text: string; why: string }>;
   elapsedMs: number;
 }
 
@@ -280,7 +284,7 @@ export interface ExtractOptions {
   port?: number;
   /** Output format. Default: 'full' */
   format?: 'tree' | 'lean' | 'full';
-  /** Only return elements whose bbox intersects the current viewport. Default: false */
+  /** Only return nodes in the perception band: the screen and one screen below it. Default: false */
   inViewportOnly?: boolean;
   /** Auto-launch Chrome if not already running. Default: false */
   launch?: boolean;
@@ -502,7 +506,7 @@ export type ToolFormat = 'chat' | 'responses';
  */
 export type ToolParameters = {
   type: 'object';
-  properties: Record<string, { type: string; description?: string; enum?: string[] }>;
+  properties: Record<string, { type: string; description?: string; enum?: string[]; items?: { type: string; enum?: string[] } }>;
   required: string[];
   additionalProperties: false;
 };
@@ -555,18 +559,23 @@ export type ToolAnswer = ChatToolAnswer | ResponsesToolAnswer;
 export interface PageView {
   url: string | null;
   title: string | null;
-  viewport: Viewport;
-  /** One line per node, each starting with its ref. */
+  /** null while a JavaScript dialog is showing. */
+  viewport: Viewport | null;
+  /** One line per node, each starting with its ref; last, a line saying how much text was left out because a person could not see it, when any was. */
   listing: string;
-  /** Changes when what the model would see changes. */
-  briefHash: string;
+  /** Changes when what the model would see changes. null while a dialog is showing. */
+  briefHash: string | null;
+  /** Each shortened address in the listing → the full address (navigate and save_file take either). */
+  addresses?: Map<string, string>;
+  /** After an action: whether what the page shows changed when its text did not (a small picture compared before and after). */
+  pictureChanged?: boolean;
   /** Header + listing, ready to put in a message. */
   text: string;
   /**
    * true when the page is at a local or private address that is not allowed
    * (see `page.allowLocalAddresses`): `listing` is empty and `text` says why.
-   * While the browser is on such a page, only navigate, back, wait and
-   * read_page are carried out.
+   * While the browser is on such a page, only navigate, back, wait,
+   * read_page, the tab tools, answer_dialog and keep_frame are carried out.
    */
   blocked?: true;
   /**

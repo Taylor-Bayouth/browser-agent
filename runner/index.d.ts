@@ -20,7 +20,7 @@ export interface RunOptions {
   effort?: string;
   /** Your own model connection, instead of the default. */
   complete?: (request: { messages: unknown[]; tools: unknown[]; signal?: AbortSignal }) => Promise<Completion>;
-  /** Work in the agent Chrome's ordinary windows, with whatever is signed in there. Default: a private window. */
+  /** Work in the agent Chrome's ordinary windows, with whatever is signed in there. Default true; false gives the run a private window. */
   signedIn?: boolean;
   /** Puts the model's question to a person. Without it the model is told nobody is there. */
   ask?: (question: string) => Promise<string>;
@@ -42,13 +42,23 @@ export interface RunOptions {
   signal?: AbortSignal;
   /** Receives each line of progress. Default: standard error. */
   log?: (line: string) => void;
+  /** false to leave out the canary secret (on by default): a run whose model tries to let it out stops with tripwire 'canary'. */
+  canary?: boolean;
+  /** Once, as the run starts: what the model was given, the canary hidden. */
+  onStart?: (prompt: { goal: string; instructions: string; opening: string }) => void;
+  /** Each turn: the model's notes (its scratchpad), the canary hidden. */
+  onStep?: (step: { turn: number; finishLine: string | null; said: string | null; steps: Array<{ tool: string; memo: string | null; what: string | null }> }) => void;
+  /** Where passwords made with new_password are kept. Default: the macOS keychain. */
+  keychain?: { save(site: string, account: string, password: string): Promise<void>; find(site: string): Promise<string | null> };
   /** A controller that is already open. The caller closes it. */
   browser?: Browser;
 }
 
 export interface RunResult {
-  /** 'done': the model ended the run. 'stopped': a limit or the signal. 'failed': something broke. */
+  /** 'done': the model ended the run. 'stopped': a limit, the signal, or a tripwire. 'failed': something broke. */
   status: 'done' | 'stopped' | 'failed';
+  /** 'canary' when the canary stopped the run; otherwise null. */
+  tripwire: 'canary' | null;
   /** true only when the model reported the goal met. */
   success: boolean;
   summary: string;
@@ -67,3 +77,5 @@ export interface RunResult {
 export function run(goal: string, options?: RunOptions): Promise<RunResult>;
 export const SYSTEM: string;
 export const DEFAULTS: { maxTurns: number; minutes: number; contextShare: number };
+/** The model settings kept in the environment (OPENAI_TEMPERATURE, OPENAI_REASONING_EFFORT, OPENAI_CONTEXT_LIMIT, OPENAI_CONTEXT_SHARE), as run() options. */
+export function modelSettings(env?: Record<string, string | undefined>): { temperature?: number; effort?: string; contextLimit?: number; contextShare?: number };

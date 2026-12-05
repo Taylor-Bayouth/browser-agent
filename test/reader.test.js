@@ -402,14 +402,15 @@ async function offlineSuite() {
     ]);
     assert.deepStrictEqual(lines, [
       '[@e1] link "Short" -> https://example.test/about?q=fox',
-      // (sa is one of the known tracking parameters, left out of what is shown; see url.js)
-      '[@e2] link "Ad one" -> https://ads.example.net/aclk?ai=DChcSEwiAAAA…&sig=AOD64_xyz',
+      '[@e2] link "Ad one" -> https://ads.example.net/aclk?sa=L&ai=DChcSEwiAAAA…&sig=AOD64_xyz',
       // That shortened form already stands for the first address: more of this one is shown.
-      '[@e3] link "Ad two" -> https://ads.example.net/aclk?ai=DChcSEwiAAAAAAAAAAAAAAAAAAAAAAAt…&sig=AOD64_xyz',
+      '[@e3] link "Ad two" -> https://ads.example.net/aclk?sa=L&ai=DChcSEwiAAAAAAAAAAAAAAAAAAAAAAAt…&sig=AOD64_xyz',
     ]);
     const { addresses } = reduce(brief, {});
-    assert.strictEqual(addresses.get('https://ads.example.net/aclk?ai=DChcSEwiAAAA…&sig=AOD64_xyz'), 'https://ads.example.net/aclk?sa=L&ai=DChcSEwiAAAAAAAAAAAAAAAAAAAAAAAone&sig=AOD64_xyz', 'the full address, sa and all');
-    assert.strictEqual(addresses.has('https://example.test/about?q=fox'), false, 'an address shown as itself needs nothing remembered');
+    // Remembered under where the shown form leads (an address, as the URL parser writes it).
+    const key = new URL('https://ads.example.net/aclk?sa=L&ai=DChcSEwiAAAA…&sig=AOD64_xyz').href;
+    assert.strictEqual(addresses.get(key), 'https://ads.example.net/aclk?sa=L&ai=DChcSEwiAAAAAAAAAAAAAAAAAAAAAAAone&sig=AOD64_xyz');
+    assert.strictEqual(addresses.size, 2, 'only shortened forms are remembered; an address shown as itself needs nothing');
   });
 
   await test('text a person cannot see is left out, and the listing says how much and why', async () => {
@@ -482,7 +483,7 @@ async function offlineSuite() {
       lookup: {},
     };
     assert.deepStrictEqual(reduce(brief, {}).listing.split('\n'), [
-      '[@e1] link "Kettles" -> /kettles',                         // the same site: its path, tracking dropped
+      '[@e1] link "Kettles" -> /kettles?utm_source=mail',         // the same site: its path, nothing left out
       '[@e2] link "Reviews" -> /catalog?page=2#reviews',          // a section of this very page keeps its #part
       '[@e3] link "Maker" -> https://maker.example/about',        // another site: the whole address
       '[@e4] textbox "Email" = "me@example.test" (required)',

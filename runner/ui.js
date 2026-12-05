@@ -28,7 +28,7 @@ const token = crypto.randomBytes(24).toString('hex');
 const page = fs.readFileSync(path.join(__dirname, 'ui.html'), 'utf8');
 
 // The one run this server has going, or had last.
-const state = { id: 0, running: false, lines: [], question: null, result: null, prompt: null, notes: [], finishLine: null };
+const state = { id: 0, running: false, lines: [], question: null, result: null, prompt: null, notes: [], notesFrom: 0, finishLine: null };
 let stopper = null;
 let answer = null;   // resolves the question that is waiting
 
@@ -58,7 +58,7 @@ function start(body) {
   const dir = body.continueFrom ? runFolder(body.continueFrom) : undefined;
   if (body.continueFrom && !dir) throw new Error('that earlier run is no longer there');
 
-  Object.assign(state, { id: state.id + 1, running: true, lines: [], question: null, result: null, prompt: null, notes: [], finishLine: null });
+  Object.assign(state, { id: state.id + 1, running: true, lines: [], question: null, result: null, prompt: null, notes: [], notesFrom: 0, finishLine: null });
   stopper = new AbortController();
   run(goal, {
     model: String(body.model || '').trim() || process.env.OPENAI_MODEL,
@@ -80,7 +80,9 @@ function start(body) {
       state.finishLine = finishLine;
       if (said) state.notes.push({ turn, tool: null, memo: said, what: null });
       for (const step of steps) state.notes.push({ turn, ...step });
-      if (state.notes.length > 3000) state.notes.splice(0, state.notes.length - 3000);
+      // Only the newest 3000 are kept; notesFrom counts the ones let go, so a
+      // watcher asking by position keeps its place (see /notes in view.js).
+      if (state.notes.length > 3000) { const gone = state.notes.length - 3000; state.notes.splice(0, gone); state.notesFrom += gone; }
     },
     ask: (question) => new Promise(resolve => {
       state.question = question;

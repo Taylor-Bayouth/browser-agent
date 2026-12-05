@@ -19,6 +19,7 @@ async function test(name, fn) {
 }
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'ba-runner-'));
+const filesInFolder = (dir) => fs.readdirSync(dir, { withFileTypes: true }).filter(e => e.isFile() && !e.name.startsWith('.') && e.name !== 'run.log').map(e => e.name);
 
 // A browser that shows "page 1", "page 2", … and records the calls it is given.
 function fakeBrowser() {
@@ -203,7 +204,9 @@ const statusOf = (turn) => {
     assert.deepStrictEqual(ok.browser.shut, ['opened-1', 'opened-2']);
     const notMet = await go([[done('could not', false)]], { browser: withTabs(), signedIn: true });
     assert.deepStrictEqual(notMet.browser.shut, [], 'the goal was not met: the tabs stay, to show where it stopped');
-    const priv = await go([[done()]], { browser: withTabs() });
+    const byDefault = await go([[done()]], { browser: withTabs() });
+    assert.deepStrictEqual(byDefault.browser.shut, ['opened-1', 'opened-2'], 'signed in is the default');
+    const priv = await go([[done()]], { browser: withTabs(), signedIn: false });
     assert.deepStrictEqual(priv.browser.shut, [], 'a private window is removed whole; nothing is closed tab by tab');
   });
 
@@ -489,6 +492,70 @@ const statusOf = (turn) => {
     assert.match(missing.seen[1].messages.filter(m => m.role === 'tool').at(-1).content, /there is no password for new\.example: make one with new_password first/);
   });
 
+  await test('Stop takes effect between the steps of one reply, not only between replies', async () => {
+    const stopper = new AbortController();
+    const browser = fakeBrowser();
+    const works = browser.call.bind(browser);
+    browser.call = async (c) => { const r = await works(c); stopper.abort(); return r; };   // Stop is pressed during the first step
+    const { result } = await go([[call('click', { memo: 'm', ref: '@e1' }), call('click', { memo: 'm', ref: '@e2' })], [done()]], { browser, signal: stopper.signal });
+    assert.strictEqual(result.status, 'stopped');
+    assert.deepStrictEqual(browser.calls.map(c => JSON.parse(c.function.arguments).ref), ['@e1'], 'the second step of the reply was not carried out');
+  });
+
+  await test('a write that failed keeps its text in the conversation: only saved text is shortened', async () => {
+    const long = 'x'.repeat(2000);
+    const { seen } = await go([[call('write_file', { name: '../outside.md', text: long })], [done()]]);
+    const sent = seen[1].messages.find(m => m.role === 'assistant').tool_calls[0];
+    assert.strictEqual(JSON.parse(sent.function.arguments).text, long, 'not told "the file has all of it" about a file that was not written');
+  });
+
+  await test('new_password waits for the finish line like everything else, and a password in an address is hidden too', async () => {
+    const saved = [];
+    const keychain = { save: async (...a) => { saved.push(a); }, find: async () => null };
+    const early = await go([[call('new_password', { site: 'craigslist.org', account: 'a@b.c' })], [done()]], { keychain, finishedWhen: undefined });
+    assert.match(early.seen[1].messages.filter(m => m.role === 'tool').at(-1).content, /^error: not carried out, because no finish line is set yet/);
+    assert.strictEqual(saved.length, 0, 'nothing went into the keychain');
+
+    // A page whose address carries the password, percent-encoded (a sign-in by GET).
+    let password = null;
+    const browser = fakeBrowser();
+    browser.observe = async () => ({ url: 'https://accounts.craigslist.org/', text: 'URL: https://accounts.craigslist.org/' });
+    browser.call = async (c) => {
+      const url = `https://accounts.craigslist.org/login?pw=${encodeURIComponent(password)}`;
+      const content = `ok: did it\n\nURL: ${url}`;
+      return { ok: true, name: 'type', summary: 'ok: did it', content, message: { role: 'tool', tool_call_id: c.id, content }, page: { url, text: `URL: ${url}` } };
+    };
+    keychain.save = async (site, account, pw) => { password = pw; };
+    const { seen } = await go([[call('new_password', { site: 'craigslist.org', account: 'a@b.c' })], [call('type', { memo: 'm', ref: '@e1', text: '{{password:craigslist.org}}' })], [done()]], { browser, keychain });
+    const all = JSON.stringify(seen);
+    assert.ok(password && !all.includes(password) && !all.includes(encodeURIComponent(password)), 'neither form reaches the model, the status included');
+  });
+
+  await test('a long report cannot be lost: a shortened copy is not written back, long files page, rewrites keep the old version', async () => {
+    const dir = tmp();
+    const section = (n) => `## Section ${n}\n` + 'A finding with its source. '.repeat(30) + '\n';
+    const report = Array.from({ length: 40 }, (_, i) => section(i + 1)).join('');   // over 20,000 characters
+    const { seen } = await go([
+      [call('write_file', { name: 'report.md', text: report })],
+      // As in the Reddit run: the model copies its shortened history copy back into the file.
+      [call('append_file', { name: 'report.md', text: '## Section 2\nA finding… (1700 more characters: the file has all of it; only this copy is shortened)' })],
+      [call('read_file', { name: 'report.md' })],
+      [call('read_file', { name: 'report.md', from_line: 59 })],
+      [call('write_file', { name: 'report.md', text: '# A rewrite from memory\n' })],
+      [call('read_file', { name: 'report.md', version: 1 })],
+      [done()],
+    ], { dir });
+    const answer = (turn) => seen[turn].messages.filter(m => m.role === 'tool').at(-1).content;
+    assert.match(answer(2), /^error: this text holds a shortened copy from your history/);
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'report.md'), 'utf8').includes('only this copy is shortened'), false, 'nothing of it reached the file');
+    assert.match(answer(3), /… \(lines 1–\d+ of 80; read_file with from_line \d+ for the rest\)$/, 'a long file is shown in parts, and says where to go on');
+    assert.match(answer(4), /^ok: ## Section 30/, 'from_line reads on from that line');
+    assert.match(answer(5), /^ok: replaced report\.md: it had 80 lines, now 1\. The version it replaced is kept: read_file with version 1 reads it$/);
+    assert.ok(answer(6).startsWith('ok: ## Section 1'), 'the replaced version can be read back');
+    assert.strictEqual(fs.readFileSync(path.join(dir, '.versions', 'report.md.1'), 'utf8'), report, 'and is on disk for the user');
+    assert.ok(!filesInFolder(dir).includes('.versions'), 'versions are not counted among the run\'s files');
+  });
+
   await test('words without a tool call do not end the run', async () => {
     const { result, seen } = await go(['I will look at the page now.', [done()]]);
     assert.strictEqual(result.status, 'done');
@@ -736,6 +803,12 @@ const statusOf = (turn) => {
       assert.deepStrictEqual(JSON.parse((await get('/prompt?k=' + key)).body), { id: 3, prompt: now.prompt });
       const notes = JSON.parse((await get('/notes?k=' + key + '&from=1')).body);
       assert.deepStrictEqual([notes.id, notes.finishLine, notes.next, notes.notes.map(n => n.turn)], [3, 'meetups.md lists them', 2, [2]], 'only the notes not yet shown');
+      // After older notes are let go, positions still count from the run's first note.
+      now.notesFrom = 5;
+      const later = JSON.parse((await get('/notes?k=' + key + '&from=6')).body);
+      assert.deepStrictEqual([later.next, later.notes.map(n => n.turn)], [7, [2]]);
+      const behind = JSON.parse((await get('/notes?k=' + key + '&from=0')).body);
+      assert.strictEqual(behind.notes.length, 2, 'a watcher that fell behind gets what is still kept');
       assert.strictEqual(stops, 1);
     } finally { server.close(); server.closeAllConnections(); }
   });

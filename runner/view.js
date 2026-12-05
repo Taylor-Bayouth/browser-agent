@@ -116,9 +116,11 @@ function createViewServer({ key, watch, capture, stop } = {}) {
       return send(200, 'application/json', JSON.stringify({ id: now.id ?? null, prompt: now.prompt || null }));
     }
     if (url.pathname === '/notes') {
+      // `from` and `next` count every note of the run, the ones already let go included.
       const notes = now.notes || [];
-      const from = Math.max(0, Math.min(notes.length, Number(url.searchParams.get('from')) || 0));
-      return send(200, 'application/json', JSON.stringify({ id: now.id ?? null, finishLine: now.finishLine || null, notes: notes.slice(from), next: notes.length }));
+      const base = now.notesFrom || 0;
+      const from = Math.max(base, Number(url.searchParams.get('from')) || 0);
+      return send(200, 'application/json', JSON.stringify({ id: now.id ?? null, finishLine: now.finishLine || null, notes: notes.slice(Math.min(notes.length, from - base)), next: base + notes.length }));
     }
     if (url.pathname === '/frame.jpg') {
       if (!now.running) return send(409, 'text/plain', 'no run is going');

@@ -43,6 +43,8 @@ Put "--" before a goal that starts with a dash.
 The API key comes from OPENAI_API_KEY; if it is not set you are asked for it.
 OPENAI_TEMPERATURE and OPENAI_REASONING_EFFORT (for example 0.01 and low) are
 sent to the model when set; some models refuse one or the other.
+OPENAI_CONTEXT_LIMIT (the model's window in tokens) stops a run cleanly at half
+of it; OPENAI_CONTEXT_SHARE changes the share.
 These settings can go in a .env file in the folder you run from.`;
 
 function usage(message) {

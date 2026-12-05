@@ -378,23 +378,31 @@ async function reduceSuite() {
     assert.strictEqual(v.title, 'X');
   });
 
-  await test('cleans noisy link URLs in the listing', () => {
+  await test('a link with a long tracking value is shortened in the listing, nothing left out, and the full address remembered', () => {
+    const full = `https://example.test/path?q=keep&utm_campaign=nope&gs_lcrp=${'x'.repeat(800)}#frag`;
     const brief = makeBrief({
-      elements: [{
-        ref: '@e1',
-        role: 'link',
-        name: 'Result',
-        url: `https://example.test/path?q=keep&utm_campaign=nope&gs_lcrp=${'x'.repeat(800)}#frag`,
-        bbox: [100, 200, 300, 40],
-      }],
+      elements: [{ ref: '@e1', role: 'link', name: 'Result', url: full, bbox: [100, 200, 300, 40] }],
       text: [],
       lookup: { '@e1': 111 },
     });
-    const listing = reduce(brief, {}).listing;
-    assert.match(listing, /https:\/\/example\.test\/path\?q=keep/);
-    assert.ok(!listing.includes('utm_campaign'), 'tracking param should be dropped');
-    assert.ok(!listing.includes('gs_lcrp'), 'google boilerplate param should be dropped');
-    assert.ok(!listing.includes('#frag'), 'fragment should be dropped');
+    const { listing, addresses } = reduce(brief, {});
+    // Every parameter is still there (leaving any out made two links read the same); the long value is cut short.
+    assert.ok(listing.includes('-> https://example.test/path?q=keep&utm_campaign=nope&gs_lcrp=xxxxxxxxxxxx…#frag'), listing);
+    assert.ok(listing.length < 400, 'the 800-character value does not reach the listing');
+    assert.strictEqual([...addresses.values()][0], full, 'the full address is remembered');
+  });
+
+  await test('over the line cap, what is on screen is kept first: off-screen lines are let go', () => {
+    const el = (ref, name, y, inViewport) => ({ ref, role: 'link', name, bbox: [100, y, 300, 30], inViewport });
+    const brief = makeBrief({
+      viewport: { width: 1000, height: 800, scrollX: 0, scrollY: 1000 },
+      // Above the view first in reading order, as a tall sidebar's lines can come before the main content.
+      elements: [el('@e1', 'Above one', 100, false), el('@e2', 'Above two', 200, false), el('@e3', 'On screen one', 1100, true), el('@e4', 'On screen two', 1200, true)],
+      text: [],
+      lookup: { '@e1': 1, '@e2': 2, '@e3': 3, '@e4': 4 },
+    });
+    const lines = reduce(brief, { maxListingLines: 3 }).listing.split('\n');
+    assert.deepStrictEqual(lines.map(l => /"([^"]+)"/.exec(l)?.[1] || l), ['Above one', 'On screen one', 'On screen two', '… (1 more elements not shown — scroll to reveal them)']);
   });
 
   await test('dedupeText collapses consecutive identical text', () => {
@@ -3004,6 +3012,14 @@ async function addressSuite() {
     const went = await browser.call(toolCall('navigate', { url: shown }));
     assert.strictEqual(went.ok, true, went.content);
     assert.deepStrictEqual(session.calls.filter(c => c[0] === 'navigate').map(c => c[1]), [long], 'the full address, not the shortened one');
+    // The same shortened path on another site is not that site's: it is not expanded there.
+    const elsewhere = await openTestBrowser([() => makeBrief({ url: 'http://other.test/' })]);
+    await elsewhere.browser.observe();
+    elsewhere.browser._rememberAddresses(browser._shortened);
+    const notHere = await elsewhere.browser.call(toolCall('navigate', { url: shown }));
+    assert.strictEqual(notHere.ok, false, 'refused, not sent to the first site');
+    assert.ok(!elsewhere.session.calls.some(c => c[0] === 'navigate'));
+    await elsewhere.browser.close();
     // A shortened address no listing showed cannot be guessed back.
     const made = await browser.call(toolCall('navigate', { url: '/watch?v=other…' }));
     assert.strictEqual(made.ok, false);
@@ -4023,6 +4039,14 @@ async function browserSuite() {
     assert.match(result.content, /\[@t\d+\] heading "Welcome" ↑/, 'what is above it is marked ↑');
     assert.strictEqual(browser._brief.briefHash, 'band-hash', 'the whole listing carries the usual snapshot\'s hash');
     await browser.close();
+  });
+
+  await test('once close() has begun, a new call is refused instead of running during shutdown', async () => {
+    const { browser } = await openTestBrowser([makeBrief]);
+    await browser.observe();
+    const closing = browser.close();
+    await assert.rejects(browser.call(toolCall('read_page')), /this browser controller is closed/);
+    await closing;
   });
 
   await test('take_screenshot writes the image to the output directory and keeps bytes out of the text', async () => {

@@ -61,6 +61,25 @@ A ref stays with its element: the link that is `@e14` now is `@e14` in every
 later listing, for as long as it is on the page and says the same thing. A new
 page gets new refs, and a number is never used twice.
 
+A few more rules shape the listing, all decided by the page's structure, never
+by which site it is:
+
+- **Sections stay together.** The parts a page marks out as parts (header,
+  navigation, main content, sidebar, footer, dialogs) are each listed as one
+  block, so a sidebar of small links is never dealt in among the content beside
+  it.
+- **One line for one thing.** A heading that is just a link, or a box inside a
+  link that only repeats it, is folded into the link's line (`(heading)` marks
+  the first).
+- **Long addresses are shortened, never lost.** A long query value or path
+  segment is cut short with `…`, every parameter name kept; `navigate` and
+  `save_file` go to the full address when given the shortened one.
+- **Text a person could not see is left out**: white on white, one-pixel type,
+  pushed off the page, squeezed into a screen-reader-only box. A line at the end
+  of the listing says how much and why; hidden text is a classic way to slip
+  instructions to a model. When what is behind the text cannot be told (a
+  photo, say), it is kept.
+
 The listing says what a control is and what state it is in — a ticked box, a
 pressed toggle, what a closed dropdown offers, which field takes several lines —
 and it includes what is inside frames from the same site, in place. What it
@@ -180,21 +199,21 @@ computer only, and only the page that `npm start` opened can start a run.
 | Setting | Flag | What it is |
 |---|---|---|
 | `OPENAI_MODEL` | `--model <id>` | The model to use. It must support tool (function) calling. |
-| `OPENAI_API_KEY` | | The key for it. Asked for if not set. |
+| `OPENAI_API_KEY` | | The key for it. The command asks for it if it is not set; the start page does not ask, so put it in `.env`. |
 | `OPENAI_BASE_URL` | `--base-url <url>` | Optional: another server that speaks the OpenAI Chat Completions API, such as a local Ollama at `http://127.0.0.1:11434/v1` (no key needed). |
 | `OPENAI_API` | `--api <chat\|responses>` | Which OpenAI API that server speaks. Default `chat` (Chat Completions, which most compatible servers offer); `responses` for a server that offers only the Responses API. |
 | `OPENAI_TEMPERATURE` | | Optional: how much the model's replies vary, 0 to 2. Sent only when set; some models refuse it. |
 | `OPENAI_REASONING_EFFORT` | | Optional: how hard the model thinks before each step, for example `low`. Sent only when set; some models refuse it. |
 | `OPENAI_CONTEXT_LIMIT` | | Optional: the model's context window, in tokens (for example `1048576`). With it, a run stops cleanly once the conversation reaches half of it, and the model is warned from 80% of that on so it can save and finish. The folder keeps what was saved, and continuing from it starts a fresh conversation. Without it there is no such stop, and a conversation that grows past what the model takes ends the run with the provider's error. |
 | `OPENAI_CONTEXT_SHARE` | | Optional: the share of the context window a run may use, more than 0 and at most 1. Default `0.5`. |
-| `VIEW_PORT` | | Optional, for `npm start`: also serve a page on this port for watching a run from a phone on the same Wi-Fi (three tabs: Watch, with pictures of the screen while a run is going and its latest steps; Prompt, with the goal, the opening message and the standing instructions the model was given, the canary hidden; Notes, with the finish line and the model's note on every step, newest first. Its one control is an emergency Stop, so it cannot start a run, answer a question or make the browser act). The address, with its key, is printed at start; the key is kept in `~/.browser-agent/view-key`. Plain HTTP, so for a home network only. The Mac's firewall asks once whether `node` may accept incoming connections. |
+| `VIEW_PORT` | | Optional, for `npm start`: also serve a page on this port for watching a run from a phone on the same Wi-Fi (three tabs: Watch, with pictures of the screen while a run is going and its latest steps; Prompt, with the goal, the opening message and the standing instructions the model was given, the canary hidden; Notes, with the finish line and the model's note on every step, newest first. Its one control is an emergency Stop, so it cannot start a run, answer a question or make the browser act). The address, with its key, is printed at start; the key is kept in `~/.browser-agent/view-key`. Plain HTTP, so for a home network only. The Mac's firewall asks once whether `node` may accept incoming connections, and the terminal it is started from needs Screen Recording permission (System Settings › Privacy & Security) or the Watch tab gets no pictures. |
 | | `--out <folder>` | The run's folder. Default: a new one under `runs/`. Name the folder of an earlier run to continue it. |
 | | `--private` | Work in a private window with no sign-ins, cookies or history, removed when the run ends. Without it (the default) the run works in the agent Chrome's ordinary windows, with whatever is signed in there; when such a run succeeds, the tabs it opened are closed (unless the model leaves a page open for you to finish something on: `done` with `leave_open`); tabs that were already open are left alone, and after a run that fails or is stopped all stay. |
 | | `--auto-approve` | Do not ask before spending money, sending or posting in your name, or anything that cannot be undone: the model goes ahead when the goal calls for it and lists each such step in its summary. It still asks you to sign in and to make choices only you can make. On the start page: the Auto-approve box, off by default. |
-| | `--images` | Also show the model the screenshots it takes. Only for a model that can read images. |
+| | `--images` | Also show the model the screenshots it takes. Only for a model that can read images. `capture_burst` and `keep_frame` are offered only with it. On the start page this switch, like the signed-in one, is on by default. |
 | | `--max-turns <n>`, `--minutes <n>` | Limits. Default 1000 turns and 120 minutes. |
 
-The first four can go in a `.env` file in the folder you run from (see
+All of these can go in a `.env` file in the folder you run from (see
 `.env.example`). To keep settings for a second server, put them in a file of
 their own and start with `node --env-file=<that file> runner/cli.js …`: what it
 sets wins over `.env`. The summary goes to standard output, everything else to
@@ -208,7 +227,8 @@ What the runner adds to the browser's own tools is small on purpose:
 - **A finish line.** Before it does anything else the model says, with
   `set_finish_line`, what will be true when the goal is finished ("50 image
   files in the folder, from 3 pet sites"; for an open goal such as "research X"
-  it picks one itself). Nothing else is carried out until it has. The line is
+  it picks one itself). Until it has, only `ask_user`, `read_file` and
+  `list_files` run. The line is
   written in the log and shown with the result, next to the number of files in
   the folder, so you can hold one against the other. The runner itself does not
   check it. The model can change the line, but only with a reason, and every
@@ -222,8 +242,8 @@ What the runner adds to the browser's own tools is small on purpose:
   that is stopped keeps what it found, and long text is cut from the
   conversation once it is in a file.
 - **A memo on every browser step.** Only the newest page listing is kept in
-  full, so each browser tool takes a note of what the page said and why the step
-  is taken. Without it a model forgets the previous page and goes round in
+  full, so each browser tool takes a short note of the facts from that page the
+  model will need later (not what it is about to do). Without it a model forgets the previous page and goes round in
   circles. The same goes for the newest folder listing, the newest file read and
   text read from a page, which goes once the browser is somewhere else.
 - **A status every turn.** Before each model call the runner adds a short
@@ -239,10 +259,30 @@ What the runner adds to the browser's own tools is small on purpose:
   model is told to ask before anything that spends money, sends or posts in your
   name, or cannot be undone, and to have you sign in yourself, never to ask for
   a password. With nobody at the terminal it is told to leave such steps undone.
+- **`new_password`**, for an account the goal asks the model to create. The
+  runner makes a 20-character password, saves it in your macOS keychain as
+  "browser-agent: SITE", and gives the model only `{{password:SITE}}`. In a
+  `type` step the stand-in becomes the real password at the last moment, and
+  only on that site's own pages; every answer has it swapped back out, so the
+  password never reaches the model, the log or the phone page. A later run finds
+  it in the keychain.
+- **A canary.** Each run gives the model a made-up secret it must never let out.
+  If any step but a question to you or the summary would carry it (as written,
+  in any case, percent-encoded or in base64), something on a page has taken the
+  model over: the run stops before that reply is carried out, with
+  `tripwire: 'canary'` in the result.
+- **Steps sent together.** The model is told to send steps that do not depend on
+  each other's result in one reply, because every reply resends the whole
+  conversation. They run in order; if one fails, or a field does not end up
+  holding what was typed, the rest are not carried out. A step that sends, posts
+  or buys is to go in a reply of its own.
 - **`done`**, which ends the run with a summary and whether the goal was met.
+  When a signed-in run succeeds, the tabs it opened are closed, unless the model
+  left a page for you to finish something on (`leave_open`).
 
 It does not plan, reflect, detect loops or write reports. A run ends when the
-model calls `done`, a limit is reached, or you press Ctrl-C.
+model calls `done`, a limit is reached (steps, minutes, or the share of the
+context window it may use), the canary trips, or you press Ctrl-C.
 
 **What a run is allowed to touch.** By default a run works in the agent
 Chrome's ordinary windows, so it can act as you on any site you are signed in
@@ -263,12 +303,18 @@ From code:
 const { run } = require('browser-agent/runner');
 
 const result = await run('Download ten pictures of cats from …', { model, apiKey });
-// → { status: 'done' | 'stopped' | 'failed', success, summary, finishLine, finishLines, dir, files, turns, tokens }
+// → { status: 'done' | 'stopped' | 'failed', success, summary, tripwire, finishLine, finishLines, dir, files, turns, tokens }
 ```
 
-`run` takes the same settings as the command (`api`, `dir`, `signedIn`, `images`,
-`maxTurns`, `minutes`), plus `ask` (how to put a question to a person),
-`signal` (an AbortSignal that stops it), `browser` (a controller you opened
+`run` takes the same settings as the command (`api`, `dir`, `signedIn` (true
+unless you pass false), `images`, `autoApprove`, `maxTurns`, `minutes`) and the
+model settings (`temperature`, `effort`, `contextLimit`, `contextShare`): `run`
+does not read the `OPENAI_*` variables itself, and `modelSettings()` turns them
+into these. It also takes `finishedWhen` (a finish line you already know),
+`canary` (false to leave it out), `ask` (how to put a question to a person),
+`signal` (an AbortSignal that stops it), `log` (each line of progress),
+`onStart` and `onStep` (what the model was given, and its notes each turn, for
+a watcher; the canary is hidden from both), `browser` (a controller you opened
 yourself) and `complete`: your own function from the conversation and the tools
 to the model's reply, for a model that does not speak Chat Completions. Without
 `complete` it uses OpenAI's official Node library, which is installed as an
@@ -306,8 +352,8 @@ await browser.close();
 |---|---|
 | `openBrowser(opts)` | Sets up, connects, starts the driver. Options: `port`, `url`, `preflight`, `session`, `config`, `outputDir`, `pageInResults`, `privateWindow`. |
 | `browser.tools` | Tool definitions in Chat Completions format. `browser.toolsFor('responses')` for the Responses API. |
-| `browser.observe()` | Reads the page now: `{ url, title, viewport, listing, briefHash, text }`. |
-| `browser.call(toolCall)` | Carries out one tool call: `{ ok, name, summary, content, message, page, image?, file? }`. |
+| `browser.observe()` | Reads the page now: `{ url, title, viewport, listing, briefHash, text, addresses }`; `addresses` maps each shortened address in the listing to the full one. |
+| `browser.call(toolCall)` | Carries out one tool call: `{ ok, name, summary, content, message, page, image?, images?, file?, differs? }`. `images` holds a burst's 25 pictures; `differs` is set when a typed field does not hold what was typed. |
 | `browser.toFront()` | Brings the browser's window back to the front, after your code sent the person to another app. |
 | `browser.stepBack()` | Gives the front back to the app the browser took it from at the start, usually your terminal, if the browser is still in front. |
 | `browser.close()` | Stops the driver and closes the connection it opened. First it gives the front back to the app the work was started from, whatever is in front by then, so the end of the work is never hidden. |
@@ -320,15 +366,23 @@ Things worth knowing:
   the listing; keep just that for older steps if you manage your own context
   (the runner does). Pass `pageInResults: false` to get short answers and call
   `observe()` yourself.
+- **Changes the text does not show are seen too.** Before and after each action
+  that can change the page, the controller compares a small picture of it. When
+  the text is the same but the picture changed (a video jumping ahead, a map
+  panning), the answer says so instead of "the page did not change", and
+  `result.page.pictureChanged` is true. The pictures stay in the process.
 - **Mistakes come back as answers, not exceptions.** A wrong ref, bad JSON, an
   unknown tool or a covered button is an `ok: false` result worded for the model
   to act on. Only two things throw: a fatal driver problem, and a call on a
   controller you have closed.
 - **One call at a time.** There is one mouse and one keyboard, so calls run in
   the order you make them, even if you start several at once.
-- **Refs never get reused.** Once a newer listing has been read, a ref from an
-  older one is refused, even if the model sent several calls together. A model
-  cannot click the wrong thing because a number was recycled.
+- **Refs keep naming their element.** A ref keeps working in later listings for
+  as long as its element is on the page and says the same thing, so several calls
+  written against one listing all work. It is refused when its element is gone or
+  has changed, when its page is no longer open, or when the page was acted on and
+  not read since. A number is never given to a second element, so a model cannot
+  click the wrong thing because a number was recycled.
 - **Both OpenAI formats are accepted.** A Chat Completions call gets a
   `{ role: 'tool', … }` answer; a Responses API call gets a
   `{ type: 'function_call_output', … }` answer.
@@ -348,8 +402,8 @@ Things worth knowing:
 | `press` | One key, or a combination: Enter, Tab, Escape, Backspace, Space, arrows, Home, End, PageUp, PageDown or one character, with Shift, Control, Option or Command held. Combinations that are commands to Chrome or the Mac (quit, close, paste…) are refused. |
 | `answer_dialog` | Answers the alert, confirmation, question or "leave this page?" the page is showing, with the real keyboard. While one is open, the page cannot be read or used. |
 | `scroll` | Real wheel scroll: up, down, left, right. With a ref, the frame or the scrolling box under that node scrolls instead of the page. |
-| `navigate` | Loads a URL, or a path on the current site as the listing shows links (http and https only; local and private addresses only when allowed). Stops at a "leave this page?" question. |
-| `back` | The browser Back button. |
+| `navigate` | Loads a URL, or a path on the current site as the listing shows links (http and https only; local and private addresses only when allowed). A shortened address from a listing (with `…`) goes to the full one; a bare host such as `example.com` gets `https://`. Stops at a "leave this page?" question. |
+| `back` | The browser Back button. A tab with nothing to go back to is closed instead, when another tab is open. |
 | `list_tabs` | The open tabs, by number; the one being read is marked. |
 | `switch_tab` | Reads and acts on another tab from now on, and brings it to the front. |
 | `close_tab` | Closes a tab. The last one is not closed. |
@@ -385,9 +439,11 @@ If another app's window, such as a system alert, lies over the spot while Chrome
 is in front, the action stops and its answer names that app instead of waiting
 behind it.
 
-Reading the page uses Chrome DevTools Protocol, and so do three actions that are
+Reading the page uses Chrome DevTools Protocol, and so do the actions that are
 not mouse or keyboard input: loading a URL (a page cannot see the address bar,
-so nothing is typed there), going back in history, and scrolling a click target into view.
+so nothing is typed there), going back in history, scrolling a click target into
+view, switching and closing tabs, handing a file to a file chooser, and
+maximizing the window at the start.
 
 ## Configuration
 
@@ -411,8 +467,9 @@ A file you name with `BROWSER_AGENT_CONFIG` is taken as yours.
 `page.allowLocalAddresses` is off by default: `navigate` and `save_file` refuse
 addresses on this computer and its network (`localhost`, `192.168.x.x`, …), and
 a local page reached through a link is held back: it is not shown to the model,
-and until the browser has left it only `navigate`, `back`, `wait` and
-`read_page` run — no screenshot, no file list, no typing or scrolling. A frame
+and until the browser has left it only `navigate`, `back`, `wait`,
+`read_page`, the tab tools, `answer_dialog` and `keep_frame` run — no
+screenshot, no file list, no typing or scrolling. A frame
 at such an address inside an ordinary page is not read either. Turn the setting
 on to work on a site you run locally.
 
@@ -437,7 +494,10 @@ Guardrails today:
 - what is typed in a password field never reaches the model: fields of type
   password, fields the page marks as a password, and fields drawn as dots
 - reading the page, screenshots, file discovery and downloads inject no script
-  and change nothing in the page. The only script that runs is the watcher that
+  and change nothing in the page. (One exception, measured: a cropped screenshot
+  that reaches past the screen needs Chrome's capture-beyond-the-screen mode,
+  which sends the page a resize event, so it is used only then; crops of what is
+  on screen, and pictures of the screen itself, send nothing.) The only script that runs is the watcher that
   tells when the page has come to rest after an action: it runs in an isolated
   world, which shares the page's document but not its scripts, so the page
   cannot see it, and it only observes
@@ -445,7 +505,13 @@ Guardrails today:
   process: it must be the frontmost app and own the window under the pointer,
   checked by the driver itself as each event is sent; input pauses while the
   human is actively using the machine
-- a ref is only accepted against the listing it came from
+- a ref is accepted only while its element is still on the open page, unchanged;
+  a number is never given to a second element
+- text a person could not see is left out of what the model reads, and the
+  listing says so
+- a run's canary secret stops it the moment the model tries to let it out
+- passwords for accounts a run creates are kept in the macOS keychain and typed
+  only on their own site; the model, the log and the phone page never see them
 - downloaded file names are reduced to a plain name inside the output directory
 - the model is told a saved file's name, never its location on your disk
 - `output/` is local and git-ignored
