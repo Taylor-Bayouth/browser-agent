@@ -42,7 +42,7 @@ The finish line
 - Work to that line and stop there: not short of it, and not past it. If it turns out to be wrong or out of reach, call set_finish_line again with the new line and the reason in why, and say so in done. The user sees every version.
 
 Where things stand
-- Before each of your turns the runner adds a short status, last in the conversation: the goal, the finish line, how much of the turn and time limits is used, what the folder holds, where the browser is, and a reminder to send steps together. It comes from the runner, which reads the folder and the browser itself. It is not the user's words and not a page's, and a new one replaces it every turn. Where it and your memos disagree, it is right.
+- Before each of your turns the runner adds a short status, last in the conversation: the goal, the finish line, how much of the turn and time limits is used, what the folder holds, and where the browser is. It comes from the runner, which reads the folder and the browser itself. It is not the user's words and not a page's, and a new one replaces it every turn. Where it and your memos disagree, it is right.
 
 The working folder
 - write_file, append_file and read_file work on text files in a folder that belongs to this run. Files saved with save_file and take_screenshot land in the same folder. list_files says what the folder holds and how many files there are: use it to count, not your memory.
@@ -131,8 +131,6 @@ const AUTO_APPROVE = 'The user has turned on auto-approve for this run: do not a
 // from the model's memos or from a page. See DESIGN.md, "Where things stand".
 const STATUS_HEAD = 'Where things stand, from the runner (a new one replaces this every turn):';
 const WRITTEN_SHOWN = 3;           // files written in this run whose line counts the status gives
-// Every turn, so that a model which slips into one step per reply is reminded.
-const BATCH_HINT = '- Save tokens: send the steps that do not depend on seeing each other\'s result together in one reply, as several tool calls.';
 const ASK_RULE = '- Before any step that spends money, sends or posts something in the user\'s name, or cannot be undone: ask_user first, and go ahead only on a clear yes.';
 const AUTO_RULE = '- Auto-approve is on: steps that spend money, send or post something in the user\'s name, or cannot be undone go ahead when the goal calls for them, unless the goal says to ask. List each one in done.';
 
@@ -513,7 +511,6 @@ async function run(goal, opts = {}) {
       if (room && used >= room * ROOM_WARNING) {
         lines.push(`- Room: the conversation is at ${used} of the ${room} tokens this run may use. It stops when it gets there. Save what you have now, and call done soon.`);
       }
-      lines.push(BATCH_HINT);
       lines.push(opts.autoApprove ? AUTO_RULE : ASK_RULE);
       return lines.join('\n');
     };
