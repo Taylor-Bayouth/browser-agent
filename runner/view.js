@@ -111,6 +111,15 @@ function createViewServer({ key, watch, capture, stop } = {}) {
         lines: (now.lines || []).slice(-12),
       }));
     }
+    // What the model was given, and its scratchpad: the note on every step.
+    if (url.pathname === '/prompt') {
+      return send(200, 'application/json', JSON.stringify({ id: now.id ?? null, prompt: now.prompt || null }));
+    }
+    if (url.pathname === '/notes') {
+      const notes = now.notes || [];
+      const from = Math.max(0, Math.min(notes.length, Number(url.searchParams.get('from')) || 0));
+      return send(200, 'application/json', JSON.stringify({ id: now.id ?? null, finishLine: now.finishLine || null, notes: notes.slice(from), next: notes.length }));
+    }
     if (url.pathname === '/frame.jpg') {
       if (!now.running) return send(409, 'text/plain', 'no run is going');
       try { return send(200, 'image/jpeg', await latestFrame()); }
@@ -135,13 +144,33 @@ const PAGE = `<!doctype html>
   #stop { margin: 0 12px 10px; width: calc(100% - 24px); padding: 12px; font: inherit; font-weight: 700; color: white; background: #c62828; border: 0; border-radius: 8px; }
   img { display: block; width: 100%; height: auto; background: #000; }
   pre { margin: 0; padding: 10px 12px; font: 11px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-word; color: #aaa; }
+  nav { display: flex; position: sticky; top: 0; background: #111; border-bottom: 1px solid #333; z-index: 1; }
+  nav button { flex: 1; padding: 10px 0; font: inherit; font-weight: 600; color: #888; background: none; border: 0; border-bottom: 2px solid transparent; }
+  nav button.on { color: #fff; border-bottom-color: #2f6fed; }
+  h2 { margin: 14px 12px 6px; font-size: 13px; color: #fff; }
+  .note { margin: 0 12px; padding: 8px 0; border-bottom: 1px solid #222; }
+  .note b { color: #9cf; font-weight: 600; }
+  .note .what { color: #888; font-family: ui-monospace, Menlo, monospace; font-size: 11px; word-break: break-all; }
+  #finish { margin: 10px 12px; padding: 8px 10px; border: 1px solid #444; border-radius: 8px; }
   [hidden] { display: none !important; }
 </style>
+<nav><button id="tab-watch" class="on">Watch</button><button id="tab-prompt">Prompt</button><button id="tab-notes">Notes</button></nav>
 <div id="state">Connecting…</div>
 <div id="ask" hidden></div>
 <button id="stop" hidden>Stop the run</button>
-<img id="screen" alt="The Mac's screen" hidden>
-<pre id="log"></pre>
+<section id="watch">
+  <img id="screen" alt="The Mac's screen" hidden>
+  <pre id="log"></pre>
+</section>
+<section id="prompt" hidden>
+  <h2>The goal</h2><pre id="goal"></pre>
+  <h2>The opening message</h2><pre id="opening"></pre>
+  <h2>The standing instructions</h2><pre id="instructions"></pre>
+</section>
+<section id="notes" hidden>
+  <div id="finish"></div>
+  <div id="noteList"></div>
+</section>
 <script>
   const key = new URLSearchParams(location.search).get('k');
   const $ = (id) => document.getElementById(id);
@@ -180,6 +209,51 @@ const PAGE = `<!doctype html>
     } catch {}
     setTimeout(frame, document.hidden ? 2000 : 150);
   }
+
+  // Tabs: what the screen shows, what the model was given, and its notes.
+  let tab = 'watch', promptOf = null, notesOf = null, noteNext = 0;
+  for (const name of ['watch', 'prompt', 'notes']) {
+    $('tab-' + name).onclick = () => {
+      tab = name;
+      for (const other of ['watch', 'prompt', 'notes']) {
+        $(other).hidden = other !== name;
+        $('tab-' + other).className = other === name ? 'on' : '';
+      }
+      if (name === 'prompt') loadPrompt();
+      if (name === 'notes') loadNotes();
+    };
+  }
+  async function loadPrompt() {
+    try {
+      const res = await fetch('/prompt?k=' + encodeURIComponent(key), { cache: 'no-store' });
+      const { id, prompt } = await res.json();
+      if (id === promptOf && prompt) return;
+      promptOf = prompt ? id : null;
+      $('goal').textContent = prompt ? prompt.goal : 'No run has started since browser-agent was started.';
+      $('opening').textContent = prompt ? prompt.opening : '';
+      $('instructions').textContent = prompt ? prompt.instructions : '';
+    } catch {}
+  }
+  async function loadNotes() {
+    try {
+      const res = await fetch('/notes?k=' + encodeURIComponent(key) + '&from=' + noteNext, { cache: 'no-store' });
+      const s = await res.json();
+      if (s.id !== notesOf) { notesOf = s.id; noteNext = 0; $('noteList').textContent = ''; if (s.next) return loadNotes(); }
+      $('finish').textContent = s.finishLine ? 'Finish line: ' + s.finishLine : 'No finish line set yet.';
+      for (const n of s.notes) {
+        const div = document.createElement('div');
+        div.className = 'note';
+        const head = document.createElement('b');
+        head.textContent = 'Turn ' + n.turn + (n.tool ? ' · ' + n.tool : ' · said');
+        div.append(head);
+        if (n.what) { const w = document.createElement('div'); w.className = 'what'; w.textContent = n.what; div.append(w); }
+        if (n.memo) { const m = document.createElement('div'); m.textContent = n.memo; div.append(m); }
+        $('noteList').prepend(div);   // newest first
+      }
+      noteNext = s.next;
+    } catch {}
+  }
+  setInterval(() => { if (tab === 'notes') loadNotes(); if (tab === 'prompt' && !promptOf) loadPrompt(); }, 3000);
 
   // The one control: stop the run, after a confirming tap.
   $('stop').onclick = async () => {

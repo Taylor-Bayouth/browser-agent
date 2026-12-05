@@ -28,7 +28,7 @@ const token = crypto.randomBytes(24).toString('hex');
 const page = fs.readFileSync(path.join(__dirname, 'ui.html'), 'utf8');
 
 // The one run this server has going, or had last.
-const state = { id: 0, running: false, lines: [], question: null, result: null };
+const state = { id: 0, running: false, lines: [], question: null, result: null, prompt: null, notes: [], finishLine: null };
 let stopper = null;
 let answer = null;   // resolves the question that is waiting
 
@@ -58,7 +58,7 @@ function start(body) {
   const dir = body.continueFrom ? runFolder(body.continueFrom) : undefined;
   if (body.continueFrom && !dir) throw new Error('that earlier run is no longer there');
 
-  Object.assign(state, { id: state.id + 1, running: true, lines: [], question: null, result: null });
+  Object.assign(state, { id: state.id + 1, running: true, lines: [], question: null, result: null, prompt: null, notes: [], finishLine: null });
   stopper = new AbortController();
   run(goal, {
     model: String(body.model || '').trim() || process.env.OPENAI_MODEL,
@@ -74,6 +74,14 @@ function start(body) {
     minutes: number(body.minutes, DEFAULTS.minutes),
     signal: stopper.signal,
     log: (line) => { state.lines.push(line); console.error(line); },
+    // What the model was given, and its notes as it goes (for the phone page).
+    onStart: (prompt) => { state.prompt = prompt; },
+    onStep: ({ turn, finishLine, said, steps }) => {
+      state.finishLine = finishLine;
+      if (said) state.notes.push({ turn, tool: null, memo: said, what: null });
+      for (const step of steps) state.notes.push({ turn, ...step });
+      if (state.notes.length > 3000) state.notes.splice(0, state.notes.length - 3000);
+    },
     ask: (question) => new Promise(resolve => {
       state.question = question;
       answer = (text) => { state.question = null; answer = null; resolve(text); };

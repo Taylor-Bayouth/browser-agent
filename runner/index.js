@@ -65,7 +65,7 @@ Searching
 - Use a search engine the way a person does: open its page, type plain words into its search box and submit. Do not write a results address yourself. Use operators such as site: or quoted phrases only after plain words have failed, and do not run searches in quick succession: read the results you have.
 
 Finishing
-- When the finish line is reached, or you are sure it cannot be, call done. If it counts files, check with list_files first. Its summary is what the user reads: say what you did, what is in the folder, and anything they should check. Base it only on what you actually saw.`;
+- When the finish line is reached, or you are sure it cannot be, call done. If you leave a page for the user to finish something on (a password to set, a form to check), say which in the summary and call done with leave_open: true, or the tabs this run opened are closed. If it counts files, check with list_files first. Its summary is what the user reads: say what you did, what is in the folder, and anything they should check. Base it only on what you actually saw.`;
 
 // Added to every browser tool. Chat Completions does not carry a model's
 // reasoning from one turn to the next, and old page listings are cut back to a
@@ -98,7 +98,8 @@ const HOST_TOOLS = [
   tool('done', 'End the run.', {
     success: { type: 'boolean', description: 'true if the goal was met.' },
     summary: { type: 'string', description: 'What the user should know: what was done, what is in the folder, what to check.' },
-  }),
+    leave_open: { type: 'boolean', description: 'true when you leave a page open for the user to finish something on (a password to set, a form to check). Otherwise the tabs this run opened are closed.' },
+  }, ['leave_open']),
 ];
 
 const HOST_NAMES = new Set(HOST_TOOLS.map(t => t.function.name));
@@ -396,6 +397,10 @@ function argsOf(call) {
 //   maxTurns, minutes   limits (default 1000 turns, 120 minutes)
 //   signal     an AbortSignal that stops the run
 //   log        (line) => void, for progress (default: standard error)
+//   onStart    ({ goal, instructions, opening }) => void, once: what the model
+//              was given (the canary hidden)
+//   onStep     ({ turn, finishLine, said, steps: [{ tool, memo, what }] }) =>
+//              void, each turn: the model's notes (its scratchpad)
 //   browser    a controller that is already open; the caller closes it
 //
 // Returns { status: 'done' | 'stopped' | 'failed', success, summary, tripwire, finishLine,
@@ -645,6 +650,10 @@ async function run(goal, opts = {}) {
       ...(canary ? [canaryLine(canary)] : []),
       ...(finishLine ? [`The finish line is already set: ${finishLine}`] : []),
     ].join('\n\n');
+    // For whoever is watching (the phone page): what the model was given, the
+    // canary hidden. A watcher's mistake never stops the run.
+    const hideCanary = (text) => (canary ? String(text).split(canary).join('[the run\'s canary secret, not shown here]') : String(text));
+    try { opts.onStart?.({ goal, instructions: SYSTEM, opening: hideCanary(opening) }); } catch { /* not the run's concern */ }
     const first = await browser.observe();
     notePage(first, false);
     remember(pages, { role: 'user', content: `${opening}\n\nThe browser currently shows:\n\n${first.text}` }, opening);
@@ -675,6 +684,19 @@ async function run(goal, opts = {}) {
       log(`\nturn ${turn}${usage ? ` · ${usage.prompt_tokens} in / ${usage.completion_tokens} out` : ''}`);
 
       const calls = reply.tool_calls || [];
+      // The model's notes on this turn, for whoever is watching: its scratchpad.
+      try {
+        opts.onStep?.({
+          turn,
+          finishLine: finishLine || null,
+          said: reply.content ? hideCanary(reply.content) : null,
+          steps: calls.map((c) => {
+            const a = argsOf(c) || {};
+            const what = a.url ?? a.ref ?? a.name ?? a.key ?? a.question ?? null;
+            return { tool: c.function?.name || '?', memo: a.memo ? hideCanary(a.memo) : null, what: what == null ? null : hideCanary(String(what)).slice(0, 200) };
+          }),
+        });
+      } catch { /* not the run's concern */ }
       if (!calls.length) {
         // Words without a tool call: a model thinking aloud. Only done ends a run.
         if (reply.content) log(`  ${reply.content}`);
@@ -759,7 +781,9 @@ async function run(goal, opts = {}) {
         } else if (!finishLine && !BEFORE_THE_FINISH_LINE.has(name)) {
           answer = NO_FINISH_LINE;
         } else if (name === 'done') {
-          if (args.success === true) await closeOpenedTabs();
+          // A page left for the user to finish something on stays open.
+          if (args.success === true && args.leave_open !== true) await closeOpenedTabs();
+          else if (args.leave_open === true) log('left the tabs this run opened open, for the user');
           return finish('done', String(args.summary || '(no summary given)'), args.success === true);
         } else if (name === 'ask_user') {
           const question = clean(args.question || '');

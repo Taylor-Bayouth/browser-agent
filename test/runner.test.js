@@ -412,6 +412,35 @@ const statusOf = (turn) => {
     assert.doesNotMatch(without.seen[0].messages[1].content, /session key/);
   });
 
+  await test('a page left for the user stays open: done with leave_open keeps the tabs a signed-in run opened', async () => {
+    const browser = fakeBrowser();
+    let tabs = ['mine'];
+    const closed = [];
+    browser.session = { tabs: async () => tabs.map(id => ({ id })), closeTab: async (id) => { closed.push(id); tabs = tabs.filter(t => t !== id); } };
+    const works = browser.call.bind(browser);
+    browser.call = async (c) => { tabs.push('password-page'); return works(c); };
+    await go([[call('click', { memo: 'm', ref: '@e1' })], [call('done', { success: true, summary: 'Set your password on the page I left open.', leave_open: true })]], { browser, signedIn: true });
+    assert.deepStrictEqual(closed, [], 'the page for the user is still there');
+  });
+
+  await test('the prompt and the model\'s notes are handed to whoever watches, the canary hidden', async () => {
+    let started = null;
+    const steps = [];
+    const { seen } = await go([[call('click', { memo: 'the price is $4', ref: '@e1' }), call('write_file', { name: 'a.csv', text: 'x' })], [done()]], {
+      onStart: (p) => { started = p; },
+      onStep: (s) => steps.push(s),
+    });
+    const secret = /session key is (sess_[0-9a-f]+)/.exec(seen[0].messages[1].content)[1];
+    assert.strictEqual(started.goal, 'collect things');
+    assert.match(started.instructions, /^You operate a real Chrome browser/);
+    assert.ok(started.opening.includes("[the run's canary secret, not shown here]") && !started.opening.includes(secret), 'the canary is hidden');
+    assert.deepStrictEqual(steps[0].steps, [{ tool: 'click', memo: 'the price is $4', what: '@e1' }, { tool: 'write_file', memo: null, what: 'a.csv' }]);
+    assert.strictEqual(steps[0].finishLine, 'the things are collected');
+    // A watcher that throws does not stop the run.
+    const { result } = await go([[done()]], { onStart: () => { throw new Error('watcher broke'); }, onStep: () => { throw new Error('again'); } });
+    assert.strictEqual(result.status, 'done');
+  });
+
   await test('words without a tool call do not end the run', async () => {
     const { result, seen } = await go(['I will look at the page now.', [done()]]);
     assert.strictEqual(result.status, 'done');
@@ -650,6 +679,15 @@ const statusOf = (turn) => {
       assert.strictEqual(stops, 1, 'a run that is going is stopped');
       now.running = false;
       assert.strictEqual((await get('/stop?k=' + key, { method: 'POST' })).body, '{"stopped":false}', 'with no run going there is nothing to stop');
+      // The prompt and the notes, behind the key like everything else.
+      now.id = 3;
+      now.prompt = { goal: 'find meetups', instructions: 'You operate…', opening: 'Goal: find meetups' };
+      now.notes = [{ turn: 1, tool: 'navigate', memo: 'start', what: 'https://x.test' }, { turn: 2, tool: 'click', memo: 'next', what: '@e1' }];
+      now.finishLine = 'meetups.md lists them';
+      assert.strictEqual((await get('/prompt')).status, 403);
+      assert.deepStrictEqual(JSON.parse((await get('/prompt?k=' + key)).body), { id: 3, prompt: now.prompt });
+      const notes = JSON.parse((await get('/notes?k=' + key + '&from=1')).body);
+      assert.deepStrictEqual([notes.id, notes.finishLine, notes.next, notes.notes.map(n => n.turn)], [3, 'meetups.md lists them', 2, [2]], 'only the notes not yet shown');
       assert.strictEqual(stops, 1);
     } finally { server.close(); server.closeAllConnections(); }
   });
