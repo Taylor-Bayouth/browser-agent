@@ -176,7 +176,7 @@ const statusOf = (turn) => {
     const { seen, dir } = await go([[call('write_file', { name: 'big.csv', text })], [done()]]);
     assert.strictEqual(fs.readFileSync(path.join(dir, 'big.csv'), 'utf8'), text, 'the file has all of it');
     const kept = JSON.parse(seen[1].messages.find(m => m.tool_calls).tool_calls[0].function.arguments).text;
-    assert.ok(kept.length < 400 && /1700 more characters, saved in the file/.test(kept), kept);
+    assert.ok(kept.length < 400 && /1700 more characters: the file has all of it; only this copy is shortened/.test(kept), kept);
   });
 
   await test('done ends the run with its summary; the browser handed in is left open', async () => {
@@ -322,6 +322,13 @@ const statusOf = (turn) => {
     assert.strictEqual(lines.length, 202, 'a count line, 200 names, and a line for the rest');
     assert.strictEqual(lines.at(-1), '… and 31 more, not named here');
     assert.ok(!lines.some(l => l.startsWith('run.log')), 'the log is not listed');
+  });
+
+  await test('the opening message says whether the model sees its screenshots', async () => {
+    const off = await go([[done()]]);
+    assert.match(off.seen[0].messages[1].content, /You cannot see screenshots in this run/);
+    const on = await go([[done()]], { images: true });
+    assert.match(on.seen[0].messages[1].content, /You see the screenshots you take/);
   });
 
   await test('auto-approve is said in the opening message only when it is on', async () => {
