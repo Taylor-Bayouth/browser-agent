@@ -1631,6 +1631,28 @@ async function targetingSuite() {
     assert.strictEqual(pt.y, 30);
   });
 
+  await test('clickablePoint accepts a picture the page slotted into the target as the hit', async () => {
+    // Regression (Rotten Tomatoes posters): the link sits in a component's
+    // shadow root and holds only a <slot>; the page puts the poster into that
+    // slot. The poster is drawn where the link is, and a click on it goes to
+    // the link, but it is not the link's child: describeNode lists it only
+    // among the slot's distributedNodes. Here it is a component (800) whose own
+    // shadow root draws the <img> (900) that the hit-test returns.
+    const trees = {
+      111: { backendNodeId: 111, nodeName: 'A', children: [{ backendNodeId: 112, nodeName: 'SLOT', children: [], distributedNodes: [{ backendNodeId: 800, nodeName: 'RT-IMG' }] }] },
+      800: { backendNodeId: 800, nodeName: 'RT-IMG', children: [], shadowRoots: [{ backendNodeId: 801, children: [{ backendNodeId: 900, nodeName: 'IMG', children: [] }] }] },
+      900: { backendNodeId: 900, nodeName: 'IMG', children: [] },
+    };
+    const session = occlusionSession({ quads: [oneQuad], layout: layout1k, topmostAt: () => 900, trees });
+    const pt = await clickablePoint({ session, brief: makeBrief(), ref: '@e1' });
+    assert.deepStrictEqual([pt.x, pt.y], [60, 30]);   // 900 is inside what is slotted into the target
+
+    // A picture slotted somewhere else still covers it.
+    const elsewhere = { ...trees, 111: { backendNodeId: 111, nodeName: 'A', children: [] } };
+    const covered = occlusionSession({ quads: [oneQuad], layout: layout1k, topmostAt: () => 900, trees: elsewhere });
+    await assert.rejects(() => clickablePoint({ session: covered, brief: makeBrief(), ref: '@e1' }), /is covered/);
+  });
+
   await test('clickablePoint skips a covered center and clicks a clear corner', async () => {
     // An overlay (222) paints over only the center; the rest of the quad is the target.
     const trees = { 111: { backendNodeId: 111, children: [] }, 222: { backendNodeId: 222, children: [] } };
