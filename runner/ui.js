@@ -141,7 +141,8 @@ if (require.main === module) {
   if (Number.isInteger(viewPort) && viewPort > 0) {
     const { createViewServer, viewKey, lanAddress } = require('./view');
     const key = viewKey();
-    const view = createViewServer({ key, watch: () => state });
+    // Its one control is the emergency stop, as Stop on the start page.
+    const view = createViewServer({ key, watch: () => state, stop: () => { if (stopper) stopper.abort(); if (answer) answer(''); } });
     view.on('error', (err) => console.error(`the phone page could not start on port ${viewPort}: ${err.message}`));
     view.listen(viewPort, '0.0.0.0', () => {
       console.error(`To watch from a phone on the same Wi-Fi: http://${lanAddress() || '<this Mac>'}:${viewPort}/?k=${key}`);

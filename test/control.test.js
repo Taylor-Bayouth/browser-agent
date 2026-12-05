@@ -662,6 +662,97 @@ async function regionSuite() {
   });
 }
 
+// A PNG as Chrome writes one: 8-bit RGB or RGBA, each line written with the
+// given filter (0 none, 1 sub, 2 up, 3 average, 4 Paeth), so decoding is
+// tested on every filter.
+function encodePng(width, height, pixel, { alpha = false, filter = (y) => y % 5 } = {}) {
+  const zlib = require('zlib');
+  const ch = alpha ? 4 : 3;
+  const stride = width * ch;
+  const rows = [];
+  let prev = Buffer.alloc(stride);
+  for (let y = 0; y < height; y++) {
+    const line = Buffer.alloc(stride);
+    for (let x = 0; x < width; x++) line.set(pixel(x, y).slice(0, ch), x * ch);
+    const f = filter(y);
+    const out = Buffer.alloc(stride + 1);
+    out[0] = f;
+    for (let i = 0; i < stride; i++) {
+      const left = i >= ch ? line[i - ch] : 0, up = prev[i], corner = i >= ch ? prev[i - ch] : 0;
+      const p = left + up - corner;
+      const paeth = Math.abs(p - left) <= Math.abs(p - up) && Math.abs(p - left) <= Math.abs(p - corner) ? left : Math.abs(p - up) <= Math.abs(p - corner) ? up : corner;
+      const pred = [0, left, up, (left + up) >> 1, paeth][f];
+      out[i + 1] = (line[i] - pred) & 0xff;
+    }
+    rows.push(out);
+    prev = line;
+  }
+  const chunk = (type, body) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(body.length);
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(zlib.crc32(Buffer.concat([Buffer.from(type), body])) >>> 0);
+    return Buffer.concat([len, Buffer.from(type), body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4); ihdr[8] = 8; ihdr[9] = alpha ? 6 : 2;
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(Buffer.concat(rows))), chunk('IEND', Buffer.alloc(0))]);
+}
+
+async function pictureSuite() {
+  console.log('\npicture (did what the page shows change?):');
+  const { decodePng, changedShare, CHANGED } = require('../lib/picture');
+  const page = (x, y) => [(x * 7 + y * 3) & 0xff, (x * y) & 0xff, (200 - x) & 0xff, 255];
+
+  await test('a PNG is read back pixel for pixel, RGB and RGBA, through every line filter', () => {
+    for (const alpha of [false, true]) {
+      const img = decodePng(encodePng(37, 11, page, { alpha }));
+      assert.deepStrictEqual([img.width, img.height], [37, 11]);
+      for (const [x, y] of [[0, 0], [36, 10], [5, 4], [20, 7]]) {
+        const o = (y * 37 + x) * 4;
+        assert.deepStrictEqual([...img.rgba.subarray(o, o + 4)], page(x, y), `pixel ${x},${y} (${alpha ? 'RGBA' : 'RGB'})`);
+      }
+    }
+    assert.throws(() => decodePng(Buffer.from('not a png')), /not a PNG/);
+  });
+
+  await test('the share of the picture that changed: a blinking cursor is not a change, a new frame is', () => {
+    const w = 320, h = 146;
+    const base = decodePng(encodePng(w, h, page));
+    assert.strictEqual(changedShare(base, decodePng(encodePng(w, h, page))), 0);
+    // A text cursor: one pixel wide, three high.
+    const caret = decodePng(encodePng(w, h, (x, y) => (x === 100 && y >= 50 && y < 53 ? [0, 0, 0, 255] : page(x, y))));
+    assert.ok(changedShare(base, caret) < CHANGED, 'a caret is under the line');
+    // A video frame: a quarter of the picture.
+    const frame = decodePng(encodePng(w, h, (x, y) => (x < 160 && y < 73 ? [255 - page(x, y)[0], 0, 0, 255] : page(x, y))));
+    assert.ok(changedShare(base, frame) > 0.2);
+    // Small differences in a channel are noise, not change.
+    const shimmer = decodePng(encodePng(w, h, (x, y) => page(x, y).map((v, i) => (i < 3 ? Math.min(255, v + 10) : v))));
+    assert.strictEqual(changedShare(base, shimmer), 0);
+    assert.strictEqual(changedShare(base, decodePng(encodePng(w - 1, h, page))), 1, 'a different size is a different picture');
+    assert.strictEqual(changedShare(null, base), null);
+  });
+
+  await test('an action whose page text stayed the same, but whose picture changed, is not told "the page did not change"', async () => {
+    const { browser, session } = await openTestBrowser([makeBrief]);
+    const pictures = [encodePng(320, 146, page), encodePng(320, 146, (x, y) => (x < 200 ? [0, 0, 0, 255] : page(x, y)))];
+    let shots = 0;
+    session.client.Page.captureScreenshot = async (p) => {
+      assert.strictEqual(p.format, 'png');
+      return { data: pictures[Math.min(shots++, 1)].toString('base64') };
+    };
+    await browser.observe();
+    const moved = await browser.call(toolCall('press', { key: 'Space' }));
+    assert.strictEqual(moved.ok, true, moved.content);
+    assert.match(moved.summary, /— its text did not change, but what it shows did \(\d+% of the picture\)/);
+    assert.strictEqual(moved.page.pictureChanged, true);
+    // Nothing changed at all: the old answer.
+    shots = 1;
+    const still = await browser.call(toolCall('press', { key: 'Space' }));
+    assert.match(still.summary, /— the page did not change$/);
+    assert.strictEqual(still.page.pictureChanged, false);
+    await browser.close();
+  });
+}
+
 async function screenshotSuite() {
   console.log('\nscreenshot (crop):');
   const { screenshot } = require('../lib/screenshot');
@@ -756,6 +847,22 @@ async function screenshotSuite() {
     const out = await captureBurst({ session: s, brief, ref: '@r1', frames: 2, sleep: async () => {} });
     assert.strictEqual(s.calls[0].clip.scale, 960 / (1344 * 2));
     assert.deepStrictEqual([out.width, out.height], [960, 540]);
+  });
+
+  await test('a crop is taken beyond the screen only when it reaches past it (a page can notice that)', async () => {
+    const onScreen = fakeSession();
+    onScreen.client.Page.getLayoutMetrics = async () => ({ cssVisualViewport: { pageX: 0, pageY: 0, clientWidth: 1000, clientHeight: 800 } });
+    await screenshot({ session: onScreen, brief: makeBrief(), ref: '@e1' });   // [100, 200, 300, 40]: on screen
+    assert.strictEqual(onScreen.calls[0].captureBeyondViewport, undefined, 'on screen: an ordinary picture, which the page cannot notice');
+    const below = fakeSession();
+    below.client.Page.getLayoutMetrics = async () => ({ cssVisualViewport: { pageX: 0, pageY: 0, clientWidth: 1000, clientHeight: 150 } });
+    await screenshot({ session: below, brief: makeBrief(), ref: '@e1' });
+    assert.strictEqual(below.calls[0].captureBeyondViewport, true, 'past the bottom of the screen: beyond it');
+    const { captureBurst } = require('../lib/screenshot');
+    const burst = fakeSession();
+    burst.client.Page.getLayoutMetrics = async () => ({ cssVisualViewport: { pageX: 0, pageY: 0, clientWidth: 1000, clientHeight: 800 } });
+    await captureBurst({ session: burst, brief: makeBrief(), ref: '@e1', frames: 3, sleep: async () => {} });
+    assert.ok(burst.calls.every(p => p.captureBeyondViewport === undefined), 'a burst of something on screen sends the page nothing');
   });
 
   await test('element ref with array bbox is normalized to a clip', async () => {
@@ -5380,6 +5487,7 @@ process.on('exit', () => {
     await reduceSuite();
     await regionSuite();
     await screenshotSuite();
+    await pictureSuite();
     await osGateSuite();
     await validateSuite();
     await executeSuite();

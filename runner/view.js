@@ -1,9 +1,11 @@
 'use strict';
 
 // A page for watching a run from a phone on the same Wi-Fi: pictures of this
-// Mac's screen, a few a second, and the run's latest steps. It only shows. It
-// cannot start, stop or answer anything; that stays with the start page, which
-// is reachable from this computer only.
+// Mac's screen, a few a second, and the run's latest steps, and one control: an
+// emergency Stop. Stopping is the only thing it can do — it cannot start a run,
+// answer a question or make the browser act — so the worst anyone holding the
+// key can do with it is stop a run. Everything else stays with the start page,
+// which is reachable from this computer only.
 //
 // It is the one part of the runner that is reachable from other devices, so:
 //   - it is off unless VIEW_PORT is set;
@@ -67,7 +69,7 @@ function captureScreen(dir) {
 
 // `watch()` says what the run is doing: { running, lines, question }.
 // `capture` is replaceable for tests.
-function createViewServer({ key, watch, capture } = {}) {
+function createViewServer({ key, watch, capture, stop } = {}) {
   if (!key) throw new Error('the view page needs a key');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ba-view-'));
   const grab = capture || (() => captureScreen(dir));
@@ -90,8 +92,15 @@ function createViewServer({ key, watch, capture } = {}) {
       res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff' });
       res.end(body);
     };
-    if (req.method !== 'GET') return send(405, 'text/plain', 'this page only shows');
+    const stopping = req.method === 'POST' && url.pathname === '/stop';
+    if (req.method !== 'GET' && !stopping) return send(405, 'text/plain', 'this page can only show, and stop a run');
     if (!sameKey(url.searchParams.get('k'), key)) return send(403, 'text/plain', 'Open the address browser-agent printed, with its key.');
+    if (stopping) {
+      req.resume();
+      const was = !!watch().running;
+      if (was) stop?.();
+      return send(200, 'application/json', JSON.stringify({ stopped: was }));
+    }
 
     const now = watch();
     if (url.pathname === '/') return send(200, 'text/html; charset=utf-8', PAGE);
@@ -123,12 +132,14 @@ const PAGE = `<!doctype html>
   #state { padding: 10px 12px; font-weight: 600; }
   #state.on { color: #7fd17f; }
   #ask { margin: 0 12px 10px; padding: 10px; border: 1px solid #2f6fed; border-radius: 8px; }
+  #stop { margin: 0 12px 10px; width: calc(100% - 24px); padding: 12px; font: inherit; font-weight: 700; color: white; background: #c62828; border: 0; border-radius: 8px; }
   img { display: block; width: 100%; height: auto; background: #000; }
   pre { margin: 0; padding: 10px 12px; font: 11px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-word; color: #aaa; }
   [hidden] { display: none !important; }
 </style>
 <div id="state">Connecting…</div>
 <div id="ask" hidden></div>
+<button id="stop" hidden>Stop the run</button>
 <img id="screen" alt="The Mac's screen" hidden>
 <pre id="log"></pre>
 <script>
@@ -143,6 +154,7 @@ const PAGE = `<!doctype html>
       running = s.running;
       $('state').textContent = s.running ? 'A run is going' : 'No run is going. The screen shows here while one is.';
       $('state').className = s.running ? 'on' : '';
+      $('stop').hidden = !s.running;
       $('ask').hidden = !s.question;
       $('ask').textContent = s.question ? 'The model asks (answer on the Mac): ' + s.question : '';
       $('log').textContent = s.lines.join('\\n');
@@ -168,6 +180,14 @@ const PAGE = `<!doctype html>
     } catch {}
     setTimeout(frame, document.hidden ? 2000 : 150);
   }
+
+  // The one control: stop the run, after a confirming tap.
+  $('stop').onclick = async () => {
+    if (!confirm('Stop the run now?')) return;
+    $('stop').disabled = true;
+    try { await fetch('/stop?k=' + encodeURIComponent(key), { method: 'POST' }); } catch {}
+    $('stop').disabled = false;
+  };
 
   status();
 </script>
