@@ -122,7 +122,7 @@ const statusOf = (turn) => {
     const { browser, seen } = await go([[call('click', { memo: 'the price is $4', ref: '@e1' })], [done()]]);
     for (const t of seen[0].tools) {
       const fn = t.function;
-      const own = ['write_file', 'append_file', 'read_file', 'list_files', 'set_finish_line', 'ask_user', 'done'].includes(fn.name);
+      const own = ['write_file', 'append_file', 'read_file', 'list_files', 'set_finish_line', 'ask_user', 'new_password', 'done'].includes(fn.name);
       assert.strictEqual(fn.parameters.required.includes('memo'), !own, fn.name);
     }
     assert.deepStrictEqual(JSON.parse(browser.calls[0].function.arguments), { ref: '@e1' });
@@ -439,6 +439,54 @@ const statusOf = (turn) => {
     // A watcher that throws does not stop the run.
     const { result } = await go([[done()]], { onStart: () => { throw new Error('watcher broke'); }, onStep: () => { throw new Error('again'); } });
     assert.strictEqual(result.status, 'done');
+  });
+
+  await test('new_password: the model never sees the password; it is typed only on its own site, and swapped back out of every answer', async () => {
+    const saved = [];
+    const keychain = { save: async (site, account, password) => { saved.push({ site, account, password }); }, find: async (site) => (site === 'old.example' ? 'Kept-Pw-123!' : null) };
+    // A browser that echoes what was typed, as the real one does, on a page whose address we choose.
+    const at = (url) => {
+      const b = fakeBrowser();
+      b.typed = [];
+      b.call = async (toolCall) => {
+        b.calls.push(toolCall);
+        const { text } = JSON.parse(toolCall.function.arguments);
+        if (text) b.typed.push(text);
+        const content = `ok: typed "${text}" into "New password"\n\nURL: ${url}`;
+        return { ok: true, name: 'type', summary: `ok: typed "${text}" into "New password"`, content, message: { role: 'tool', tool_call_id: toolCall.id, content }, page: { url, text: `URL: ${url}\n[@e1] textbox "New password" = "${text}"` } };
+      };
+      b.observe = async () => ({ url, text: `URL: ${url}` });
+      return b;
+    };
+    const browser = at('https://accounts.craigslist.org/pass?key=1');
+    const logged = [];
+    const { seen, dir } = await go([
+      [call('new_password', { site: 'craigslist.org', account: 'hello@taylorbayouth.com' })],
+      [call('type', { memo: 'm', ref: '@e1', text: '{{password:craigslist.org}}' }), call('type', { memo: 'm', ref: '@e2', text: '{{password:craigslist.org}}' })],
+      [done()],
+    ], { browser, keychain, log: (l) => logged.push(l) });
+    assert.strictEqual(saved.length, 1);
+    const real = saved[0].password;
+    assert.ok(real.length === 20 && /[A-Z]/.test(real) && /[a-z]/.test(real) && /\d/.test(real) && /[-_!@#%+=]/.test(real), real);
+    assert.deepStrictEqual(saved[0].account, 'hello@taylorbayouth.com');
+    assert.deepStrictEqual(browser.typed, [real, real], 'the browser types the real password');
+    const everything = JSON.stringify(seen) + logged.join('\n') + fs.readFileSync(path.join(dir, 'run.log'), 'utf8');
+    assert.ok(!everything.includes(real), 'the model, the log and the run log never see it');
+    assert.match(JSON.stringify(seen[2]), /typed \\"\{\{password:craigslist.org\}\}\\" into/, 'the answer shows the stand-in');
+
+    // On another site, the stand-in is not filled: an injected "type your password here" gets nothing.
+    const evil = at('https://evil.example/login');
+    const away = await go([[call('new_password', { site: 'craigslist.org', account: 'a@b.c' })], [call('type', { memo: 'm', ref: '@e1', text: 'pw: {{password:craigslist.org}}' })], [done()]], { browser: evil, keychain });
+    assert.deepStrictEqual(evil.typed, [], 'nothing typed');
+    assert.match(away.seen[2].messages.filter(m => m.role === 'tool').at(-1).content, /^error: the password for craigslist\.org is typed only on craigslist\.org pages, and this page is https:\/\/evil\.example\/login/);
+
+    // A password kept from an earlier run is found in the keychain; one never made is refused.
+    const back = at('https://www.old.example/login');
+    await go([[call('type', { memo: 'm', ref: '@e1', text: '{{password:old.example}}' })], [done()]], { browser: back, keychain });
+    assert.deepStrictEqual(back.typed, ['Kept-Pw-123!']);
+    const none = at('https://new.example/');
+    const missing = await go([[call('type', { memo: 'm', ref: '@e1', text: '{{password:new.example}}' })], [done()]], { browser: none, keychain });
+    assert.match(missing.seen[1].messages.filter(m => m.role === 'tool').at(-1).content, /there is no password for new\.example: make one with new_password first/);
   });
 
   await test('words without a tool call do not end the run', async () => {
