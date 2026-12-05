@@ -116,8 +116,8 @@ const PAGE_READS = new Set(['read_text', 'get_files']);
 // Whether the model sees its screenshots, in the opening message. A model that
 // cannot see them took them anyway "to check" things, and saved pictures
 // nobody asked for.
-const SEES_IMAGES = 'You see the screenshots you take: use take_screenshot for what the page listing cannot describe, such as charts, maps and pictures.';
-const NO_IMAGES = 'You cannot see screenshots in this run: take_screenshot only saves a picture in the folder for the user. Take one only when the goal wants a picture, never to check something.';
+const SEES_IMAGES = 'You see the screenshots you take: use take_screenshot for what the page listing cannot describe, such as charts, maps and pictures, and capture_burst for what moves or passes quickly, such as video and animations. From a burst, keep_frame saves the picture you want.';
+const NO_IMAGES = 'You cannot see screenshots in this run: take_screenshot and capture_burst only save pictures for the user. Take them only when the goal wants pictures, never to check something.';
 
 // Added to the opening message when the user turned auto-approve on.
 const AUTO_APPROVE = 'The user has turned on auto-approve for this run: do not ask before steps that spend money, send or post something in their name, or cannot be undone. Go ahead when the goal calls for them, and list each one in done (what, where, and the exact text or amount). Still use ask_user for a choice only they can make, and to have them sign in. If the goal itself says to ask first, the goal wins.';
@@ -653,6 +653,7 @@ async function run(goal, opts = {}) {
           else messages.push(result.message);
           notePage(result.page, result.ok !== false && name !== 'read_page');
           if (result.image) images.push(result.image);
+          if (result.images) images.push(...result.images);
           if (result.image || result.file) lastSaved = turn;
           failing = result.ok === false ? failing + 1 : 0;
           if (result.ok === false) failed = name;
@@ -714,11 +715,15 @@ async function run(goal, opts = {}) {
       if (opts.images && images.length) {
         remember(shots, {
           role: 'user',
+          // A burst's pictures each come with their number and time.
           content: [
-            { type: 'text', text: 'The screenshot you just took:' },
-            ...images.map(image => ({ type: 'image_url', image_url: { url: `data:${image.mimeType};base64,${image.base64}` } })),
+            { type: 'text', text: images.length > 1 ? `The ${images.length} pictures you just took:` : 'The screenshot you just took:' },
+            ...images.flatMap(image => [
+              ...(image.label ? [{ type: 'text', text: image.label }] : []),
+              { type: 'image_url', image_url: { url: `data:${image.mimeType};base64,${image.base64}` } },
+            ]),
           ],
-        }, '(an earlier screenshot was shown here)');
+        }, images.length > 1 ? '(earlier pictures were shown here)' : '(an earlier screenshot was shown here)');
       }
     }
   } catch (err) {

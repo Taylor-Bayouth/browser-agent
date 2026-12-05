@@ -324,6 +324,24 @@ const statusOf = (turn) => {
     assert.ok(!lines.some(l => l.startsWith('run.log')), 'the log is not listed');
   });
 
+  await test('a burst reaches the model as numbered pictures, and only the newest burst stays whole', async () => {
+    const browser = fakeBrowser();
+    const works = browser.call.bind(browser);
+    browser.call = async (toolCall) => {
+      const result = await works(toolCall);
+      if (toolCall.function.name !== 'capture_burst') return result;
+      const images = [1, 2, 3].map(n => ({ mimeType: 'image/jpeg', base64: `IMG${n}`, label: `frame ${n}, at ${((n - 1) * 0.2).toFixed(1)} s` }));
+      return { ...result, page: null, images };
+    };
+    const { seen } = await go([[call('capture_burst', {})], [call('capture_burst', {})], [done()]], { browser, images: true });
+    const shown = seen[1].messages.find(m => Array.isArray(m.content) && m.content[0].text === 'The 3 pictures you just took:');
+    assert.ok(shown, 'the pictures follow the answer');
+    assert.deepStrictEqual(shown.content.slice(1, 3), [{ type: 'text', text: 'frame 1, at 0.0 s' }, { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,IMG1' } }]);
+    assert.strictEqual(shown.content.filter(p => p.type === 'image_url').length, 3);
+    // A turn later the first burst is cut back to a line.
+    assert.ok(seen[2].messages.some(m => m.content === '(earlier pictures were shown here)'));
+  });
+
   await test('the opening message says whether the model sees its screenshots', async () => {
     const off = await go([[done()]]);
     assert.match(off.seen[0].messages[1].content, /You cannot see screenshots in this run/);
@@ -541,7 +559,8 @@ const statusOf = (turn) => {
     const get = async (p, opts) => { const res = await fetch(base + p, opts); return { status: res.status, body: await res.text() }; };
     try {
       assert.strictEqual((await get('/')).status, 403, 'no key');
-      assert.strictEqual((await get('/status?k=' + key.slice(0, -1) + '0')).status, 403, 'wrong key');
+      const wrong = key.slice(0, -1) + (key.endsWith('0') ? '1' : '0');
+      assert.strictEqual((await get('/status?k=' + wrong)).status, 403, 'wrong key');
       assert.strictEqual((await get('/status?k=' + key)).status, 200);
       assert.strictEqual((await get('/frame.jpg?k=' + key)).status, 409, 'no run, no picture');
       assert.strictEqual(taken, 0);

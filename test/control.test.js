@@ -730,6 +730,34 @@ async function screenshotSuite() {
     assert.strictEqual((await screenshot({ session: fakeSession(), brief: makeBrief() })).width, null);
   });
 
+  await test('capture_burst takes 25 pictures 0.2 s apart, cropped to the ref and scaled down', async () => {
+    const { captureBurst } = require('../lib/screenshot');
+    const s = fakeSession();
+    const waits = [];
+    const brief = makeBrief({ regions: [{ ref: '@r1', role: 'video', bbox: { x: 10, y: 20, width: 1920, height: 1080 }, inViewport: true }] });
+    const out = await captureBurst({ session: s, brief, ref: '@r1', sleep: async (ms) => { waits.push(ms); } });
+    assert.strictEqual(out.frames.length, 25);
+    assert.strictEqual(s.calls.length, 25);
+    assert.deepStrictEqual(s.calls[0].clip, { x: 10, y: 20, width: 1920, height: 1080, scale: 0.5 }, 'the long side comes down to 960');
+    assert.strictEqual(s.calls[0].captureBeyondViewport, true);
+    assert.deepStrictEqual([out.width, out.height, out.cropped], [960, 540, true]);
+    // Each picture waits for its own due time, counted from the start (here the
+    // waits pass at once, so the clock barely moves): picture n at n × 0.2 s.
+    assert.strictEqual(waits.length, 24, JSON.stringify(waits));
+    waits.forEach((ms, i) => assert.ok(ms > (i + 1) * 200 - 100 && ms <= (i + 1) * 200, `wait ${i + 1}: ${ms}`));
+    assert.ok(out.frames.every((f, i) => i === 0 || f.atMs >= out.frames[i - 1].atMs));
+  });
+
+  await test('capture_burst counts the screen\'s pixel density, so a Retina screen still gives 960-pixel pictures', async () => {
+    const { captureBurst } = require('../lib/screenshot');
+    const s = fakeSession();
+    s.client.Page.getLayoutMetrics = async () => ({ cssVisualViewport: { pageX: 0, pageY: 0, clientWidth: 1920, clientHeight: 1080 }, visualViewport: { clientWidth: 3840, clientHeight: 2160 } });
+    const brief = makeBrief({ regions: [{ ref: '@r1', role: 'video', bbox: { x: 0, y: 0, width: 1344, height: 756 }, inViewport: true }] });
+    const out = await captureBurst({ session: s, brief, ref: '@r1', frames: 2, sleep: async () => {} });
+    assert.strictEqual(s.calls[0].clip.scale, 960 / (1344 * 2));
+    assert.deepStrictEqual([out.width, out.height], [960, 540]);
+  });
+
   await test('element ref with array bbox is normalized to a clip', async () => {
     const s = fakeSession();
     const out = await screenshot({ session: s, brief: makeBrief(), ref: '@e1' });  // bbox [100,200,300,40]
@@ -2037,10 +2065,10 @@ async function backSuite() {
   });
 
   await test('the driver backend has a handler for exactly the actions the executor forwards to it', () => {
-    // read_page is answered by the controller and wait by the executor itself;
+    // read_page and keep_frame are answered by the controller and wait by the executor itself;
     // every other action in the registry needs a handler, or it would fail at
     // run time as "not implemented".
-    const upstream = new Set(['read_page', 'wait', 'list_tabs', 'switch_tab', 'close_tab']);
+    const upstream = new Set(['read_page', 'keep_frame', 'wait', 'list_tabs', 'switch_tab', 'close_tab']);
     const backend = osExec.create({});
     for (const verb of Object.keys(registry)) {
       if (upstream.has(verb)) continue;
@@ -3866,6 +3894,66 @@ async function browserSuite() {
     const second = await browser.call(toolCall('take_screenshot'));
     assert.notStrictEqual(second.image.path, result.image.path, 'a second shot does not overwrite the first');
     await browser.close();
+  });
+
+  await test('capture_burst fills the burst folder, the next burst replaces it, and keep_frame keeps one', async () => {
+    const outputDir = scratchDir();
+    const { browser, session, driver } = await openTestBrowser([makeBrief], { outputDir });
+    let shot = 0, burst = 'A';
+    session.client.Page.captureScreenshot = async () => ({ data: Buffer.from(`${burst}${++shot}`).toString('base64') });
+    session.client.Page.getLayoutMetrics = async () => ({ cssVisualViewport: { pageX: 0, pageY: 0, clientWidth: 1920, clientHeight: 1080 } });
+    // The burst waits 0.2 s between pictures; here the waits pass at once.
+    const realTimeout = global.setTimeout;
+    global.setTimeout = (fn) => setImmediate(fn);
+    try {
+      await browser.observe();
+      fs.mkdirSync(path.join(outputDir, 'burst'));
+      fs.writeFileSync(path.join(outputDir, 'burst', 'frame-30.jpg'), 'old');
+      fs.writeFileSync(path.join(outputDir, 'burst', 'notes.txt'), 'not a frame');
+
+      const first = await browser.call(toolCall('capture_burst'));
+      assert.strictEqual(first.ok, true, first.content);
+      assert.strictEqual(first.images.length, 25);
+      assert.match(first.content, /took pictures for 5 seconds of the visible page: 25 pictures \(960×540\), one every 0\.2 s, numbered 1 to 25 in the burst folder/);
+      assert.strictEqual(first.images[2].label.startsWith('frame 3, at '), true);
+      assert.ok(!first.content.includes(first.images[0].base64), 'image bytes never go into the text');
+      const frames = () => fs.readdirSync(path.join(outputDir, 'burst')).sort();
+      assert.strictEqual(frames().filter(f => f.startsWith('frame-')).length, 25, 'an older burst\'s extra frame is gone');
+      assert.ok(frames().includes('notes.txt'), 'what is not a frame is left alone');
+
+      const kept = await browser.call(toolCall('keep_frame', { frame: 3 }));
+      assert.strictEqual(kept.ok, true, kept.content);
+      assert.strictEqual(kept.content, 'ok: kept frame 3 as frame.jpg');
+      assert.strictEqual(fs.readFileSync(kept.file.path, 'utf8'), 'A3');
+
+      burst = 'B';
+      await browser.call(toolCall('capture_burst'));
+      assert.strictEqual(fs.readFileSync(path.join(outputDir, 'burst', 'frame-03.jpg'), 'utf8'), 'B28', 'the next burst replaces the pictures');
+      assert.strictEqual(fs.readFileSync(kept.file.path, 'utf8'), 'A3', 'a kept frame stays as it was');
+      const again = await browser.call(toolCall('keep_frame', { frame: 3 }));
+      assert.strictEqual(again.content, 'ok: kept frame 3 as frame-2.jpg');
+
+      const missing = await browser.call(toolCall('keep_frame', { frame: 26 }));
+      assert.match(missing.content, /^error: there is no frame 26/);
+      assert.strictEqual(driver.ops.length, 0, 'no input is sent');
+    } finally { global.setTimeout = realTimeout; await browser.close(); }
+
+    // A burst folder that is a link to somewhere else is not emptied.
+    const elsewhere = scratchDir();
+    fs.writeFileSync(path.join(elsewhere, 'frame-01.jpg'), 'keep me');
+    const linkedDir = scratchDir();
+    fs.symlinkSync(elsewhere, path.join(linkedDir, 'burst'));
+    const linked = await openTestBrowser([makeBrief], { outputDir: linkedDir });
+    linked.session.client.Page.captureScreenshot = async () => ({ data: Buffer.from('x').toString('base64') });
+    linked.session.client.Page.getLayoutMetrics = async () => ({ cssVisualViewport: { pageX: 0, pageY: 0, clientWidth: 100, clientHeight: 100 } });
+    global.setTimeout = (fn) => setImmediate(fn);
+    try {
+      await linked.browser.observe();
+      const refused = await linked.browser.call(toolCall('capture_burst'));
+      assert.strictEqual(refused.ok, false);
+      assert.match(refused.content, /burst in the output folder is not a plain folder/);
+      assert.strictEqual(fs.readFileSync(path.join(elsewhere, 'frame-01.jpg'), 'utf8'), 'keep me');
+    } finally { global.setTimeout = realTimeout; await linked.browser.close(); }
   });
 
   await test('save_file writes the download to the output directory', async () => {

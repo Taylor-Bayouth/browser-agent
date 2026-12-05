@@ -356,6 +356,8 @@ Things worth knowing:
 | `wait` | Pauses for an animation or a slow update. |
 | `read_text` | The full text of one node (listing lines are shortened). |
 | `take_screenshot` | Saves a picture of the page or of one node; offered to the host as `result.image`. |
+| `capture_burst` | Takes 25 pictures over 5 seconds, one every 0.2 s, of the page or of one node, for what one picture misses (video, animations, things that show briefly). They go in `burst/` in the output folder, which each burst empties first, and are offered to the host as `result.images`, each with its number and time. |
+| `keep_frame` | Copies one picture of the last burst into the output folder, where the next burst does not touch it. |
 | `get_files` | Lists the downloadable files linked on the page, and the image files it uses (`@v` refs). |
 | `save_file` | Downloads a file, or the original of an image (an image line of the listing, or an image file from `get_files`), to disk. Says so when a web page came back instead of the file. |
 
