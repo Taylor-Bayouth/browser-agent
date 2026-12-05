@@ -29,10 +29,23 @@
   #summary { white-space: pre-wrap; margin: 8px 0 0; }
   #files { opacity: .8; font-size: 13px; margin-top: 8px; }
   pre { font: 12px/1.5 ui-monospace, Menlo, monospace; background: var(--soft); border-radius: 8px; padding: 12px; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; margin: 0; }
+  .jobs { list-style: none; padding: 0; margin: 0; }
+  .jobs li { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+  .jobs li:first-child { border-top: none; }
+  .jobs .what { flex: 1; min-width: 0; }
+  .jobs .what b { display: block; }
+  .jobs .what span { display: block; opacity: .7; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .jobs button { padding: 4px 12px; }
+  .save input { flex: 1; }
   [hidden] { display: none !important; }
 </style>
 
 <h1>Browser Agent</h1>
+
+<section id="jobsBox" class="card" hidden style="margin: 0 0 22px">
+  <label>Jobs</label>
+  <ul class="jobs" id="jobs"></ul>
+</section>
 
 <label for="goal">What should the browser do?</label>
 <textarea id="goal" placeholder="Collect the title, points and comment count of the 30 stories on the Hacker News front page into a CSV." autofocus></textarea>
@@ -41,6 +54,11 @@
   <button class="go" id="go">Go</button>
   <button id="stop" hidden>Stop</button>
   <span class="hint" id="note"></span>
+</div>
+
+<div class="row save">
+  <input type="text" id="jobName" maxlength="80" placeholder="A name, to save this goal and its options as a job">
+  <button id="save">Save as job</button>
 </div>
 
 <details>
@@ -96,6 +114,59 @@
   let filled = false;    // the options have been given their defaults
   let folder = null;     // the finished run's folder
   let asked = null;      // the question on screen
+  let jobsShown = null;  // the jobs list on screen, to redraw it only when it changed
+  let running = false;
+
+  // What the form says: a goal and the options it runs with.
+  const form = () => ({
+    goal: $('goal').value, model: $('model').value,
+    maxTurns: $('turns').value, minutes: $('minutes').value,
+    signedIn: $('signedIn').checked, autoApprove: $('autoApprove').checked, images: $('images').checked,
+  });
+
+  function showJobs(jobs, defaults) {
+    const key = JSON.stringify(jobs) + running;
+    if (key === jobsShown) return;
+    jobsShown = key;
+    $('jobsBox').hidden = !jobs.length;
+    const list = $('jobs');
+    list.textContent = '';
+    for (const job of jobs) {
+      const li = document.createElement('li');
+      const what = document.createElement('div');
+      what.className = 'what';
+      const name = document.createElement('b');
+      name.textContent = job.name;
+      const goal = document.createElement('span');
+      goal.textContent = job.goal;
+      goal.title = job.goal;
+      what.append(name, goal);
+      const button = (text, action, cls) => { const b = document.createElement('button'); b.textContent = text; if (cls) b.className = cls; b.onclick = action; return b; };
+      const run = button('Run', async () => {
+        try { await call('POST', '/run', { job: job.name }); } catch (err) { $('note').textContent = err.message; }
+      }, 'go');
+      run.disabled = running;
+      // Edit puts the job in the form: change it and save under the same name to replace it.
+      const edit = button('Edit', () => {
+        $('jobName').value = job.name;
+        $('goal').value = job.goal;
+        $('model').value = job.model ?? defaults.model;
+        $('turns').value = job.maxTurns ?? defaults.maxTurns;
+        $('minutes').value = job.minutes ?? defaults.minutes;
+        $('signedIn').checked = job.signedIn !== false;
+        $('autoApprove').checked = job.autoApprove === true;
+        $('images').checked = job.images === true;
+        $('goal').focus();
+        $('note').textContent = `Editing "${job.name}". Save as job to keep the changes.`;
+      });
+      const remove = button('Delete', async () => {
+        if (!confirm(`Delete the job "${job.name}"? Its earlier runs stay.`)) return;
+        try { await call('POST', '/jobs/delete', { name: job.name }); } catch (err) { $('note').textContent = err.message; }
+      });
+      li.append(what, run, edit, remove);
+      list.append(li);
+    }
+  }
 
   function show(state) {
     // Another run than the one on screen: start its log from the top.
@@ -121,6 +192,8 @@
     if (state.lines.length) $('log').scrollTop = $('log').scrollHeight;
     next = state.next;
 
+    running = state.running;
+    showJobs(state.jobs, state.defaults);
     $('go').disabled = state.running;
     $('stop').hidden = !state.running;
     $('tellBox').hidden = !state.running;
@@ -160,14 +233,18 @@
 
   $('go').onclick = async () => {
     try {
-      await call('POST', '/run', {
-        goal: $('goal').value, model: $('model').value, continueFrom: $('continue').value,
-        maxTurns: $('turns').value, minutes: $('minutes').value,
-        signedIn: $('signedIn').checked, autoApprove: $('autoApprove').checked, images: $('images').checked,
-      });
+      await call('POST', '/run', { ...form(), continueFrom: $('continue').value });
       $('continue').value = '';
     } catch (err) { $('note').textContent = err.message; }
   };
+  $('save').onclick = async () => {
+    try {
+      const name = $('jobName').value.trim();
+      await call('POST', '/jobs/save', { name, ...form() });
+      $('note').textContent = `Saved the job "${name}".`;
+    } catch (err) { $('note').textContent = err.message; }
+  };
+  $('jobName').onkeydown = (e) => { if (e.key === 'Enter') $('save').click(); };
   $('stop').onclick = () => call('POST', '/stop');
   $('send').onclick = () => call('POST', '/answer', { text: $('answer').value });
   $('tellSend').onclick = async () => {

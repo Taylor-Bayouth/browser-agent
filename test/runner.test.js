@@ -904,7 +904,7 @@ const statusOf = (turn) => {
   await test('the start page takes requests only from the page it served', async () => {
     const { createStartServer } = require('../runner/ui');
     const started = [];
-    const { server, token } = createStartServer({ run: async (goal) => { started.push(goal); throw new Error('no run was to start'); }, runsDir: tmp(), env: {} });
+    const { server, token } = createStartServer({ run: async (goal) => { started.push(goal); throw new Error('no run was to start'); }, runsDir: tmp(), env: {}, jobsFile: path.join(tmp(), 'jobs.json') });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const port = server.address().port;
     const base = `http://127.0.0.1:${port}`;
@@ -944,7 +944,7 @@ const statusOf = (turn) => {
     const revealed = [];
     const quiet = console.error;
     console.error = () => {};   // the server also prints each step
-    const { server, token } = createStartServer({ run, runsDir, env: { OPENAI_MODEL: 'test-model' }, reveal: (dir) => revealed.push(dir) });
+    const { server, token } = createStartServer({ run, runsDir, env: { OPENAI_MODEL: 'test-model' }, reveal: (dir) => revealed.push(dir), jobsFile: path.join(runsDir, 'jobs.json') });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${server.address().port}`;
     const api = async (method, path, body) => {
@@ -985,6 +985,66 @@ const statusOf = (turn) => {
       assert.strictEqual((await api('POST', '/open', { folder: earlier })).status, 200);
       for (const name of ['..', '../x', '/tmp', 'a/b', '', 'no-such-run']) assert.strictEqual((await api('POST', '/open', { folder: name })).status, 400, name);
       assert.deepStrictEqual(revealed, [path.join(runsDir, earlier)]);
+    } finally { console.error = quiet; server.close(); server.closeAllConnections(); }
+  });
+
+  await test('a goal and its options can be saved as a job, and run as saved with one request', async () => {
+    const { createStartServer } = require('../runner/ui');
+    const dir = tmp();
+    const jobsFile = path.join(dir, 'jobs.json');
+    const runs = [];
+    const run = async (goal, opts) => {
+      runs.push({ goal, opts });
+      return { status: 'done', success: true, summary: 'ok', dir: path.join(dir, 'r'), files: [], turns: 1, tokens: { in: 1, out: 1, cached: 0 }, cost: null };
+    };
+    const start = () => createStartServer({ run, runsDir: path.join(dir, 'runs'), env: { OPENAI_MODEL: 'test-model' }, reveal: () => {}, jobsFile });
+    const quiet = console.error;
+    console.error = () => {};
+    let { server, token } = start();
+    const listen = async () => { await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); return `http://127.0.0.1:${server.address().port}`; };
+    let base = await listen();
+    const api = async (method, path, body) => {
+      const res = await fetch(base + path, { method, headers: { 'x-token': token, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+      return { status: res.status, body: await res.json() };
+    };
+    const idle = async () => { while ((await api('GET', '/state')).body.running) await new Promise(r => setTimeout(r, 5)); };
+    try {
+      assert.deepStrictEqual((await api('GET', '/state')).body.jobs, [], 'no file yet: no jobs');
+      assert.strictEqual((await api('POST', '/jobs/save', { name: ' ', goal: 'x' })).body.error, 'give the job a name');
+      assert.strictEqual((await api('POST', '/jobs/save', { name: 'x', goal: ' ' })).body.error, 'type what the browser should do');
+      assert.strictEqual((await api('POST', '/jobs/save', { name: 'x'.repeat(81), goal: 'x' })).status, 400);
+
+      await api('POST', '/jobs/save', { name: ' Prices  daily ', goal: ' check the prices ', model: '', maxTurns: '50', minutes: '10', signedIn: false, autoApprove: false, images: true });
+      await api('POST', '/jobs/save', { name: 'Alpha', goal: 'first' });
+      assert.deepStrictEqual((await api('GET', '/state')).body.jobs, [
+        { name: 'Alpha', goal: 'first' },
+        { name: 'Prices daily', goal: 'check the prices', maxTurns: '50', minutes: '10', signedIn: false, autoApprove: false, images: true },
+      ], 'sorted by name; an empty field is left to the default');
+      assert.strictEqual(fs.statSync(jobsFile).mode & 0o777, 0o600, 'only this account can read the jobs');
+
+      // A job runs as it was saved: nothing else in the request counts.
+      assert.strictEqual((await api('POST', '/run', { job: 'Prices daily', goal: 'something else', signedIn: true })).status, 200);
+      await idle();
+      const [first] = runs;
+      assert.deepStrictEqual([first.goal, first.opts.model, first.opts.maxTurns, first.opts.minutes, first.opts.signedIn, first.opts.images],
+        ['check the prices', 'test-model', 50, 10, false, true]);
+      assert.strictEqual((await api('POST', '/run', { job: 'nope' })).body.error, 'that job is no longer there');
+
+      // Saving under the same name replaces the job; the jobs outlast the server.
+      await api('POST', '/jobs/save', { name: 'Alpha', goal: 'first, changed' });
+      server.close(); server.closeAllConnections();
+      ({ server, token } = start());
+      base = await listen();
+      assert.deepStrictEqual((await api('GET', '/state')).body.jobs.map(j => [j.name, j.goal]), [['Alpha', 'first, changed'], ['Prices daily', 'check the prices']]);
+      assert.strictEqual((await api('POST', '/jobs/delete', { name: 'Alpha' })).status, 200);
+      assert.strictEqual((await api('POST', '/jobs/delete', { name: 'Alpha' })).body.error, 'that job is no longer there');
+      assert.deepStrictEqual(JSON.parse(fs.readFileSync(jobsFile, 'utf8')).map(j => j.name), ['Prices daily']);
+      assert.deepStrictEqual(fs.readdirSync(dir).filter(f => f.endsWith('.tmp')), [], 'no half-written file left behind');
+
+      // A jobs file that cannot be read is not overwritten by an empty list.
+      fs.writeFileSync(jobsFile, '{ not json');
+      assert.throws(() => start(), /saved jobs .* could not be read/);
+      assert.strictEqual(fs.readFileSync(jobsFile, 'utf8'), '{ not json');
     } finally { console.error = quiet; server.close(); server.closeAllConnections(); }
   });
 

@@ -10,6 +10,9 @@ output/
 # The runner's run folders: what each run saved, and its log
 runs/
 
+# Saved jobs from the start page: goals can be personal
+jobs.json
+
 # Secrets — the example's API key lives here
 .env
 .env.*

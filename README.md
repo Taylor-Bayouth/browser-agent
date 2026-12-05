@@ -216,7 +216,16 @@ step, and a box to **tell it something while it works**: a fact, a correction,
 a place to look. The run reads it before its next step and carries on, so
 nothing has to be stopped and started again to add to a goal. When the run
 ends, or the model has a question, the page comes back to the front with the
-summary, the files that were saved and a button that opens the run's folder. It uses the settings in `.env`. The page is served to this
+summary, the files that were saved and a button that opens the run's folder.
+
+A goal you run again and again can be saved as a **job**: give it a name and
+press Save as job, and the goal and its options are kept under that name. The
+jobs are listed at the top of the page, each with Run (starts it as saved, one
+click), Edit (puts it back in the form; save under the same name to replace it)
+and Delete. They are kept in `jobs.json` in the folder `npm start` runs in,
+readable only by your account and left out of git.
+
+It uses the settings in `.env`. The page is served to this
 computer only, and only the page that `npm start` opened can start a run.
 
 | Setting | Flag | What it is |

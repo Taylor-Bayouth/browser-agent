@@ -2,6 +2,7 @@
 'use strict';
 
 // npm start: the runner (./index.js) behind a small page. Type a goal, press Go.
+// A goal with its options can be saved as a job, to run again with one click.
 //
 // A web server on this computer only, for one person: it serves one page
 // (./ui.html), starts one run at a time, and passes the run's progress, its
@@ -29,9 +30,11 @@ const PAGE = fs.readFileSync(path.join(__dirname, 'ui.html'), 'utf8');
 //   runsDir   where the run folders are (default: runs/ in the working folder)
 //   env       where the model settings are read (default: the environment)
 //   reveal    shows a run's folder to the person (default: in the Finder)
+//   jobsFile  where the saved jobs are kept (default: jobs.json in the working folder)
 // Returns { server, token, state, stop }; the caller listens.
-function createStartServer({ run = runner.run, runsDir = path.resolve('runs'), env = process.env, reveal = (dir) => execFile('open', [dir]) } = {}) {
+function createStartServer({ run = runner.run, runsDir = path.resolve('runs'), env = process.env, reveal = (dir) => execFile('open', [dir]), jobsFile = path.resolve('jobs.json') } = {}) {
   const token = crypto.randomBytes(24).toString('hex');
+  const jobs = createJobs(jobsFile);
 
   // The one run this server has going, or had last.
   const state = { id: 0, running: false, lines: [], question: null, result: null, prompt: null, notes: [], notesFrom: 0, finishLine: null };
@@ -71,8 +74,10 @@ function createStartServer({ run = runner.run, runsDir = path.resolve('runs'), e
     return Boolean(going);
   }
 
-  function start(body) {
+  function start(request) {
     if (state.running) throw new Error('a run is already going');
+    // A job is run as it was saved: its goal and its options, nothing from the page.
+    const body = request.job != null ? jobs.get(request.job) : request;
     const goal = String(body.goal || '').trim();
     if (!goal) throw new Error('type what the browser should do');
     const number = (value, fallback) => (Number(value) > 0 ? Number(value) : fallback);
@@ -129,10 +134,13 @@ function createStartServer({ run = runner.run, runsDir = path.resolve('runs'), e
       return {
         id: state.id, running: state.running, question: state.question, result: state.result,
         lines: state.lines.slice(from), next: state.lines.length,
-        defaults: { model: env.OPENAI_MODEL || '', ...runner.DEFAULTS }, runs: earlierRuns(),
+        defaults: { model: env.OPENAI_MODEL || '', ...runner.DEFAULTS }, runs: earlierRuns(), jobs: jobs.list(),
       };
     },
     'POST /run': (body) => { start(body); return {}; },
+    // Save a goal and its options under a name (a job of that name is replaced), or forget one.
+    'POST /jobs/save': (body) => { jobs.save(body); return {}; },
+    'POST /jobs/delete': (body) => { jobs.remove(body.name); return {}; },
     'POST /answer': (body) => { if (answer) answer(String(body.text || '')); return {}; },
     'POST /stop': () => { stop(); return {}; },
     // Something for the run to know while it works: it reads it before its next step.
@@ -178,6 +186,58 @@ function createStartServer({ run = runner.run, runsDir = path.resolve('runs'), e
   });
 
   return { server, token, state, stop };
+}
+
+// Saved jobs: a goal with the options it runs with, under a name the person
+// gives it. Kept in one JSON file, readable only by this account (goals can
+// be personal), written whole to a new file that then takes the old one's
+// place, so a crash mid-write never leaves half a file.
+const JOB_FIELDS = ['goal', 'model', 'maxTurns', 'minutes', 'signedIn', 'autoApprove', 'images'];
+const MAX_NAME = 80;
+
+function createJobs(file) {
+  let saved = [];
+  try {
+    const read = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (Array.isArray(read)) saved = read.filter(job => job && typeof job.name === 'string' && typeof job.goal === 'string');
+  } catch (err) {
+    // No file yet is an empty list; a file that cannot be read is not overwritten by one.
+    if (err.code !== 'ENOENT') throw new Error(`the saved jobs in ${file} could not be read: ${err.message}`);
+  }
+  const nameOf = (name) => String(name ?? '').trim().replace(/\s+/g, ' ');
+  const find = (name) => saved.findIndex(job => job.name === nameOf(name));
+  const write = () => {
+    const temp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(temp, JSON.stringify(saved, null, 2) + '\n', { mode: 0o600 });
+    fs.renameSync(temp, file);
+  };
+  return {
+    list: () => saved.map(job => ({ ...job })),
+    get(name) {
+      const at = find(name);
+      if (at < 0) throw new Error('that job is no longer there');
+      return saved[at];
+    },
+    save(body) {
+      const name = nameOf(body.name);
+      if (!name) throw new Error('give the job a name');
+      if (name.length > MAX_NAME) throw new Error(`a job name can be at most ${MAX_NAME} characters`);
+      if (!String(body.goal || '').trim()) throw new Error('type what the browser should do');
+      const job = { name };
+      for (const field of JOB_FIELDS) if (body[field] !== undefined && body[field] !== '') job[field] = body[field];
+      job.goal = String(job.goal).trim();
+      const at = find(name);
+      if (at < 0) saved.push(job); else saved[at] = job;
+      saved.sort((a, b) => a.name.localeCompare(b.name));
+      write();
+    },
+    remove(name) {
+      const at = find(name);
+      if (at < 0) throw new Error('that job is no longer there');
+      saved.splice(at, 1);
+      write();
+    },
+  };
 }
 
 if (require.main === module) {
