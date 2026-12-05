@@ -466,14 +466,33 @@ const statusOf = (turn) => {
       [call('write_file', { name: 'data.csv', text: 'name\n' }), call('append_file', { name: 'data.csv', text: 'lamp' })],
       [done()],
     ], { browser });
-    assert.match(statusOf(seen[1]), /\n- Browser: At https:\/\/shop\.test\/b\.\n/, 'a first arrival is not counted out loud');
+    assert.match(statusOf(seen[1]), /\n- Browser: At https:\/\/shop\.test\/b \(first visit\)\.\n/, 'a first arrival says so');
     const at7 = statusOf(seen[6]);
-    assert.match(at7, /\n- Browser: At https:\/\/shop\.test\/b, which this run has arrived at 2 times\. The last 2 actions on the page left it as it was\.\n/);
+    assert.match(at7, /\n- Browser: At https:\/\/shop\.test\/b \(visit 2\)\. The last 2 actions on the page left it as it was\.\n/);
     assert.match(at7, /\n- The last step failed\.\n/);
     assert.match(at7, /\n- Folder: empty\.\n/);
     const at8 = statusOf(seen[7]);
     assert.match(at8, /\n- Folder: 1 file: 1 \.csv\. data\.csv has 2 lines\. The last save was at turn 7\.\n/);
     assert.doesNotMatch(at8, /failed/, 'a step that worked ends the run of failures');
+  });
+
+  await test('the status counts coming back to the same spot on a page, not staying there', async () => {
+    // Scrolling down and up between two spots of one page, as a model did 26 times on YouTube.
+    let y = 0;
+    const browser = siteBrowser([]);
+    const scrollTo = (to) => { y = to; };
+    browser.call = async (toolCall) => {
+      const { direction } = JSON.parse(toolCall.function.arguments);
+      scrollTo(direction === 'down' ? 900 : 0);
+      const page = { url: 'https://shop.test/a', briefHash: `h${y}`, viewport: { scrollX: 0, scrollY: y }, text: 'URL: https://shop.test/a' };
+      return { ok: true, name: 'scroll', summary: 'ok: scrolled', content: 'ok: scrolled', message: { role: 'tool', tool_call_id: toolCall.id, content: 'ok: scrolled' }, page };
+    };
+    const step = (direction) => [call('scroll', { memo: 'm', direction })];
+    const { seen } = await go([step('down'), step('up'), step('down'), step('up'), [done()]], { browser });
+    assert.doesNotMatch(statusOf(seen[0]), /same spot/, 'the first look at a spot is not counted out loud');
+    assert.doesNotMatch(statusOf(seen[1]), /same spot/, 'a new spot is not either');
+    assert.match(statusOf(seen[2]), /\(first visit\)\. The run has been at this same spot on the page 2 times\./, 'back at the top: twice');
+    assert.match(statusOf(seen[4]), /same spot on the page 3 times/);
   });
 
   await test('the finish line keeps every version, and changing it takes a reason', async () => {

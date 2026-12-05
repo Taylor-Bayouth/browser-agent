@@ -340,7 +340,7 @@ Things worth knowing:
 
 | Tool | What it does |
 |---|---|
-| `read_page` | The current page listing. |
+| `read_page` | The current page listing: the screen and one screen below, or with `whole: true` the whole page. |
 | `click` | Real mouse click on a node, aimed at where it is now. Refuses if it is gone, off the page or covered. On a dropdown, opens its choices and says how to pick one. |
 | `hover` | Moves the real pointer onto a node and leaves it there, without clicking: for menus and tips that open on hover. |
 | `upload_file` | Clicks a file field (or the button that opens the file chooser) and gives it a file from the upload folder. Off until `upload.dir` is set. |

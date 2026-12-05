@@ -341,6 +341,77 @@ async function offlineSuite() {
     assert.deepStrictEqual((await read([behind])).lines, []);
   });
 
+  await test('the sections a page marks out are each listed together: a sidebar is not dealt in among the results beside it', async () => {
+    const link = (name, box) => ({ tag: 'A', role: 'link', name, box, props: { focusable: true }, kids: [textIn(name, box)] });
+    const page = [
+      { tag: 'HEADER', role: 'banner', box: [0, 0, 1000, 56], kids: [link('Site home', [10, 18, 80, 20]), { tag: 'FORM', role: 'search', box: [300, 10, 400, 36], kids: [field('Search', [300, 10, 400, 36], '')] }] },
+      { tag: 'NAV', role: 'navigation', box: [0, 56, 200, 700], kids: [link('Home', [10, 70, 100, 20]), link('Music', [10, 120, 100, 20]), link('Movies', [10, 170, 100, 20])] },
+      { tag: 'MAIN', role: 'main', box: [220, 56, 780, 700], kids: [link('Result one', [240, 80, 400, 20]), link('Result two', [240, 130, 400, 20]), link('Result three', [240, 180, 400, 20])] },
+    ];
+    const names = (lines) => lines.map(l => /"([^"]+)"/.exec(l)[1]);
+    assert.deepStrictEqual(names((await read(page)).lines), ['Site home', 'Search', 'Home', 'Music', 'Movies', 'Result one', 'Result two', 'Result three']);
+    // The same page without the sections marked: by rows, as before, menu and results interleave.
+    const plain = (n) => ({ ...n, role: 'generic', kids: (n.kids || []).map(k => (k.role === 'search' ? plain(k) : k)) });
+    assert.deepStrictEqual(names((await read(page.map(plain))).lines), ['Site home', 'Search', 'Home', 'Result one', 'Music', 'Result two', 'Movies', 'Result three']);
+  });
+
+  await test('a heading that is just a link, and a box inside a link that says what it says, are folded into the link\'s line', async () => {
+    const title = 'Lemmings [PC] - Level 1: Just dig!';
+    const box = [240, 80, 400, 20];
+    // As on YouTube: a heading, holding a link, holding a box, all named by the title.
+    const result = { tag: 'H3', role: 'heading', name: title, box, props: { level: 3 }, kids: [
+      { tag: 'A', role: 'link', name: title, box, props: { focusable: true, url: 'https://example.test/watch?v=1' }, kids: [
+        { tag: 'YT-FORMATTED-STRING', role: 'generic', name: title, box, props: { focusable: true }, kids: [textIn(title, box)] },
+      ] },
+    ] };
+    assert.deepStrictEqual((await read([result])).lines, [`[@e1] link "${title}" (heading) -> https://example.test/watch?v=1`]);
+
+    // As in YouTube's menu: a link holding an element with the role link and the same name.
+    const entry = { tag: 'A', role: 'link', name: 'Downloads', box: [10, 70, 180, 30], props: { focusable: true, url: 'https://example.test/feed/downloads' }, kids: [
+      { tag: 'TP-YT-PAPER-ITEM', role: 'link', name: 'Downloads', box: [10, 70, 180, 30], props: { focusable: true }, kids: [textIn('Downloads', [40, 75, 80, 20])] },
+    ] };
+    assert.deepStrictEqual((await read([entry])).lines, ['[@e1] link "Downloads" -> https://example.test/feed/downloads']);
+
+    // What is not a repeat stays: a heading with more than its link, a button
+    // inside a link (it has an action of its own), a box that says something else.
+    const kept = await read([
+      { tag: 'H2', role: 'heading', name: 'Top stories today', box: [10, 10, 400, 30], props: { level: 2 }, kids: [
+        textIn('Top stories', [10, 10, 100, 30]),
+        { tag: 'A', role: 'link', name: 'today', box: [120, 10, 60, 30], props: { focusable: true, url: 'https://example.test/today' }, kids: [textIn('today', [120, 10, 60, 30])] },
+      ] },
+      { tag: 'A', role: 'link', name: 'Play', box: [10, 60, 200, 30], props: { focusable: true, url: 'https://example.test/play' }, kids: [
+        { tag: 'BUTTON', role: 'button', name: 'Play', box: [10, 60, 60, 30], props: { focusable: true }, kids: [textIn('Play', [10, 60, 60, 30])] },
+        { tag: 'SPAN', role: 'generic', name: 'Free', box: [80, 60, 60, 30], props: { focusable: true }, kids: [textIn('Free', [80, 60, 60, 30])] },
+      ] },
+    ]);
+    assert.deepStrictEqual(kept.lines.map(l => l.replace(/^\[@[et]\d+\] /, '')), [
+      'heading "Top stories today"',
+      'link "today" -> https://example.test/today',
+      'link "Play" -> https://example.test/play',
+      'button "Play"',
+      'generic "Free"',
+    ]);
+  });
+
+  await test('a long address is shown with its long values shortened, every name kept, and each shown form stands for one address', async () => {
+    const link = (name, url, y) => ({ tag: 'A', role: 'link', name, box: [10, y, 300, 20], props: { focusable: true, url }, kids: [textIn(name, [10, y, 300, 20])] });
+    const { lines, brief } = await read([
+      link('Short', 'https://example.test/about?q=fox', 10),
+      link('Ad one', 'https://ads.example.net/aclk?sa=L&ai=DChcSEwiAAAAAAAAAAAAAAAAAAAAAAAone&sig=AOD64_xyz', 40),
+      link('Ad two', 'https://ads.example.net/aclk?sa=L&ai=DChcSEwiAAAAAAAAAAAAAAAAAAAAAAAtwo&sig=AOD64_xyz', 70),
+    ]);
+    assert.deepStrictEqual(lines, [
+      '[@e1] link "Short" -> https://example.test/about?q=fox',
+      // (sa is one of the known tracking parameters, left out of what is shown; see url.js)
+      '[@e2] link "Ad one" -> https://ads.example.net/aclk?ai=DChcSEwiAAAA…&sig=AOD64_xyz',
+      // That shortened form already stands for the first address: more of this one is shown.
+      '[@e3] link "Ad two" -> https://ads.example.net/aclk?ai=DChcSEwiAAAAAAAAAAAAAAAAAAAAAAAt…&sig=AOD64_xyz',
+    ]);
+    const { addresses } = reduce(brief, {});
+    assert.strictEqual(addresses.get('https://ads.example.net/aclk?ai=DChcSEwiAAAA…&sig=AOD64_xyz'), 'https://ads.example.net/aclk?sa=L&ai=DChcSEwiAAAAAAAAAAAAAAAAAAAAAAAone&sig=AOD64_xyz', 'the full address, sa and all');
+    assert.strictEqual(addresses.has('https://example.test/about?q=fox'), false, 'an address shown as itself needs nothing remembered');
+  });
+
   await test('a label is listed once: not again as the text inside its link, button or heading', async () => {
     const { lines } = await read([
       { tag: 'H1', role: 'heading', name: 'Welcome back', box: [0, 0, 1000, 40], props: { level: 1 }, kids: [textIn('Welcome back', [0, 0, 180, 40])] },

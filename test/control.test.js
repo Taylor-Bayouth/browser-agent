@@ -2885,6 +2885,25 @@ async function addressSuite() {
     await blank.browser.close();
   });
 
+  await test('an address the listing showed shortened goes to the full address behind it', async () => {
+    const long = 'http://example.test/watch?v=JJ9CS0KUZvY&pp=ygURbGVtbWluZ3MgZ2FtZXBsYXk%3D&list=PL1C83CE08765B9CA4LONG';
+    const withLink = () => makeBrief({
+      elements: [{ ref: '@e1', role: 'link', name: 'Lemmings', url: long, bbox: [100, 200, 300, 40] }],
+    });
+    const { browser, session } = await openTestBrowser([withLink, resultsBrief]);
+    const page = await browser.observe();
+    const shown = /-> (\S+)/.exec(page.text)[1];
+    assert.strictEqual(shown, '/watch?v=JJ9CS0KUZvY&pp=ygURbGVtbWlu…&list=PL1C83CE08765B9CA4LONG', 'a long value is shortened; every name, and every short value, stays');
+    const went = await browser.call(toolCall('navigate', { url: shown }));
+    assert.strictEqual(went.ok, true, went.content);
+    assert.deepStrictEqual(session.calls.filter(c => c[0] === 'navigate').map(c => c[1]), [long], 'the full address, not the shortened one');
+    // A shortened address no listing showed cannot be guessed back.
+    const made = await browser.call(toolCall('navigate', { url: '/watch?v=other…' }));
+    assert.strictEqual(made.ok, false);
+    assert.match(made.content, /is a shortened address, and not one a listing showed/);
+    await browser.close();
+  });
+
   await test('a path is judged by where it leads: on a local page, it leads to a local address', async () => {
     const local = () => makeBrief({ url: 'http://192.168.1.1/admin' });
     const { browser, session } = await openTestBrowser([local], { config: { page: { allowLocalAddresses: false } } });
@@ -3043,7 +3062,7 @@ async function toolsSuite() {
     assert.ok('ref' in byName.take_screenshot.properties);
     assert.deepStrictEqual(byName.scroll.properties.direction.enum, ['up', 'down', 'left', 'right']);
     assert.deepStrictEqual(byName.press.properties.key.enum, registry.press.argEnums.key);
-    assert.deepStrictEqual(byName.read_page, { type: 'object', properties: {}, required: [], additionalProperties: false });
+    assert.deepStrictEqual(byName.read_page, { type: 'object', properties: { whole: { type: 'boolean', description: 'true to list the whole page, not just the screen and one screen below. Costs more; for a long list or table.' } }, required: [], additionalProperties: false });
     assert.ok(!('intent' in byName.click.properties), 'no bookkeeping args: only what the action needs');
   });
 
@@ -3871,6 +3890,31 @@ async function browserSuite() {
     assert.strictEqual(typed.summary, 'ok: typed "apples" into "Search"');
     assert.strictEqual(pressed.summary, 'ok: pressed Enter');
     assert.deepStrictEqual(sent(driver, 'key').map(o => o.key), ['a', 'enter']);
+    await browser.close();
+  });
+
+  await test('read_page with whole: true lists the whole page, and later changes are still told from the usual snapshot', async () => {
+    const band = makeBrief({ briefHash: 'band-hash' });
+    const whole = makeBrief({
+      briefHash: 'whole-hash',
+      viewport: { width: 1000, height: 800, scrollX: 0, scrollY: 900 },
+      text: [
+        { ref: '@t1', role: 'heading', name: 'Welcome', bbox: [100, 50, 300, 30], inViewport: false },
+        { ref: '@t2', role: 'StaticText', name: 'Result 9', bbox: [100, 3000, 300, 30], inViewport: false },
+      ],
+      lookup: { '@e1': 111, '@t1': 222, '@t2': 333 },
+    });
+    const { browser, session } = await openTestBrowser([band, whole]);
+    const seen = [];
+    const extract = session.extract.bind(session);
+    session.extract = async (opts) => { seen.push(opts.inViewportOnly); return extract(opts); };
+    const result = await browser.call(toolCall('read_page', { whole: true }));
+    assert.strictEqual(result.ok, true, result.content);
+    assert.match(result.content, /^ok: read the whole page/);
+    assert.deepStrictEqual(seen, [true, false], 'the usual snapshot, then the whole page');
+    assert.match(result.content, /\[@t\d+\] "Result 9" ↓/, 'what is below the view is in the listing, marked ↓');
+    assert.match(result.content, /\[@t\d+\] heading "Welcome" ↑/, 'what is above it is marked ↑');
+    assert.strictEqual(browser._brief.briefHash, 'band-hash', 'the whole listing carries the usual snapshot\'s hash');
     await browser.close();
   });
 

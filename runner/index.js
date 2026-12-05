@@ -32,6 +32,7 @@ const SYSTEM = `You operate a real Chrome browser to reach a goal the user has s
 The browser
 - The page is shown to you as a listing. Each line starts with a ref such as [@e12]. @e is something you can click or type into, @t is text (an image is listed as text too, by its description), and @r is an image or other region the listing cannot read. A link to the same site is shown by its path (-> /about), and navigate accepts such a path. get_files lists the page's files and image files.
 - To act on something, pass its ref exactly as written. A ref keeps naming the same thing while it is on the page; after a new page loads, use refs from the newest listing.
+- The listing covers the screen and one screen below it; ↓ marks a line below the screen, ↑ one above it. For a long list or table you need all of, read_page with whole: true lists the whole page at once, which is cheaper than scrolling through it and reading it in parts. A long address is shown shortened with …; copy it exactly as shown and navigate still goes to the full address.
 - Each result includes the new page listing. Look at it before choosing a step that depends on it, and do not call read_page right after a step: you already have the page. If a step fails, read the error: it says what to do instead.
 - Every reply you make resends the whole conversation, so each reply you save saves tokens. Whenever several steps do not depend on seeing each other's result, send them together in one reply, as several tool calls: the fields of a form, several files to save, a note written to a file together with the next step, a key pressed several times. They are carried out in the order you give them, and if one fails, or a field does not end up holding what you typed, the ones after it are not carried out. A step that sends, posts, buys or cannot be undone goes in a reply of its own, after you have seen that the steps before it worked. Write the memo on the first of them; a few words are enough on the rest. A step that uses a ref should not come after one that loads another page or changes what the page shows: its ref would be from the old listing.
 - Only the newest page listing stays in front of you. Text you read from a page (read_text, get_files) stays only while the browser is still at that page's address, and until you read newer text. Every browser tool therefore takes a memo: write there, briefly, the facts from this page you will need later (a number, a name, an address, what you have done so far). Not what you are about to do: the call says that. Your memos are your memory of the pages that are gone.
@@ -71,7 +72,7 @@ Finishing
 // in circles. The memo stays in the conversation as part of the tool call.
 const MEMO = {
   type: 'string',
-  description: 'A short note to yourself: the facts from the page in front of you that you will need later. Older pages are not shown again; these notes are what you keep of them.',
+  description: 'Facts from this page you will need later (see the instructions on memos).',
 };
 
 // A tool whose arguments are all required, but for the ones named in `optional`.
@@ -85,9 +86,9 @@ const NAME = { type: 'string', description: 'A plain file name in the working fo
 
 const HOST_TOOLS = [
   tool('write_file', 'Write a text file in the working folder, replacing it if it exists.', { name: NAME, text: { type: 'string' } }),
-  tool('append_file', 'Add text to the end of a text file in the working folder, creating it if needed. A line break is added after the text if it has none.', { name: NAME, text: { type: 'string' } }),
+  tool('append_file', 'Add text to the end of a text file in the working folder, creating it if needed; a line break is added if the text has none.', { name: NAME, text: { type: 'string' } }),
   tool('read_file', 'Read a text file from the working folder.', { name: NAME }),
-  tool('list_files', `List the files in the working folder: how many there are, how many of each type, and the name and size of each (the first ${LIST_LIMIT} by name when there are more).`, {}),
+  tool('list_files', `Count the files in the working folder, by type, and name the first ${LIST_LIMIT} with their sizes.`, {}),
   tool('set_finish_line', 'Say what will be true when the goal is finished. Call it before anything else; call it again only to change it, and then give the reason in why.', {
     finished_when: { type: 'string', description: 'One or two sentences that can be checked: how many of what, from where, saved in which form.' },
     why: { type: 'string', description: 'Only when changing a line that is already set: what turned out to be wrong or out of reach. The user sees every version.' },
@@ -481,10 +482,25 @@ async function run(goal, opts = {}) {
     // A page the browser shows now. When an action that worked led to it, it
     // counts toward the actions that left the page as it was: the same content
     // and the same scroll position, the library's own test for "did not change".
+    // Spots: where on a page the run has been, as its scroll position. A visit
+    // to an address counts once however long the run stays; a spot counts each
+    // time the run comes back to it on that page (scrolling up and down between
+    // two places shows here, where the address alone does not change).
+    const spots = new Map();          // "address|x,y" → times the run has been there
+    let spot = null;
     const notePage = (page, acted) => {
       if (!page) return;
       const url = cleanUrl(page.url);
-      if (url && url !== here) { here = url; arrived.set(url, (arrived.get(url) || 0) + 1); }
+      const place = `${url}|${Math.round(page.viewport?.scrollX || 0)},${Math.round(page.viewport?.scrollY || 0)}`;
+      if (url && url !== here) {
+        here = url;
+        arrived.set(url, (arrived.get(url) || 0) + 1);
+        if (!spots.has(place)) spots.set(place, 1);
+        spot = place;
+      } else if (url && place !== spot) {
+        spots.set(place, (spots.get(place) || 0) + 1);
+        spot = place;
+      }
       if (acted) {
         const same = lastPage?.briefHash != null && page.briefHash === lastPage.briefHash
           && page.viewport?.scrollX === lastPage.viewport?.scrollX && page.viewport?.scrollY === lastPage.viewport?.scrollY;
@@ -504,7 +520,8 @@ async function run(goal, opts = {}) {
       const counts = [...written].slice(-WRITTEN_SHOWN).reverse().map(([name, n]) => `${clean(name).slice(0, 120)} has ${plural(n, 'line')}`);
       lines.push(`- Folder: ${names.length ? folderCount(names) : 'empty'}.${counts.length ? ` ${counts.join(', ')}.` : ''}${lastSaved ? ` The last save was at turn ${lastSaved}.` : ''}`);
       const where = [];
-      if (here) where.push(`At ${here}${arrived.get(here) > 1 ? `, which this run has arrived at ${arrived.get(here)} times` : ''}.`);
+      if (here) where.push(`At ${here} (${arrived.get(here) > 1 ? `visit ${arrived.get(here)}` : 'first visit'}).`);
+      if (spots.get(spot) > 1) where.push(`The run has been at this same spot on the page ${spots.get(spot)} times.`);
       if (unchanged) where.push(`${unchanged === 1 ? 'The last action on the page' : `The last ${unchanged} actions on the page`} left it as it was.`);
       if (where.length) lines.push(`- Browser: ${where.join(' ')}`);
       if (failing) lines.push(`- ${failing === 1 ? 'The last step' : `The last ${failing} steps`} failed.`);
