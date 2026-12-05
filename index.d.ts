@@ -33,6 +33,10 @@ export interface ComputedStyle {
   'font-weight': string | null;
   'border-radius': string | null;
   overflow: string | null;
+  '-webkit-text-security': string | null;
+  '-webkit-text-fill-color': string | null;
+  'background-clip': string | null;
+  'text-shadow': string | null;
 }
 
 // ─── Full / lean mode ────────────────────────────────────────────────────────
@@ -332,6 +336,10 @@ export declare class Session {
    * reports it. All mouse and keyboard input is tied to this process.
    */
   browserPid(): Promise<number>;
+  /** Whether the Chrome this session was connected to has quit (asked of the Mac, about the process Chrome said it was). False while that process is not known. */
+  browserHasQuit(): boolean;
+  /** Make the window of the tab this session is on fill the screen, if it is an ordinary window. True when the window was changed. */
+  maximizeWindow(): Promise<boolean>;
   /**
    * The address of the page the session is on right now, asked of the browser
    * (after following a tab an action may have opened). No page read.
@@ -348,6 +356,8 @@ export declare class Session {
   untilDialog<T>(work: Promise<T>): Promise<{ value: T } | { dialog: NonNullable<Session['dialog']> }>;
   /** How the open dialog was answered, once it has closed (call before answering). */
   dialogClosed(limitMs?: number): Promise<{ accepted: boolean; text: string } | null>;
+  /** Listen for the open dialog to close, before the keys that answer it are sent. `answered()` waits for it (its allowance starts when called); `stop()` ends the listening. */
+  watchDialogClose(): { answered(limitMs?: number): Promise<{ accepted: boolean; text: string } | null>; stop(): void };
   /** Give these files to the next file chooser the page asks for; null takes them back. */
   handOverFiles(files: string[] | null): void;
   /** What became of the last file chooser since handOverFiles was called, or null. */
@@ -561,13 +571,13 @@ export interface PageView {
   title: string | null;
   /** null while a JavaScript dialog is showing. */
   viewport: Viewport | null;
-  /** One line per node, each starting with its ref; last, a line saying how much text was left out because a person could not see it, when any was. */
+  /** One line per node, each starting with its ref; a row of a table is one line, its cells separated by " | " (an empty cell leaves its place empty; `<` and `^` mark a place taken by a cell from the left or from the row above); last, a line saying how much text was left out because a person could not see it, when any was. */
   listing: string;
   /** Changes when what the model would see changes. null while a dialog is showing. */
   briefHash: string | null;
   /** Each shortened address in the listing → the full address (navigate and save_file take either). */
   addresses?: Map<string, string>;
-  /** After an action: whether what the page shows changed when its text did not (a small picture compared before and after). */
+  /** After an action whose text did not change: whether what the page shows changed (a small picture compared before and after). Not set when the text changed. */
   pictureChanged?: boolean;
   /** Header + listing, ready to put in a message. */
   text: string;

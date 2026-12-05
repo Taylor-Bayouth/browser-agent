@@ -64,25 +64,46 @@ page gets new refs, and a number is never used twice.
 A few more rules shape the listing, all decided by the page's structure, never
 by which site it is:
 
-- **Sections stay together.** The parts a page marks out as parts (header,
-  navigation, main content, sidebar, footer, dialogs) are each listed as one
-  block, so a sidebar of small links is never dealt in among the content beside
-  it.
+- **What the page puts in one box stays together.** A product card, a column
+  of text, a menu, a table cell: everything inside one element of the page is
+  listed in one piece, so a card's button stays with that card's title and a
+  sidebar of small links is never dealt in among the content beside it. The
+  boxes inside a box are then read top to bottom, left to right.
+- **A table row is one line.** Its cells follow one another with ` | ` between
+  them, each thing in a cell written exactly as on a line of its own, ref and
+  all. An empty cell leaves its place empty, so every value stays under its
+  heading; a place taken by a wider cell from the left shows `<`, and one taken
+  by a taller cell from the row above shows `^`:
+
+  ```text
+  [@e4] columnheader "Name" | [@e5] columnheader "Price" | [@e6] columnheader "Stock"
+  [@t31] "Widget" | [@t32] "$5" | [@t33] "12"
+  [@t34] "Gadget" |  | [@t35] "7"
+  ```
+
+  What is a table is Chrome's own call (it tells a table of data from one that
+  only lays a page out).
 - **One line for one thing.** A heading that is just a link, or a box inside a
   link that only repeats it, is folded into the link's line (`(heading)` marks
   the first).
 - **Long addresses are shortened, never lost.** A long query value or path
   segment is cut short with `…`, every parameter name kept; `navigate` and
   `save_file` go to the full address when given the shortened one.
-- **Text a person could not see is left out**: white on white, one-pixel type,
-  pushed off the page, squeezed into a screen-reader-only box. A line at the end
-  of the listing says how much and why; hidden text is a classic way to slip
-  instructions to a model. When what is behind the text cannot be told (a
-  photo, say), it is kept.
+- **Text a person could not see is left out**: the same colour as what is
+  painted behind it, one-pixel type, pushed off the page, squeezed into a
+  screen-reader-only box. What is behind the text is Chrome's own answer, the
+  one it works out for its contrast checks, so a dark page or a coloured box
+  drawn by a neighbouring element is seen for what it is. A line at the end of
+  the listing says how much was left out and why; hidden text is a classic way
+  to slip instructions to a model. When what is behind the text cannot be told
+  (a photo, say), it is kept.
 
 The listing says what a control is and what state it is in — a ticked box, a
-pressed toggle, what a closed dropdown offers, which field takes several lines —
-and it includes what is inside frames from the same site, in place. What it
+pressed toggle, a button the page has disabled, what a closed dropdown offers,
+which field takes several lines — and anything Chrome says can take the
+keyboard is listed as a control, whatever it is built from (a date field, the
+triangle that opens a details box, a plain box a page made into a button). It
+includes what is inside frames from the same site, in place. What it
 cannot describe (a chart on a canvas, a video, a PDF, a frame from another site)
 it lists as an unreadable region the model can take a screenshot of.
 
@@ -191,9 +212,11 @@ npm start
 That opens a page in Safari with a box for the goal and a Go button. Under
 Options are the model, the two limits, the signed-in and screenshot switches,
 and a list of earlier runs to continue. While a run is going the page shows each
-step; when it ends, or the model has a question, the page comes back to the
-front with the summary, the files that were saved and a button that opens the
-run's folder. It uses the settings in `.env`. The page is served to this
+step, and a box to **tell it something while it works**: a fact, a correction,
+a place to look. The run reads it before its next step and carries on, so
+nothing has to be stopped and started again to add to a goal. When the run
+ends, or the model has a question, the page comes back to the front with the
+summary, the files that were saved and a button that opens the run's folder. It uses the settings in `.env`. The page is served to this
 computer only, and only the page that `npm start` opened can start a run.
 
 | Setting | Flag | What it is |
@@ -211,14 +234,17 @@ computer only, and only the page that `npm start` opened can start a run.
 | | `--private` | Work in a private window with no sign-ins, cookies or history, removed when the run ends. Without it (the default) the run works in the agent Chrome's ordinary windows, with whatever is signed in there; when such a run succeeds, the tabs it opened are closed (unless the model leaves a page open for you to finish something on: `done` with `leave_open`); tabs that were already open are left alone, and after a run that fails or is stopped all stay. |
 | | `--auto-approve` | Do not ask before spending money, sending or posting in your name, or anything that cannot be undone: the model goes ahead when the goal calls for it and lists each such step in its summary. It still asks you to sign in and to make choices only you can make. On the start page: the Auto-approve box, off by default. |
 | | `--images` | Also show the model the screenshots it takes. Only for a model that can read images. `capture_burst` and `keep_frame` are offered only with it. On the start page this switch, like the signed-in one, is on by default. |
-| | `--max-turns <n>`, `--minutes <n>` | Limits. Default 1000 turns and 120 minutes. |
+| | `--max-turns <n>`, `--minutes <n>` | Limits. Default 1000 turns and 120 minutes. The minutes are working time: while a question waits for your answer, the clock does not run. |
 
 All of these can go in a `.env` file in the folder you run from (see
 `.env.example`). To keep settings for a second server, put them in a file of
 their own and start with `node --env-file=<that file> runner/cli.js …`: what it
 sets wins over `.env`. The summary goes to standard output, everything else to
 standard error, and the exit status is 0 only when the model reports the goal
-met. When the run ends, the terminal you started it from comes back to the
+met. Each turn's line in the log gives the tokens in and out, and, when the
+model's server reports them, how many of the tokens in it had cached and what
+the reply cost (OpenRouter reports both); the run's totals are in the result.
+Nothing is worked out from a price list. When the run ends, the terminal you started it from comes back to the
 front. Chrome must stay in front while it works, because the clicks and keystrokes
 are real; if you touch the mouse or keyboard, it pauses until you stop.
 
@@ -240,12 +266,17 @@ What the runner adds to the browser's own tools is small on purpose:
   There is no spreadsheet tool and no report tool: a CSV file is the sheet and a
   markdown file is the report. The model is told to save as it goes, so a run
   that is stopped keeps what it found, and long text is cut from the
-  conversation once it is in a file.
+  conversation once it is in a file. What is appended always starts on a line
+  of its own; a file that `write_file` replaces is kept as a version the model
+  can read back; and the runner's own `run.log` cannot be written or read by
+  the model under any spelling of its name.
 - **A memo on every browser step.** Only the newest page listing is kept in
   full, so each browser tool takes a short note of the facts from that page the
   model will need later (not what it is about to do). Without it a model forgets the previous page and goes round in
-  circles. The same goes for the newest folder listing, the newest file read and
-  text read from a page, which goes once the browser is somewhere else.
+  circles. The same goes for the newest folder listing and the newest file
+  read (every part of it: a long file is read in parts, and they stay
+  together), and for text read from a page and pictures taken of it, which go
+  once the browser is somewhere else.
 - **A status every turn.** Before each model call the runner adds a short
   status of its own, last in the conversation and replaced every turn: the goal
   as you typed it, the finish line (and the first one, if it changed), the turns
@@ -254,6 +285,10 @@ What the runner adds to the browser's own tools is small on purpose:
   However long a run gets, the goal stays in front of the model, and the counts
   come from the folder and the browser, not from the model's notes. It reports;
   it does not stop or steer anything.
+- **A word from you while it works.** What you tell a run (the box on the
+  start page, or `hear` from code) reaches the model before its next step as
+  your own words, stays in the conversation, and is written in the log, so a
+  run that continues the folder later is told it again.
 - **`ask_user`**, which brings your terminal to the front, puts a question to
   you there and waits. The
   model is told to ask before anything that spends money, sends or posts in your
@@ -303,7 +338,8 @@ From code:
 const { run } = require('browser-agent/runner');
 
 const result = await run('Download ten pictures of cats from …', { model, apiKey });
-// → { status: 'done' | 'stopped' | 'failed', success, summary, tripwire, finishLine, finishLines, dir, files, turns, tokens }
+// → { status: 'done' | 'stopped' | 'failed', success, summary, tripwire, finishLine, finishLines, dir, files, turns,
+//     tokens: { in, out, cached }, cost }   (cached and cost: as the model's server reported them; cost is null when it did not)
 ```
 
 `run` takes the same settings as the command (`api`, `dir`, `signedIn` (true
@@ -312,6 +348,7 @@ model settings (`temperature`, `effort`, `contextLimit`, `contextShare`): `run`
 does not read the `OPENAI_*` variables itself, and `modelSettings()` turns them
 into these. It also takes `finishedWhen` (a finish line you already know),
 `canary` (false to leave it out), `ask` (how to put a question to a person),
+`hear` (what the person has said to the run since it last asked, to pass on),
 `signal` (an AbortSignal that stops it), `log` (each line of progress),
 `onStart` and `onStep` (what the model was given, and its notes each turn, for
 a watcher; the canary is hidden from both), `browser` (a controller you opened
@@ -395,15 +432,15 @@ Things worth knowing:
 | Tool | What it does |
 |---|---|
 | `read_page` | The current page listing: the screen and one screen below, or with `whole: true` the whole page. |
-| `click` | Real mouse click on a node, aimed at where it is now. Refuses if it is gone, off the page or covered. On a dropdown, opens its choices and says how to pick one. |
+| `click` | Real mouse click on a node, aimed at where it is now: a control, text, or a picture or video (`@r`). Refuses if it is gone, off the page or covered. On a dropdown, opens its choices and says how to pick one. |
 | `hover` | Moves the real pointer onto a node and leaves it there, without clicking: for menus and tips that open on hover. |
 | `upload_file` | Clicks a file field (or the button that opens the file chooser) and gives it a file from the upload folder. Off until `upload.dir` is set. |
-| `type` | Clicks a field, then types into it key by key. Replaces by default; `submit` presses Enter. A line break is the Enter key, so text with line breaks needs a multi-line field. |
+| `type` | Clicks a field, then types into it key by key. Replaces by default (an empty text empties the field); `submit` presses Enter, but not when the field turns out to hold something other than what was typed, which the answer says. A line break is the Enter key, so text with line breaks needs a multi-line field. |
 | `press` | One key, or a combination: Enter, Tab, Escape, Backspace, Space, arrows, Home, End, PageUp, PageDown or one character, with Shift, Control, Option or Command held. Combinations that are commands to Chrome or the Mac (quit, close, paste…) are refused. |
 | `answer_dialog` | Answers the alert, confirmation, question or "leave this page?" the page is showing, with the real keyboard. While one is open, the page cannot be read or used. |
 | `scroll` | Real wheel scroll: up, down, left, right. With a ref, the frame or the scrolling box under that node scrolls instead of the page. |
 | `navigate` | Loads a URL, or a path on the current site as the listing shows links (http and https only; local and private addresses only when allowed). A shortened address from a listing (with `…`) goes to the full one; a bare host such as `example.com` gets `https://`. Stops at a "leave this page?" question. |
-| `back` | The browser Back button. A tab with nothing to go back to is closed instead, when another tab is open. |
+| `back` | The browser Back button. A tab with nothing to go back to is closed instead, when the session has another tab open (in a private window: another tab of that window). |
 | `list_tabs` | The open tabs, by number; the one being read is marked. |
 | `switch_tab` | Reads and acts on another tab from now on, and brings it to the front. |
 | `close_tab` | Closes a tab. The last one is not closed. |
@@ -532,8 +569,9 @@ Things it does not do for you:
 
 ```bash
 npm test             # no browser, no model, no real input
+npm run test:browser # page reading in a hidden Chrome (safe while a run is going)
 npm run launch       # start the browser-agent Chrome (for the real-input test)
-npm run test:e2e     # page reading in a hidden Chrome, then real mouse and keyboard
+npm run test:e2e     # the hidden-Chrome tests, then real mouse and keyboard
 npm run test:input   # the real mouse-and-keyboard test alone
 ```
 
