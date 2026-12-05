@@ -4723,6 +4723,7 @@ async function guardSuite() {
       const result = await browser.call({ id: 'c1', type: 'function', function: { name: 'type', arguments: JSON.stringify({ ref: '@e1', text: 'teleports, crumblers, movers' }) } });
       assert.strictEqual(result.ok, true);
       assert.match(result.summary, /^ok: typed "teleports, crumblers, movers" into .*, but the field does not hold it as typed: where "crumblers," was typed, it has "crumbles,"\. .*autocorrect.*read_text shows the whole field$/);
+      assert.strictEqual(result.differs, true, 'said on the result too, for a host carrying out steps in a row');
     } finally { await browser.close(); }
   });
 

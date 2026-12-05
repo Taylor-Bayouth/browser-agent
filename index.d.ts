@@ -593,6 +593,8 @@ export interface ToolResult<Answer extends ToolAnswer = ToolAnswer> {
   page: PageView | null;
   /** Set by take_screenshot. */
   image?: { path: string; mimeType: string; base64: string };
+  /** Set by type when the field does not hold what was typed (autocorrect, a format the field imposes): the step worked, but not as asked. */
+  differs?: boolean;
   /** Set by capture_burst: its 25 pictures, each with its number and time ("frame 3, at 0.4 s"). */
   images?: { path: string; mimeType: string; base64: string; label: string }[];
   /** Set by save_file and keep_frame. */

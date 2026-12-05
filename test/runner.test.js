@@ -227,6 +227,17 @@ const statusOf = (turn) => {
     const answers = seen[1].messages.filter(m => m.role === 'tool');
     assert.deepStrictEqual(answers.map(m => m.tool_call_id), calls.map(c => c.id), 'every call gets an answer');
     assert.match(answers[2].content, /^error: not carried out, because the type step/);
+    // A field that does not hold what was typed stops the rest too, though the step itself worked.
+    const mangled = fakeBrowser();
+    const plain = mangled.call.bind(mangled);
+    mangled.call = async (toolCall) => {
+      const result = await plain(toolCall);
+      return toolCall.function.name === 'type' ? { ...result, differs: true } : result;
+    };
+    const posting = [call('type', { ref: '@e1', text: 'hello' }), call('click', { ref: '@e2' })];
+    const held = await go([posting, [done()]], { browser: mangled });
+    assert.deepStrictEqual(mangled.calls.map(c => c.function.name), ['type'], 'the click after it never reaches the browser');
+    assert.match(held.seen[1].messages.filter(m => m.role === 'tool').at(-1).content, /^error: not carried out, because the type step before it in the same reply did not leave the field holding what was typed/);
     // A failed file step stops what follows it too.
     assert.match(said(seen[2]).at(-1).content, /not carried out, because the write_file step/);
     assert.strictEqual(result.status, 'done');
