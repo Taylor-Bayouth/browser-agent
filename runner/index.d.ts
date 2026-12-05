@@ -30,6 +30,10 @@ export interface RunOptions {
   autoApprove?: boolean;
   /** What will be true when the goal is finished, if you already know. Without it the model sets it before it starts. */
   finishedWhen?: string;
+  /** The model's context window in tokens. With it the run stops cleanly before the conversation passes contextShare of it. */
+  contextLimit?: number;
+  /** The share of contextLimit a run may use. Default 0.5. */
+  contextShare?: number;
   /** Default 1000. */
   maxTurns?: number;
   /** Default 120. */
@@ -62,4 +66,4 @@ export interface RunResult {
 
 export function run(goal: string, options?: RunOptions): Promise<RunResult>;
 export const SYSTEM: string;
-export const DEFAULTS: { maxTurns: number; minutes: number };
+export const DEFAULTS: { maxTurns: number; minutes: number; contextShare: number };

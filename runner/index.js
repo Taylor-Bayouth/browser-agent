@@ -106,6 +106,7 @@ const NO_FINISH_LINE = 'error: not carried out, because no finish line is set ye
 
 const LOG_NAME = 'run.log';        // the runner's own file in the folder; the model cannot touch it
 const CHANGED = 'finish line changed because: ';   // the log's line after a finish line that replaced another
+const MARKS = ['finish line: ', CHANGED];          // how the log's own finish-line lines start
 const READ_LIMIT = 20000;          // characters of a file shown to the model at once
 const KEEP_WRITTEN = 300;          // characters of written text kept in the conversation
 // The browser tools whose answer is text read from the page: kept whole only
@@ -125,14 +126,21 @@ const WRITTEN_SHOWN = 3;           // files written in this run whose line count
 const ASK_RULE = '- Before any step that spends money, sends or posts something in the user\'s name, or cannot be undone: ask_user first, and go ahead only on a clear yes.';
 const AUTO_RULE = '- Auto-approve is on: steps that spend money, send or post something in the user\'s name, or cannot be undone go ahead when the goal calls for them, unless the goal says to ask. List each one in done.';
 
-const DEFAULTS = { maxTurns: 1000, minutes: 120 };
+const DEFAULTS = { maxTurns: 1000, minutes: 120, contextShare: 0.5 };
+// The status warns once the conversation has used this much of what the run
+// may use of the context window (see "Room" in run()).
+const ROOM_WARNING = 0.8;
 
 // The model settings a person keeps in the environment, as run() options.
 function modelSettings(env = process.env) {
   const temperature = env.OPENAI_TEMPERATURE === undefined || env.OPENAI_TEMPERATURE === '' ? NaN : Number(env.OPENAI_TEMPERATURE);
+  const limit = Number(env.OPENAI_CONTEXT_LIMIT);
+  const share = Number(env.OPENAI_CONTEXT_SHARE);
   return {
     temperature: Number.isFinite(temperature) ? temperature : undefined,
     effort: (env.OPENAI_REASONING_EFFORT || '').trim() || undefined,
+    contextLimit: Number.isInteger(limit) && limit > 0 ? limit : undefined,
+    contextShare: share > 0 && share <= 1 ? share : undefined,
   };
 }
 
@@ -320,6 +328,11 @@ function argsOf(call) {
 //   temperature, effort   for the default model connection, each sent only when
 //              given: how much the model's replies vary (0 to 2), and how hard
 //              it thinks before each one (what the model accepts, e.g. 'low')
+//   contextLimit   the model's context window, in tokens. With it, the run
+//              stops cleanly before the conversation passes contextShare of it
+//              (default 0.5), and the status warns from 80% of that on. Without
+//              it there is no such stop: a conversation that grows past what
+//              the model takes ends the run with the provider's error
 //   complete   your own model connection: async ({ messages, tools, signal }) →
 //              { message, usage? }, with message in Chat Completions shape
 //   signedIn   work in the agent Chrome's ordinary windows, with whatever is
@@ -350,11 +363,26 @@ async function run(goal, opts = {}) {
   fs.mkdirSync(dir, { recursive: true });
   const earlier = filesIn(dir);
   const say = opts.log || ((line) => console.error(line));
-  const record = (line) => fs.appendFileSync(path.join(dir, LOG_NAME), `${clean(line)}\n`);
+  // The log is read back when a run is continued: a line that starts with
+  // "finish line: " (or the reason for a change) is a finish line. Only the
+  // runner writes such lines (mark). In everything else that goes into the log,
+  // which includes the model's summary and text read from pages, a line that
+  // happens to start the same way gets a space in front, so it cannot pass for one.
+  const write = (text) => fs.appendFileSync(path.join(dir, LOG_NAME), `${text}\n`);
+  const record = (line) => write(clean(line).split('\n').map(part => (MARKS.some(m => part.startsWith(m)) ? ` ${part}` : part)).join('\n'));
+  const mark = (line) => write(clean(line).replace(/\n/g, ' '));
   const log = (line) => { record(line); say(clean(line)); };
 
   const started = Date.now();
   const tokens = { in: 0, out: 0 };
+  // Room. The conversation only grows (by a few hundred tokens a step), so it
+  // is the size of the last request, as the provider counted it, that is held
+  // against what the run may use: contextShare of the model's window. Nothing
+  // is dropped from the conversation to make room; the run stops instead, with
+  // what it saved in the folder, and can be continued from there.
+  const share = opts.contextShare ?? DEFAULTS.contextShare;
+  const room = opts.contextLimit > 0 ? Math.floor(opts.contextLimit * share) : null;
+  let used = 0;                    // tokens in the last request
   let turn = 0;
   // What "finished" means for this goal, in the model's words (or the
   // caller's): set before the work starts, written in the log, and handed back
@@ -388,8 +416,9 @@ async function run(goal, opts = {}) {
   };
 
   log(`${new Date(started).toISOString()}\ngoal: ${goal}`);
+  if (room) log(`context: stops at ${room} tokens (${Math.round(share * 100)}% of ${opts.contextLimit})`);
   if (opts.autoApprove) log('auto-approve: on (no asking before posting, sending or buying)');
-  if (finishLine) log(`finish line: ${finishLine}`);
+  if (finishLine) { mark(`finish line: ${finishLine}`); say(`finish line: ${finishLine}`); }
   let browser = opts.browser;
   try {
     if (!browser) browser = await require('..').openBrowser({ privateWindow: !opts.signedIn, outputDir: dir });
@@ -469,6 +498,9 @@ async function run(goal, opts = {}) {
       if (unchanged) where.push(`${unchanged === 1 ? 'The last action on the page' : `The last ${unchanged} actions on the page`} left it as it was.`);
       if (where.length) lines.push(`- Browser: ${where.join(' ')}`);
       if (failing) lines.push(`- ${failing === 1 ? 'The last step' : `The last ${failing} steps`} failed.`);
+      if (room && used >= room * ROOM_WARNING) {
+        lines.push(`- Room: the conversation is at ${used} of the ${room} tokens this run may use. It stops when it gets there. Save what you have now, and call done soon.`);
+      }
       lines.push(opts.autoApprove ? AUTO_RULE : ASK_RULE);
       return lines.join('\n');
     };
@@ -548,6 +580,7 @@ async function run(goal, opts = {}) {
       if (opts.signal?.aborted) return finish('stopped', 'stopped by the user');
       if (turn >= maxTurns) return finish('stopped', `reached the limit of ${plural(maxTurns, 'turn')}; what was saved so far is in the folder`);
       if (Date.now() - started > minutes * 60000) return finish('stopped', `reached the limit of ${plural(minutes, 'minute')}; what was saved so far is in the folder`);
+      if (room && used >= room) return finish('stopped', `the conversation reached ${used} tokens, the most this run may use (${Math.round(share * 100)}% of the model's ${opts.contextLimit}); what was saved so far is in the folder, and continuing from it starts a fresh conversation`);
       turn++;
       // The last turn's status comes out before anything is cut back, so that
       // what is cut back is the message as it was.
@@ -564,6 +597,7 @@ async function run(goal, opts = {}) {
       const { message: reply, usage } = await complete({ messages, tools, signal: opts.signal });
       if (!reply) throw new Error('the model server returned no message');
       tokens.in += usage?.prompt_tokens || 0;
+      if (usage?.prompt_tokens) used = usage.prompt_tokens + (usage.completion_tokens || 0);
       tokens.out += usage?.completion_tokens || 0;
       log(`\nturn ${turn}${usage ? ` · ${usage.prompt_tokens} in / ${usage.completion_tokens} out` : ''}`);
 
@@ -629,8 +663,8 @@ async function run(goal, opts = {}) {
           else {
             const changed = Boolean(finishLine);
             setLine(line, changed ? why : null);
-            record(`finish line: ${line}`);
-            if (changed) record(`${CHANGED}${why}`);
+            mark(`finish line: ${line}`);
+            if (changed) mark(`${CHANGED}${why}`);
             answer = `ok: the finish line is ${changed ? 'now' : 'set'}: ${line}`;
           }
         } else if (!finishLine && !BEFORE_THE_FINISH_LINE.has(name)) {
