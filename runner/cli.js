@@ -36,7 +36,8 @@ produces (data, notes, downloads) is saved in a folder for the run.
   --images            also show the model the screenshots it takes (only for a
                       model that can read images)
   --max-turns <n>     stop after this many model turns (default ${DEFAULTS.maxTurns})
-  --minutes <n>       stop after this many minutes (default ${DEFAULTS.minutes})
+  --minutes <n>       stop after this many minutes of work (default ${DEFAULTS.minutes}); the
+                      time a question waits for your answer is not counted
   --help, -h          show this help
 
 Put "--" before a goal that starts with a dash.
@@ -175,7 +176,10 @@ async function main() {
   // A folder of hundreds is counted, not spelled out.
   const named = result.files.slice(0, 20).join(', ') + (result.files.length > 20 ? `, … and ${result.files.length - 20} more` : '');
   console.error(`\nfolder: ${result.dir}${result.files.length ? `\nfiles (${result.files.length}): ${named}` : ''}`);
-  console.error(`${result.turns} turns · ${result.tokens.in} tokens in / ${result.tokens.out} out`);
+  // The cached share and the cost are shown when the model's server reported them.
+  const cached = result.tokens.cached ? ` (${result.tokens.cached} cached)` : '';
+  const cost = result.cost != null ? ` · $${result.cost.toFixed(4)}` : '';
+  console.error(`${result.turns} turns · ${result.tokens.in} tokens in${cached} / ${result.tokens.out} out${cost}`);
   process.exit(result.status === 'stopped' && stopper.signal.aborted ? 130 : result.success ? 0 : 1);
 }
 

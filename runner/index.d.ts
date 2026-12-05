@@ -3,7 +3,8 @@ import type { Browser } from '..';
 /** The model's reply to one turn, in Chat Completions shape. */
 export interface Completion {
   message: { content?: string | null; tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }> };
-  usage?: { prompt_tokens: number; completion_tokens: number };
+  /** As the server counted it. The cached share and the cost are optional: they are passed on when the server reports them. */
+  usage?: { prompt_tokens: number; completion_tokens: number; prompt_tokens_details?: { cached_tokens?: number }; cost?: number };
 }
 
 export interface RunOptions {
@@ -36,14 +37,18 @@ export interface RunOptions {
   contextShare?: number;
   /** Default 1000. */
   maxTurns?: number;
-  /** Default 120. */
+  /** Default 120. Working time: the time a question waits for the user's answer is not counted. */
   minutes?: number;
   /** Stops the run. */
   signal?: AbortSignal;
+  /** The clock the minutes are counted on, in milliseconds. Default Date.now. */
+  now?: () => number;
   /** Receives each line of progress. Default: standard error. */
   log?: (line: string) => void;
   /** false to leave out the canary secret (on by default): a run whose model tries to let it out stops with tripwire 'canary'. */
   canary?: boolean;
+  /** Asked before every model call: what the user has said to the run since it was last asked. Each note reaches the model as the user's words and is kept in the log, so a run that continues the folder is told it again. */
+  hear?: () => string[];
   /** Once, as the run starts: what the model was given, the canary hidden. */
   onStart?: (prompt: { goal: string; instructions: string; opening: string }) => void;
   /** Each turn: the model's notes (its scratchpad), the canary hidden. */
@@ -71,7 +76,10 @@ export interface RunResult {
   /** The files in it, without the runner's log. */
   files: string[];
   turns: number;
-  tokens: { in: number; out: number };
+  /** As the model's server counted them. `cached` is the part of `in` the server read from its cache; 0 when it does not say. */
+  tokens: { in: number; out: number; cached: number };
+  /** What the run cost in dollars, added up from what the server reported for each reply (OpenRouter does); null when it reported none. */
+  cost: number | null;
 }
 
 export function run(goal: string, options?: RunOptions): Promise<RunResult>;
