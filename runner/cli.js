@@ -9,7 +9,7 @@
 
 const readline = require('readline');
 const { Writable } = require('stream');
-const { run, DEFAULTS } = require('./index');
+const { run, DEFAULTS, modelSettings } = require('./index');
 
 const USAGE = `Usage: browser-agent [options] <goal>
 
@@ -26,9 +26,13 @@ produces (data, notes, downloads) is saved in a folder for the run.
                       that offers only the Responses API
   --out <folder>      the run's folder (default: a new one under runs/). Name
                       the folder of an earlier run to continue it
-  --signed-in         work in the agent Chrome's ordinary windows, with whatever
-                      is signed in there. Without it the run gets a private
-                      window with no sign-ins, cookies or history
+  --private           work in a private window with no sign-ins, cookies or
+                      history, removed when the run ends. Without it the run
+                      works in the agent Chrome's ordinary windows, with
+                      whatever is signed in there
+  --auto-approve      do not ask before spending money, sending or posting in
+                      your name, or anything that cannot be undone: go ahead
+                      when the goal calls for it, and list it at the end
   --images            also show the model the screenshots it takes (only for a
                       model that can read images)
   --max-turns <n>     stop after this many model turns (default ${DEFAULTS.maxTurns})
@@ -37,6 +41,8 @@ produces (data, notes, downloads) is saved in a folder for the run.
 
 Put "--" before a goal that starts with a dash.
 The API key comes from OPENAI_API_KEY; if it is not set you are asked for it.
+OPENAI_TEMPERATURE and OPENAI_REASONING_EFFORT (for example 0.01 and low) are
+sent to the model when set; some models refuse one or the other.
 These settings can go in a .env file in the folder you run from.`;
 
 function usage(message) {
@@ -46,7 +52,7 @@ function usage(message) {
 }
 
 function parseArgs(argv) {
-  const args = { goal: null, model: null, baseUrl: null, api: null, dir: null, signedIn: false, images: false, maxTurns: undefined, minutes: undefined };
+  const args = { goal: null, model: null, baseUrl: null, api: null, dir: null, signedIn: true, autoApprove: false, images: false, maxTurns: undefined, minutes: undefined };
   const words = [];
   const value = (i, flag) => {
     if (argv[i + 1] === undefined || argv[i + 1].startsWith('--')) usage(`${flag} requires a value`);
@@ -65,7 +71,9 @@ function parseArgs(argv) {
     else if (a === '--base-url') args.baseUrl = value(i++, a);
     else if (a === '--api') args.api = value(i++, a);
     else if (a === '--out') args.dir = value(i++, a);
-    else if (a === '--signed-in') args.signedIn = true;
+    else if (a === '--signed-in') args.signedIn = true;   // the default; kept so older commands still work
+    else if (a === '--private') args.signedIn = false;
+    else if (a === '--auto-approve') args.autoApprove = true;
     else if (a === '--images') args.images = true;
     else if (a === '--max-turns') args.maxTurns = Math.ceil(positive(i++, a));
     else if (a === '--minutes') args.minutes = positive(i++, a);
@@ -146,9 +154,10 @@ async function main() {
 
   console.error(`model: ${model}${baseURL ? ` at ${baseURL}` : ''}${api === 'responses' ? ' (Responses API)' : ''}`);
   const result = await run(goal, {
-    model, apiKey, baseURL, api,
+    model, apiKey, baseURL, api, ...modelSettings(),
     dir: args.dir || undefined,
     signedIn: args.signedIn,
+    autoApprove: args.autoApprove,
     images: args.images,
     maxTurns: args.maxTurns,
     minutes: args.minutes,
@@ -159,7 +168,10 @@ async function main() {
   // The summary goes to standard output; everything else went to standard error.
   console.error(`\n${result.status}${result.status === 'done' ? (result.success ? ', goal met' : ', goal not met') : ''}:`);
   console.log(result.summary);
-  console.error(`\nfolder: ${result.dir}${result.files.length ? `\nfiles:  ${result.files.join(', ')}` : ''}`);
+  if (result.finishLine) console.error(`\nfinish line: ${result.finishLine}`);
+  // A folder of hundreds is counted, not spelled out.
+  const named = result.files.slice(0, 20).join(', ') + (result.files.length > 20 ? `, … and ${result.files.length - 20} more` : '');
+  console.error(`\nfolder: ${result.dir}${result.files.length ? `\nfiles (${result.files.length}): ${named}` : ''}`);
   console.error(`${result.turns} turns · ${result.tokens.in} tokens in / ${result.tokens.out} out`);
   process.exit(result.status === 'stopped' && stopper.signal.aborted ? 130 : result.success ? 0 : 1);
 }

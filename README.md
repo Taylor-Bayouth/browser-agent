@@ -163,29 +163,56 @@ node runner/cli.js [options] "<goal>"
 
 Installed as a package, the same command is `browser-agent`.
 
+Or start it with a page to type into:
+
+```bash
+npm start
+```
+
+That opens a page in Safari with a box for the goal and a Go button. Under
+Options are the model, the two limits, the signed-in and screenshot switches,
+and a list of earlier runs to continue. While a run is going the page shows each
+step; when it ends, or the model has a question, the page comes back to the
+front with the summary, the files that were saved and a button that opens the
+run's folder. It uses the settings in `.env`. The page is served to this
+computer only, and only the page that `npm start` opened can start a run.
+
 | Setting | Flag | What it is |
 |---|---|---|
 | `OPENAI_MODEL` | `--model <id>` | The model to use. It must support tool (function) calling. |
 | `OPENAI_API_KEY` | | The key for it. Asked for if not set. |
 | `OPENAI_BASE_URL` | `--base-url <url>` | Optional: another server that speaks the OpenAI Chat Completions API, such as a local Ollama at `http://127.0.0.1:11434/v1` (no key needed). |
 | `OPENAI_API` | `--api <chat\|responses>` | Which OpenAI API that server speaks. Default `chat` (Chat Completions, which most compatible servers offer); `responses` for a server that offers only the Responses API. |
+| `OPENAI_TEMPERATURE` | | Optional: how much the model's replies vary, 0 to 2. Sent only when set; some models refuse it. |
+| `OPENAI_REASONING_EFFORT` | | Optional: how hard the model thinks before each step, for example `low`. Sent only when set; some models refuse it. |
+| `VIEW_PORT` | | Optional, for `npm start`: also serve a page on this port for watching a run from a phone on the same Wi-Fi (pictures of the screen while a run is going, and its latest steps; it cannot start, stop or answer anything). The address, with its key, is printed at start; the key is kept in `~/.browser-agent/view-key`. Plain HTTP, so for a home network only. The Mac's firewall asks once whether `node` may accept incoming connections. |
 | | `--out <folder>` | The run's folder. Default: a new one under `runs/`. Name the folder of an earlier run to continue it. |
-| | `--signed-in` | Work in the agent Chrome's ordinary windows, with whatever is signed in there. |
+| | `--private` | Work in a private window with no sign-ins, cookies or history, removed when the run ends. Without it (the default) the run works in the agent Chrome's ordinary windows, with whatever is signed in there; when such a run succeeds, the tabs it opened are closed; tabs that were already open are left alone, and after a run that fails or is stopped all stay. |
+| | `--auto-approve` | Do not ask before spending money, sending or posting in your name, or anything that cannot be undone: the model goes ahead when the goal calls for it and lists each such step in its summary. It still asks you to sign in and to make choices only you can make. On the start page: the Auto-approve box, off by default. |
 | | `--images` | Also show the model the screenshots it takes. Only for a model that can read images. |
-| | `--max-turns <n>`, `--minutes <n>` | Limits. Default 100 turns and 30 minutes. |
+| | `--max-turns <n>`, `--minutes <n>` | Limits. Default 1000 turns and 120 minutes. |
 
 The first four can go in a `.env` file in the folder you run from (see
 `.env.example`). To keep settings for a second server, put them in a file of
 their own and start with `node --env-file=<that file> runner/cli.js …`: what it
 sets wins over `.env`. The summary goes to standard output, everything else to
 standard error, and the exit status is 0 only when the model reports the goal
-met. Chrome must stay in front while it works, because the clicks and keystrokes
+met. When the run ends, the terminal you started it from comes back to the
+front. Chrome must stay in front while it works, because the clicks and keystrokes
 are real; if you touch the mouse or keyboard, it pauses until you stop.
 
 What the runner adds to the browser's own tools is small on purpose:
 
-- **Three file tools** (`write_file`, `append_file`, `read_file`) that work only
-  inside the run's folder. Downloads and screenshots land in the same folder.
+- **A finish line.** Before it does anything else the model says, with
+  `set_finish_line`, what will be true when the goal is finished ("50 image
+  files in the folder, from 3 pet sites"; for an open goal such as "research X"
+  it picks one itself). Nothing else is carried out until it has. The line is
+  written in the log and shown with the result, next to the number of files in
+  the folder, so you can hold one against the other. The runner itself does not
+  check it.
+- **Four file tools** (`write_file`, `append_file`, `read_file`, `list_files`) that work only
+  inside the run's folder. `list_files` gives the count, the count per type and
+  up to 200 names, so the model counts files there and not from memory. Downloads and screenshots land in the same folder.
   There is no spreadsheet tool and no report tool: a CSV file is the sheet and a
   markdown file is the report. The model is told to save as it goes, so a run
   that is stopped keeps what it found, and long text is cut from the
@@ -194,7 +221,8 @@ What the runner adds to the browser's own tools is small on purpose:
   full, so each browser tool takes a note of what the page said and why the step
   is taken. Without it a model forgets the previous page and goes round in
   circles.
-- **`ask_user`**, which puts a question to you in the terminal and waits. The
+- **`ask_user`**, which brings your terminal to the front, puts a question to
+  you there and waits. The
   model is told to ask before anything that spends money, sends or posts in your
   name, or cannot be undone, and to have you sign in yourself, never to ask for
   a password. With nobody at the terminal it is told to leave such steps undone.
@@ -203,12 +231,14 @@ What the runner adds to the browser's own tools is small on purpose:
 It does not plan, reflect, detect loops or write reports. A run ends when the
 model calls `done`, a limit is reached, or you press Ctrl-C.
 
-**What a run is allowed to touch.** By default a run gets a private window with
-no sign-ins, cookies or history, so there is no account it could spend from or
-post as. `--signed-in` is what hands it your accounts in the agent's Chrome.
-Asking before a purchase is an instruction the model is given, not a lock: the
-runner cannot tell which click pays. Use `--signed-in` with goals you would
-trust a new assistant with, and stay at the terminal.
+**What a run is allowed to touch.** By default a run works in the agent
+Chrome's ordinary windows, so it can act as you on any site you are signed in
+to there, and what it reads there goes to whoever runs the model. Asking before
+a purchase or a post is an instruction the model is given, not a lock: the
+runner cannot tell which click pays. `--private` gives the run a private window
+with no sign-ins, cookies or history instead, so there is no account it could
+spend from or post as; sites treat it as a brand-new visitor, and some (Reddit,
+Google) block or challenge it more.
 
 **Continuing a run.** The folder is the run's whole state. Start again with
 `--out <the same folder>` and the model is told which files are there and to
@@ -266,7 +296,8 @@ await browser.close();
 | `browser.observe()` | Reads the page now: `{ url, title, viewport, listing, briefHash, text }`. |
 | `browser.call(toolCall)` | Carries out one tool call: `{ ok, name, summary, content, message, page, image?, file? }`. |
 | `browser.toFront()` | Brings the browser's window back to the front, after your code sent the person to another app. |
-| `browser.close()` | Stops the driver and closes the connection it opened. |
+| `browser.stepBack()` | Gives the front back to the app the browser took it from at the start, usually your terminal, if the browser is still in front. |
+| `browser.close()` | Stops the driver and closes the connection it opened. First it gives the front back to the app the work was started from, whatever is in front by then, so the end of the work is never hidden. |
 
 Things worth knowing:
 

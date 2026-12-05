@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browser Agent</title>
+<style>
+  :root { color-scheme: light dark; --line: color-mix(in srgb, currentColor 18%, transparent); --soft: color-mix(in srgb, currentColor 6%, transparent); --accent: #2f6fed; }
+  * { box-sizing: border-box; }
+  body { font: 15px/1.5 -apple-system, system-ui, sans-serif; max-width: 760px; margin: 40px auto; padding: 0 20px; }
+  h1 { font-size: 20px; margin: 0 0 16px; }
+  label { display: block; font-weight: 600; margin: 0 0 6px; }
+  textarea, input[type=text], input[type=number], select { font: inherit; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; }
+  textarea { min-height: 110px; resize: vertical; }
+  button { font: inherit; font-weight: 600; padding: 8px 18px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; }
+  button.go { background: var(--accent); border-color: var(--accent); color: white; }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; gap: 10px; align-items: center; margin-top: 12px; }
+  details { margin-top: 14px; border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
+  summary { cursor: pointer; font-weight: 600; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; margin-top: 12px; }
+  .grid .wide { grid-column: 1 / -1; }
+  .check { display: flex; gap: 8px; align-items: baseline; font-weight: 400; }
+  .check input { flex: none; }
+  .hint { font-weight: 400; opacity: .7; font-size: 13px; }
+  section { margin-top: 22px; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
+  .ask { border-color: var(--accent); }
+  #status { font-weight: 600; }
+  #summary { white-space: pre-wrap; margin: 8px 0 0; }
+  #files { opacity: .8; font-size: 13px; margin-top: 8px; }
+  pre { font: 12px/1.5 ui-monospace, Menlo, monospace; background: var(--soft); border-radius: 8px; padding: 12px; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; margin: 0; }
+  [hidden] { display: none !important; }
+</style>
+
+<h1>Browser Agent</h1>
+
+<label for="goal">What should the browser do?</label>
+<textarea id="goal" placeholder="Collect the title, points and comment count of the 30 stories on the Hacker News front page into a CSV." autofocus></textarea>
+
+<div class="row">
+  <button class="go" id="go">Go</button>
+  <button id="stop" hidden>Stop</button>
+  <span class="hint" id="note"></span>
+</div>
+
+<details>
+  <summary>Options</summary>
+  <div class="grid">
+    <div><label for="model">Model</label><input type="text" id="model"></div>
+    <div><label for="continue">Continue an earlier run</label><select id="continue"><option value="">No, start a new one</option></select></div>
+    <div><label for="turns">Stop after this many steps</label><input type="number" id="turns" min="1"></div>
+    <div><label for="minutes">Stop after this many minutes</label><input type="number" id="minutes" min="1"></div>
+    <label class="check wide"><input type="checkbox" id="signedIn" checked><span>Use my signed-in windows <span class="hint">Off: a private window with no sign-ins. On: the model can act as you on any site you are signed in to in the agent's Chrome, and what it reads there goes to whoever runs the model.</span></span></label>
+    <label class="check wide"><input type="checkbox" id="autoApprove"><span>Auto-approve <span class="hint">Off: the model asks you before it buys, sends or posts anything in your name, or does anything that cannot be undone. On: it goes ahead without asking and lists what it did at the end.</span></span></label>
+    <label class="check wide"><input type="checkbox" id="images" checked><span>Let the model see screenshots <span class="hint">For charts, maps and pictures the page text cannot describe. Only for a model that can read images.</span></span></label>
+  </div>
+</details>
+
+<section id="askBox" class="card ask" hidden>
+  <label for="answer">The model asks</label>
+  <div id="question"></div>
+  <div class="row"><input type="text" id="answer"><button class="go" id="send">Answer</button></div>
+</section>
+
+<section id="resultBox" class="card" hidden>
+  <div id="status"></div>
+  <div id="finishLine" class="hint"></div>
+  <div id="summary"></div>
+  <div id="files"></div>
+  <div class="row"><button id="open">Open folder</button></div>
+</section>
+
+<section id="logBox" hidden>
+  <label>Steps</label>
+  <pre id="log"></pre>
+</section>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const token = new URLSearchParams(location.search).get('t');
+  const call = async (method, path, body) => {
+    const res = await fetch(path, { method, headers: { 'x-token': token, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'that did not work');
+    return data;
+  };
+
+  let runId = null;      // which run the log on screen belongs to
+  let next = 0;          // how many of its log lines are shown
+  let filled = false;    // the options have been given their defaults
+  let folder = null;     // the finished run's folder
+  let asked = null;      // the question on screen
+
+  function show(state) {
+    // Another run than the one on screen: start its log from the top.
+    if (state.id !== runId) { runId = state.id; next = 0; $('log').textContent = ''; return; }
+    if (!filled) {
+      $('model').value = state.defaults.model;
+      $('turns').value = state.defaults.maxTurns;
+      $('minutes').value = state.defaults.minutes;
+      filled = true;
+    }
+    // Earlier runs, unless the list is open or one is chosen.
+    const list = $('continue');
+    if (document.activeElement !== list && !list.value) {
+      list.length = 1;
+      for (const run of state.runs) {
+        const option = new Option(run.goal ? `${run.name.slice(0, 17)} · ${run.goal.slice(0, 60)}` : run.name, run.name);
+        option.dataset.goal = run.goal;
+        list.add(option);
+      }
+    }
+
+    for (const line of state.lines) $('log').append(line + '\n');
+    if (state.lines.length) $('log').scrollTop = $('log').scrollHeight;
+    next = state.next;
+
+    $('go').disabled = state.running;
+    $('stop').hidden = !state.running;
+    $('logBox').hidden = next === 0;
+    $('note').textContent = state.running ? 'Working in the browser. Leave the mouse and keyboard alone; this page comes back when it is done or has a question.' : '';
+
+    if (state.question !== asked) {
+      asked = state.question;
+      $('askBox').hidden = !asked;
+      $('question').textContent = asked || '';
+      if (asked) { $('answer').value = ''; $('answer').focus(); }
+    }
+
+    const result = state.running ? null : state.result;
+    $('resultBox').hidden = !result;
+    if (result) {
+      folder = result.folder || null;
+      const outcome = result.status === 'done' ? (result.success ? 'Done' : 'Done, but the goal was not met') : result.status === 'stopped' ? 'Stopped' : 'Failed';
+      // The count sits next to the outcome, to hold against what was asked for.
+      $('status').textContent = `${outcome} · ${result.files.length} ${result.files.length === 1 ? 'file' : 'files'} in the folder`;
+      $('finishLine').textContent = result.finishLine ? `The model's finish line: ${result.finishLine}` : '';
+      $('summary').textContent = result.summary;
+      $('files').textContent = [result.files.length ? `Saved: ${result.files.slice(0, 20).join(', ')}${result.files.length > 20 ? `, … and ${result.files.length - 20} more` : ''}` : 'No files were saved.', `${result.turns} steps · ${result.tokens.in + result.tokens.out} tokens`].join('  ·  ');
+      $('open').hidden = !folder;
+    }
+  }
+
+  async function poll() {
+    try { show(await call('GET', `/state?from=${next}`)); }
+    catch { $('note').textContent = 'Lost touch with browser-agent. Is it still running in the terminal?'; }
+    setTimeout(poll, next === 0 ? 100 : 1000);
+  }
+
+  $('go').onclick = async () => {
+    try {
+      await call('POST', '/run', {
+        goal: $('goal').value, model: $('model').value, continueFrom: $('continue').value,
+        maxTurns: $('turns').value, minutes: $('minutes').value,
+        signedIn: $('signedIn').checked, autoApprove: $('autoApprove').checked, images: $('images').checked,
+      });
+      $('continue').value = '';
+    } catch (err) { $('note').textContent = err.message; }
+  };
+  $('stop').onclick = () => call('POST', '/stop');
+  $('send').onclick = () => call('POST', '/answer', { text: $('answer').value });
+  $('answer').onkeydown = (e) => { if (e.key === 'Enter') $('send').click(); };
+  $('open').onclick = () => call('POST', '/open', { folder }).catch(err => { $('note').textContent = err.message; });
+  // Choosing an earlier run brings its goal back, to continue toward it.
+  $('continue').onchange = (e) => { const goal = e.target.selectedOptions[0].dataset.goal; if (goal) $('goal').value = goal; };
+  $('goal').onkeydown = (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) $('go').click(); };
+
+  poll();
+</script>

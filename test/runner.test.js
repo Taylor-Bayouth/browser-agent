@@ -34,6 +34,7 @@ function fakeBrowser() {
       return { ok: true, name: toolCall.function.name, summary: `ok: did ${toolCall.function.name}`, content, message: { role: 'tool', tool_call_id: toolCall.id, content }, page: { text: `page ${n}` } };
     },
     async toFront() { this.raised = (this.raised || 0) + 1; return true; },
+    async stepBack() { this.steppedBack = (this.steppedBack || 0) + 1; return true; },
     async close() { this.closed = true; },
   };
 }
@@ -62,7 +63,8 @@ const go = (replies, opts = {}) => {
   const browser = opts.browser || fakeBrowser();
   const model = scripted(replies);
   const dir = opts.dir || tmp();
-  return run(opts.goal || 'collect things', { browser, complete: model.complete, dir, log: () => {}, ...opts })
+  // The finish line is given, so that a script can start with the work itself.
+  return run(opts.goal || 'collect things', { browser, complete: model.complete, dir, log: () => {}, finishedWhen: 'the things are collected', ...opts })
     .then(result => ({ result, browser, seen: model.seen, dir }));
 };
 
@@ -71,7 +73,7 @@ const go = (replies, opts = {}) => {
     const { browser, seen } = await go([[call('click', { memo: 'the price is $4', ref: '@e1' })], [done()]]);
     for (const t of seen[0].tools) {
       const fn = t.function;
-      const own = ['write_file', 'append_file', 'read_file', 'ask_user', 'done'].includes(fn.name);
+      const own = ['write_file', 'append_file', 'read_file', 'list_files', 'set_finish_line', 'ask_user', 'done'].includes(fn.name);
       assert.strictEqual(fn.parameters.required.includes('memo'), !own, fn.name);
     }
     assert.deepStrictEqual(JSON.parse(browser.calls[0].function.arguments), { ref: '@e1' });
@@ -135,6 +137,99 @@ const go = (replies, opts = {}) => {
     assert.strictEqual(browser.closed, false);
   });
 
+  await test('a signed-in run that succeeds closes the tabs it opened, and only those', async () => {
+    const withTabs = () => {
+      const browser = fakeBrowser();
+      const open = ['mine', 'opened-1', 'opened-2'];
+      let asked = 0;
+      browser.shut = [];
+      browser.session = {
+        // Before the run only "mine" is open; the run opens the other two.
+        async tabs() { return (asked++ ? open : ['mine']).map(id => ({ id })); },
+        async closeTab(id) { browser.shut.push(id); },
+      };
+      return browser;
+    };
+    const ok = await go([[done()]], { browser: withTabs(), signedIn: true });
+    assert.deepStrictEqual(ok.browser.shut, ['opened-1', 'opened-2']);
+    const notMet = await go([[done('could not', false)]], { browser: withTabs(), signedIn: true });
+    assert.deepStrictEqual(notMet.browser.shut, [], 'the goal was not met: the tabs stay, to show where it stopped');
+    const priv = await go([[done()]], { browser: withTabs() });
+    assert.deepStrictEqual(priv.browser.shut, [], 'a private window is removed whole; nothing is closed tab by tab');
+  });
+
+  await test('several calls in one reply run in order, and a failed one stops the ones after it', async () => {
+    const fill = () => [call('type', { ref: '@e1', text: 'ann' }), call('type', { ref: '@e2', text: 'pw' }), call('click', { ref: '@e3' })];
+    const all = await go([fill(), [done()]]);
+    assert.deepStrictEqual(all.browser.calls.map(c => JSON.parse(c.function.arguments).ref), ['@e1', '@e2', '@e3']);
+
+    // The second step fails: the click is answered, but never reaches the browser.
+    const browser = fakeBrowser();
+    const works = browser.call.bind(browser);
+    browser.call = async (toolCall) => {
+      if (!toolCall.function.arguments.includes('@e2')) return works(toolCall);
+      browser.calls.push(toolCall);
+      const content = 'error: @e2 is covered';
+      return { ok: false, name: 'type', summary: content, content, message: { role: 'tool', tool_call_id: toolCall.id, content }, page: null };
+    };
+    const calls = fill();
+    const { seen, result } = await go([calls, [call('write_file', { name: '../x', text: 'a' }), call('click', { ref: '@e9' })], [done()]], { browser });
+    assert.deepStrictEqual(browser.calls.map(c => JSON.parse(c.function.arguments).ref), ['@e1', '@e2']);
+    const answers = seen[1].messages.filter(m => m.role === 'tool');
+    assert.deepStrictEqual(answers.map(m => m.tool_call_id), calls.map(c => c.id), 'every call gets an answer');
+    assert.match(answers[2].content, /^error: not carried out, because the type step/);
+    // A failed file step stops what follows it too.
+    assert.match(seen[2].messages.at(-1).content, /not carried out, because the write_file step/);
+    assert.strictEqual(result.status, 'done');
+  });
+
+  await test('nothing is carried out until the finish line is set; it is logged and handed back', async () => {
+    const first = [call('navigate', { url: 'https://example.test/' }), call('set_finish_line', { finished_when: '50 image files\nfrom 3 pet sites' }), call('click', { ref: '@e1' })];
+    const { browser, seen, result, dir } = await go([first, [call('set_finish_line', { finished_when: '' })], [done()]], { finishedWhen: undefined });
+    // The navigate came before the line and was refused; the click after it ran.
+    assert.deepStrictEqual(browser.calls.map(c => c.function.name), ['click']);
+    const answers = seen[1].messages.filter(m => m.role === 'tool').map(m => m.content);
+    assert.match(answers[0], /^error: not carried out, because no finish line is set yet/);
+    assert.strictEqual(answers[1], 'ok: the finish line is set: 50 image files from 3 pet sites');
+    assert.match(seen[2].messages.at(-1).content, /^error: finished_when must say/);
+    assert.strictEqual(result.finishLine, '50 image files from 3 pet sites');
+    assert.match(fs.readFileSync(path.join(dir, 'run.log'), 'utf8'), /^finish line: 50 image files from 3 pet sites$/m);
+
+    // The same folder, continued: the line comes from its log, and work can start at once.
+    const again = await go([[call('click', { ref: '@e2' })], [done()]], { dir, finishedWhen: undefined });
+    assert.strictEqual(again.browser.calls.length, 1);
+    assert.match(again.seen[0].messages[1].content, /The finish line is already set: 50 image files from 3 pet sites/);
+    assert.strictEqual(again.result.finishLine, '50 image files from 3 pet sites');
+
+    // done is held back too, and the user can be asked first.
+    const early = await go([[done()], [call('ask_user', { question: 'how many?' })], [call('set_finish_line', { finished_when: 'ten' })], [done()]], { finishedWhen: undefined, ask: async () => '10' });
+    assert.strictEqual(early.result.turns, 4);
+    assert.match(early.seen[2].messages.at(-1).content, /the user answered: 10/);
+  });
+
+  await test('list_files counts every file and names no more than its limit', async () => {
+    const dir = tmp();
+    const empty = await go([[call('list_files', {})], [done()]], { dir });
+    assert.strictEqual(empty.seen[1].messages.at(-1).content, 'ok: the working folder is empty');
+    for (let i = 0; i < 230; i++) fs.writeFileSync(path.join(dir, `cat-${String(i).padStart(3, '0')}.jpg`), 'x'.repeat(2048));
+    fs.writeFileSync(path.join(dir, 'notes.md'), 'hello');
+    const { seen } = await go([[call('list_files', {})], [done()]], { dir });
+    const lines = seen[1].messages.at(-1).content.split('\n');
+    assert.strictEqual(lines[0], 'ok: 231 files: 230 .jpg, 1 .md');
+    assert.strictEqual(lines[1], 'cat-000.jpg (2 KB)');
+    assert.strictEqual(lines.length, 202, 'a count line, 200 names, and a line for the rest');
+    assert.strictEqual(lines.at(-1), '… and 31 more, not named here');
+    assert.ok(!lines.some(l => l.startsWith('run.log')), 'the log is not listed');
+  });
+
+  await test('auto-approve is said in the opening message only when it is on', async () => {
+    const off = await go([[done()]]);
+    assert.doesNotMatch(off.seen[0].messages[1].content, /auto-approve/);
+    const on = await go([[done()]], { autoApprove: true });
+    assert.match(on.seen[0].messages[1].content, /The user has turned on auto-approve for this run/);
+    assert.match(fs.readFileSync(path.join(on.dir, 'run.log'), 'utf8'), /^auto-approve: on/m);
+  });
+
   await test('words without a tool call do not end the run', async () => {
     const { result, seen } = await go(['I will look at the page now.', [done()]]);
     assert.strictEqual(result.status, 'done');
@@ -146,7 +241,7 @@ const go = (replies, opts = {}) => {
     const attended = await go([[call('ask_user', { question: 'Buy the $9 pack?' })], [done()]], { ask: async (q) => { asked.push(q); return 'yes'; } });
     assert.deepStrictEqual(asked, ['Buy the $9 pack?']);
     assert.strictEqual(attended.seen[1].messages.at(-1).content, 'the user answered: yes');
-    assert.strictEqual(attended.browser.raised, 1, 'the browser is brought back to the front after the answer');
+    assert.deepStrictEqual([attended.browser.steppedBack, attended.browser.raised], [1, 1], 'the front goes to the person for the question, and back to the browser after');
     const alone = await go([[call('ask_user', { question: 'Buy the $9 pack?' })], [done()]]);
     assert.match(alone.seen[1].messages.at(-1).content, /^Nobody is here to answer/);
   });
@@ -187,6 +282,61 @@ const go = (replies, opts = {}) => {
       { type: 'function_call_output', call_id: 'c9', output: 'ok: clicked' },
       { role: 'user', content: [{ type: 'input_text', text: 'The screenshot:' }, { type: 'input_image', image_url: 'data:image/png;base64,AA' }] },
     ]);
+  });
+
+  await test('the start page takes requests only from the page it served', async () => {
+    const { server, token, runFolder } = require('../runner/ui');
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    try {
+      const status = async (path, init) => (await fetch(base + path, init)).status;
+      assert.strictEqual(await status('/'), 403, 'the page, without the token');
+      assert.strictEqual(await status(`/?t=${token}`), 200);
+      assert.strictEqual(await status('/state'), 403, 'no token');
+      assert.strictEqual(await status('/state', { headers: { 'x-token': token } }), 200);
+      assert.strictEqual(await status('/run', { method: 'POST', body: '{"goal":"x"}' }), 403, 'another page cannot start a run');
+      // Reached under a name pointed at this computer, even with the token.
+      const named = await new Promise((resolve, reject) => require('http')
+        .get(`${base}/state`, { headers: { 'x-token': token, host: 'evil.example' } }, res => { res.resume(); resolve(res.statusCode); }).on('error', reject));
+      assert.strictEqual(named, 403);
+    } finally { server.close(); server.closeAllConnections(); }
+    for (const name of ['..', '../x', '/tmp', 'a/b', '', 'no-such-run']) assert.strictEqual(runFolder(name), null, name);
+  });
+
+  await test('temperature and thinking effort come from the environment, and are left out when not set', () => {
+    const { modelSettings } = require('../runner/index');
+    assert.deepStrictEqual(modelSettings({}), { temperature: undefined, effort: undefined });
+    assert.deepStrictEqual(modelSettings({ OPENAI_TEMPERATURE: '', OPENAI_REASONING_EFFORT: ' ' }), { temperature: undefined, effort: undefined });
+    assert.deepStrictEqual(modelSettings({ OPENAI_TEMPERATURE: '0.01', OPENAI_REASONING_EFFORT: 'low' }), { temperature: 0.01, effort: 'low' });
+    assert.deepStrictEqual(modelSettings({ OPENAI_TEMPERATURE: '0' }), { temperature: 0, effort: undefined });
+    assert.deepStrictEqual(modelSettings({ OPENAI_TEMPERATURE: 'warm' }), { temperature: undefined, effort: undefined });
+  });
+
+  await test('the phone page shows only with its key, and the screen only while a run is going', async () => {
+    const { createViewServer, viewKey } = require('../runner/view');
+    const file = path.join(tmp(), 'view-key');
+    const key = viewKey(file);
+    assert.strictEqual(viewKey(file), key, 'the same key on the next start');
+    assert.strictEqual((fs.statSync(file).mode & 0o777), 0o600, 'only this account can read it');
+
+    const now = { running: false, lines: ['turn 1', 'secret step'], question: null };
+    let taken = 0;
+    const server = createViewServer({ key, watch: () => now, capture: async () => { taken++; return Buffer.from('JPEG'); } });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const get = async (p, opts) => { const res = await fetch(base + p, opts); return { status: res.status, body: await res.text() }; };
+    try {
+      assert.strictEqual((await get('/')).status, 403, 'no key');
+      assert.strictEqual((await get('/status?k=' + key.slice(0, -1) + '0')).status, 403, 'wrong key');
+      assert.strictEqual((await get('/status?k=' + key)).status, 200);
+      assert.strictEqual((await get('/frame.jpg?k=' + key)).status, 409, 'no run, no picture');
+      assert.strictEqual(taken, 0);
+      now.running = true;
+      const [a, b] = await Promise.all([get('/frame.jpg?k=' + key), get('/frame.jpg?k=' + key)]);
+      assert.deepStrictEqual([a.status, a.body, b.body], [200, 'JPEG', 'JPEG']);
+      assert.strictEqual(taken, 1, 'two viewers at once share one picture');
+      assert.strictEqual((await get('/?k=' + key, { method: 'POST' })).status, 405, 'it only shows');
+    } finally { server.close(); server.closeAllConnections(); }
   });
 
   console.log(`\n${passed} passed, ${failed} failed`);

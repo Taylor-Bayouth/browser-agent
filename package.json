@@ -23,6 +23,7 @@
     "LICENSE"
   ],
   "scripts": {
+    "start": "node runner/ui.js",
     "launch": "node launch.js",
     "extract": "node cli.js --tree --pretty",
     "test": "node test/control.test.js && node test/runner.test.js && node test/test.js && node test/reader.test.js && node test/driver.test.js",

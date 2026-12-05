@@ -1,0 +1,157 @@
+#!/usr/bin/env node
+'use strict';
+
+// npm start: the runner (./index.js) behind a small page. Type a goal, press Go.
+//
+// A web server on this computer only, for one person: it serves one page
+// (./ui.html), starts one run at a time, and passes the run's progress, its
+// questions and its result to the page. The page opens in Safari, so that it is
+// never a tab of the Chrome the model works in.
+//
+// Anything that can start a run can make a browser act, so the server takes
+// requests only from the page it served: every request must carry the token
+// that was put in that page's address when it was opened, and must be addressed
+// to this server by its own local address (not by a name that was pointed at it).
+
+const crypto = require('crypto');
+const fs = require('fs');
+const http = require('http');
+const path = require('path');
+const { execFile } = require('child_process');
+const { run, DEFAULTS, modelSettings } = require('./index');
+const { safeName } = require('../lib/output');
+
+try { process.loadEnvFile(); } catch { /* no .env in the working folder */ }
+
+const RUNS = path.resolve('runs');
+const token = crypto.randomBytes(24).toString('hex');
+const page = fs.readFileSync(path.join(__dirname, 'ui.html'), 'utf8');
+
+// The one run this server has going, or had last.
+const state = { id: 0, running: false, lines: [], question: null, result: null };
+let stopper = null;
+let answer = null;   // resolves the question that is waiting
+
+// Earlier runs, newest first, each with the goal its log starts with.
+function earlierRuns() {
+  let names = [];
+  try { names = fs.readdirSync(RUNS, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name); } catch { /* none yet */ }
+  return names.sort().reverse().slice(0, 30).map(name => {
+    let goal = '';
+    try { goal = (fs.readFileSync(path.join(RUNS, name, 'run.log'), 'utf8').match(/^goal: (.*)$/m) || [])[1] || ''; } catch { /* no log */ }
+    return { name, goal };
+  });
+}
+
+// A run folder named by the page: a direct child of runs/ that exists, or null.
+function runFolder(name) {
+  if (typeof name !== 'string' || !name || safeName(name, '') !== name) return null;
+  const dir = path.join(RUNS, name);
+  return fs.existsSync(dir) && fs.statSync(dir).isDirectory() ? dir : null;
+}
+
+function start(body) {
+  if (state.running) throw new Error('a run is already going');
+  const goal = String(body.goal || '').trim();
+  if (!goal) throw new Error('type what the browser should do');
+  const number = (value, fallback) => (Number(value) > 0 ? Number(value) : fallback);
+  const dir = body.continueFrom ? runFolder(body.continueFrom) : undefined;
+  if (body.continueFrom && !dir) throw new Error('that earlier run is no longer there');
+
+  Object.assign(state, { id: state.id + 1, running: true, lines: [], question: null, result: null });
+  stopper = new AbortController();
+  run(goal, {
+    model: String(body.model || '').trim() || process.env.OPENAI_MODEL,
+    apiKey: process.env.OPENAI_API_KEY || 'none',
+    baseURL: process.env.OPENAI_BASE_URL || undefined,
+    api: process.env.OPENAI_API || 'chat',
+    ...modelSettings(),
+    dir,
+    signedIn: body.signedIn === true,
+    autoApprove: body.autoApprove === true,
+    images: body.images === true,
+    maxTurns: Math.ceil(number(body.maxTurns, DEFAULTS.maxTurns)),
+    minutes: number(body.minutes, DEFAULTS.minutes),
+    signal: stopper.signal,
+    log: (line) => { state.lines.push(line); console.error(line); },
+    ask: (question) => new Promise(resolve => {
+      state.question = question;
+      answer = (text) => { state.question = null; answer = null; resolve(text); };
+    }),
+  }).then(
+    (result) => { state.result = { ...result, folder: path.basename(result.dir) }; },
+    (err) => { state.result = { status: 'failed', success: false, summary: err?.message || String(err), files: [], turns: 0, tokens: { in: 0, out: 0 } }; },
+  ).finally(() => {
+    state.running = false;
+    state.question = null;
+    if (answer) answer('');
+  });
+}
+
+const routes = {
+  'GET /state': (body, url) => {
+    const from = Math.max(0, Number(url.searchParams.get('from')) || 0);
+    return {
+      id: state.id, running: state.running, question: state.question, result: state.result,
+      lines: state.lines.slice(from), next: state.lines.length,
+      defaults: { model: process.env.OPENAI_MODEL || '', ...DEFAULTS }, runs: earlierRuns(),
+    };
+  },
+  'POST /run': (body) => { start(body); return {}; },
+  'POST /answer': (body) => { if (answer) answer(String(body.text || '')); return {}; },
+  'POST /stop': () => { if (stopper) stopper.abort(); if (answer) answer(''); return {}; },
+  // Show a run's folder in the Finder.
+  'POST /open': (body) => {
+    const dir = runFolder(body.folder);
+    if (!dir) throw new Error('that folder is no longer there');
+    execFile('open', [dir]);
+    return {};
+  },
+};
+
+const server = http.createServer((req, res) => {
+  const send = (status, type, text) => { res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' }); res.end(text); };
+  const url = new URL(req.url, 'http://local');
+  const mine = req.headers.host === `127.0.0.1:${server.address().port}`;
+  const given = url.pathname === '/' ? url.searchParams.get('t') : req.headers['x-token'];
+  if (!mine || given !== token) return send(403, 'text/plain', 'This page belongs to a browser-agent that was started in a terminal. Open the address it printed.');
+  if (req.method === 'GET' && url.pathname === '/') return send(200, 'text/html; charset=utf-8', page);
+
+  const route = routes[`${req.method} ${url.pathname}`];
+  if (!route) return send(404, 'text/plain', 'not found');
+  let raw = '';
+  req.on('data', chunk => { raw += chunk; if (raw.length > 1e6) req.destroy(); });
+  req.on('end', () => {
+    try { send(200, 'application/json', JSON.stringify(route(raw ? JSON.parse(raw) : {}, url))); }
+    catch (err) { send(400, 'application/json', JSON.stringify({ error: err?.message || String(err) })); }
+  });
+});
+
+if (require.main === module) {
+  server.listen(0, '127.0.0.1', () => {
+    const address = `http://127.0.0.1:${server.address().port}/?t=${token}`;
+    console.error(`browser-agent is ready at ${address}\nPress Ctrl-C here to quit.`);
+    // Safari, so the page is not a tab in the Chrome the model works in; the
+    // default browser if there is no Safari.
+    execFile('open', ['-a', 'Safari', address], (err) => { if (err) execFile('open', [address]); });
+  });
+
+  // The page for watching from a phone (./view.js), when VIEW_PORT is set.
+  const viewPort = Number(process.env.VIEW_PORT);
+  if (Number.isInteger(viewPort) && viewPort > 0) {
+    const { createViewServer, viewKey, lanAddress } = require('./view');
+    const key = viewKey();
+    const view = createViewServer({ key, watch: () => state });
+    view.on('error', (err) => console.error(`the phone page could not start on port ${viewPort}: ${err.message}`));
+    view.listen(viewPort, '0.0.0.0', () => {
+      console.error(`To watch from a phone on the same Wi-Fi: http://${lanAddress() || '<this Mac>'}:${viewPort}/?k=${key}`);
+    });
+  }
+
+  process.on('SIGINT', () => {
+    if (state.running && stopper && !stopper.signal.aborted) { console.error('\nstopping the run… (Ctrl-C again to quit now)'); stopper.abort(); if (answer) answer(''); return; }
+    process.exit(130);
+  });
+}
+
+module.exports = { server, token, runFolder };
