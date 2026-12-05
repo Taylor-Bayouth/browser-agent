@@ -39,6 +39,38 @@ function fakeBrowser() {
   };
 }
 
+// A browser at web addresses. Each call takes the next step of a script:
+// { to } loads another address, { same } leaves the page as it was, { text }
+// answers with text read from the page, { fail } fails. Without a step left, a
+// call changes the page at the address it is at.
+function siteBrowser(steps) {
+  let n = 0;
+  let page = { url: 'https://shop.test/a', briefHash: 'h0', viewport: { scrollX: 0, scrollY: 0 }, text: 'URL: https://shop.test/a' };
+  const answer = (toolCall, ok, text, withPage) => {
+    const content = withPage ? `${text}\n\n${page.text}` : text;
+    return { ok, name: toolCall.function.name, summary: text, content, message: { role: 'tool', tool_call_id: toolCall.id, content }, page: withPage ? page : null };
+  };
+  return {
+    calls: [],
+    tools: toolDefinitions(),
+    async observe() { return page; },
+    async call(toolCall) {
+      this.calls.push(toolCall);
+      const step = steps.shift() || {};
+      if (step.fail) return answer(toolCall, false, `error: ${toolCall.function.name} did not work`, false);
+      if (step.text) return answer(toolCall, true, `ok: text of @t1:\n${step.text}`, false);
+      if (!step.same) {
+        const url = step.to || page.url;
+        page = { url, briefHash: `h${++n}`, viewport: { scrollX: 0, scrollY: 0 }, text: `URL: ${url}` };
+      }
+      return answer(toolCall, true, `ok: did ${toolCall.function.name}`, true);
+    },
+    async toFront() { return true; },
+    async stepBack() { return true; },
+    async close() {},
+  };
+}
+
 let ids = 0;
 const call = (name, args) => ({ id: `c${++ids}`, type: 'function', function: { name, arguments: JSON.stringify(args) } });
 const done = (summary = 'finished', success = true) => call('done', { success, summary });
@@ -66,6 +98,23 @@ const go = (replies, opts = {}) => {
   // The finish line is given, so that a script can start with the work itself.
   return run(opts.goal || 'collect things', { browser, complete: model.complete, dir, log: () => {}, finishedWhen: 'the things are collected', ...opts })
     .then(result => ({ result, browser, seen: model.seen, dir }));
+};
+
+// The runner ends every turn's conversation with its status: a message of its
+// own, or added to the runner's own message before it. `said` is what the
+// model was sent at one turn without the status, `statusOf` the status alone.
+const STATUS = 'Where things stand, from the runner';
+const said = (turn) => turn.messages
+  .filter(m => !(typeof m.content === 'string' && m.content.startsWith(STATUS)))
+  .map(m => {
+    if (typeof m.content === 'string' && m.content.includes(`\n\n${STATUS}`)) return { ...m, content: m.content.slice(0, m.content.indexOf(`\n\n${STATUS}`)) };
+    if (Array.isArray(m.content)) return { ...m, content: m.content.filter(part => !(part.type === 'text' && part.text.startsWith(STATUS))) };
+    return m;
+  });
+const statusOf = (turn) => {
+  const last = turn.messages.at(-1);
+  const text = Array.isArray(last.content) ? last.content.at(-1).text : last.content;
+  return text.slice(text.indexOf(STATUS));
 };
 
 (async () => {
@@ -179,7 +228,7 @@ const go = (replies, opts = {}) => {
     assert.deepStrictEqual(answers.map(m => m.tool_call_id), calls.map(c => c.id), 'every call gets an answer');
     assert.match(answers[2].content, /^error: not carried out, because the type step/);
     // A failed file step stops what follows it too.
-    assert.match(seen[2].messages.at(-1).content, /not carried out, because the write_file step/);
+    assert.match(said(seen[2]).at(-1).content, /not carried out, because the write_file step/);
     assert.strictEqual(result.status, 'done');
   });
 
@@ -191,7 +240,7 @@ const go = (replies, opts = {}) => {
     const answers = seen[1].messages.filter(m => m.role === 'tool').map(m => m.content);
     assert.match(answers[0], /^error: not carried out, because no finish line is set yet/);
     assert.strictEqual(answers[1], 'ok: the finish line is set: 50 image files from 3 pet sites');
-    assert.match(seen[2].messages.at(-1).content, /^error: finished_when must say/);
+    assert.match(said(seen[2]).at(-1).content, /^error: finished_when must say/);
     assert.strictEqual(result.finishLine, '50 image files from 3 pet sites');
     assert.match(fs.readFileSync(path.join(dir, 'run.log'), 'utf8'), /^finish line: 50 image files from 3 pet sites$/m);
 
@@ -204,17 +253,17 @@ const go = (replies, opts = {}) => {
     // done is held back too, and the user can be asked first.
     const early = await go([[done()], [call('ask_user', { question: 'how many?' })], [call('set_finish_line', { finished_when: 'ten' })], [done()]], { finishedWhen: undefined, ask: async () => '10' });
     assert.strictEqual(early.result.turns, 4);
-    assert.match(early.seen[2].messages.at(-1).content, /the user answered: 10/);
+    assert.match(said(early.seen[2]).at(-1).content, /the user answered: 10/);
   });
 
   await test('list_files counts every file and names no more than its limit', async () => {
     const dir = tmp();
     const empty = await go([[call('list_files', {})], [done()]], { dir });
-    assert.strictEqual(empty.seen[1].messages.at(-1).content, 'ok: the working folder is empty');
+    assert.strictEqual(said(empty.seen[1]).at(-1).content, 'ok: the working folder is empty');
     for (let i = 0; i < 230; i++) fs.writeFileSync(path.join(dir, `cat-${String(i).padStart(3, '0')}.jpg`), 'x'.repeat(2048));
     fs.writeFileSync(path.join(dir, 'notes.md'), 'hello');
     const { seen } = await go([[call('list_files', {})], [done()]], { dir });
-    const lines = seen[1].messages.at(-1).content.split('\n');
+    const lines = said(seen[1]).at(-1).content.split('\n');
     assert.strictEqual(lines[0], 'ok: 231 files: 230 .jpg, 1 .md');
     assert.strictEqual(lines[1], 'cat-000.jpg (2 KB)');
     assert.strictEqual(lines.length, 202, 'a count line, 200 names, and a line for the rest');
@@ -233,17 +282,17 @@ const go = (replies, opts = {}) => {
   await test('words without a tool call do not end the run', async () => {
     const { result, seen } = await go(['I will look at the page now.', [done()]]);
     assert.strictEqual(result.status, 'done');
-    assert.match(seen[1].messages.at(-1).content, /Continue by calling a tool/);
+    assert.match(said(seen[1]).at(-1).content, /Continue by calling a tool/);
   });
 
   await test('ask_user passes the question on, or says nobody is there', async () => {
     const asked = [];
     const attended = await go([[call('ask_user', { question: 'Buy the $9 pack?' })], [done()]], { ask: async (q) => { asked.push(q); return 'yes'; } });
     assert.deepStrictEqual(asked, ['Buy the $9 pack?']);
-    assert.strictEqual(attended.seen[1].messages.at(-1).content, 'the user answered: yes');
+    assert.strictEqual(said(attended.seen[1]).at(-1).content, 'the user answered: yes');
     assert.deepStrictEqual([attended.browser.steppedBack, attended.browser.raised], [1, 1], 'the front goes to the person for the question, and back to the browser after');
     const alone = await go([[call('ask_user', { question: 'Buy the $9 pack?' })], [done()]]);
-    assert.match(alone.seen[1].messages.at(-1).content, /^Nobody is here to answer/);
+    assert.match(said(alone.seen[1]).at(-1).content, /^Nobody is here to answer/);
   });
 
   await test('a limit stops the run, and the same folder continues it', async () => {
@@ -282,6 +331,110 @@ const go = (replies, opts = {}) => {
       { type: 'function_call_output', call_id: 'c9', output: 'ok: clicked' },
       { role: 'user', content: [{ type: 'input_text', text: 'The screenshot:' }, { type: 'input_image', image_url: 'data:image/png;base64,AA' }] },
     ]);
+  });
+
+  await test('the status ends every turn\'s conversation, and there is only ever one', async () => {
+    const { seen } = await go([[call('click', { memo: 'm', ref: '@e1' })], [call('list_files', {})], 'thinking aloud', [done()]], { maxTurns: 50 });
+    // Turn 1: added to the opening, the runner's own message.
+    assert.strictEqual(seen[0].messages.length, 2);
+    assert.match(seen[0].messages[1].content, /The browser currently shows:\n\npage 1\n\nWhere things stand, from the runner/);
+    // Turn 2: after a tool's answer, a message of its own; and gone from the opening.
+    assert.deepStrictEqual([seen[1].messages.at(-2).role, seen[1].messages.at(-1).role], ['tool', 'user']);
+    assert.ok(seen[1].messages[1].content.startsWith('Goal: collect things') && !seen[1].messages[1].content.includes(STATUS));
+    // Turn 4: added to the reminder to call a tool.
+    assert.match(seen[3].messages.at(-1).content, /^Continue by calling a tool[^]*\n\nWhere things stand, from the runner/);
+    for (const turn of seen) {
+      assert.strictEqual(JSON.stringify(turn.messages).split(STATUS).length - 1, 1, 'one status, not a pile of them');
+      turn.messages.forEach((m, i) => assert.ok(!(m.role === 'user' && turn.messages[i + 1]?.role === 'user'), 'no two user messages in a row'));
+    }
+    assert.strictEqual(statusOf(seen[2]), [
+      'Where things stand, from the runner (a new one replaces this every turn):',
+      '- Goal: collect things',
+      '- Finish line: the things are collected',
+      '- Turn 3 of 50, 0 of 120 minutes used.',
+      '- Folder: empty.',
+      "- Before any step that spends money, sends or posts something in the user's name, or cannot be undone: ask_user first, and go ahead only on a clear yes.",
+    ].join('\n'));
+    const auto = await go([[done()]], { autoApprove: true });
+    assert.match(statusOf(auto.seen[0]), /\n- Auto-approve is on: /);
+  });
+
+  await test('the status says what the folder holds, where the browser is, and what keeps not working', async () => {
+    const browser = siteBrowser([{ to: 'https://shop.test/b' }, { to: 'https://shop.test/a' }, { to: 'https://shop.test/b' }, { same: true }, { same: true }, { fail: true }]);
+    const step = (name, args) => [call(name, { memo: 'm', ...args })];
+    const { seen } = await go([
+      step('click', { ref: '@e1' }), step('click', { ref: '@e2' }), step('click', { ref: '@e1' }),
+      step('scroll', { direction: 'down' }), step('scroll', { direction: 'down' }), step('click', { ref: '@e9' }),
+      [call('write_file', { name: 'data.csv', text: 'name\n' }), call('append_file', { name: 'data.csv', text: 'lamp' })],
+      [done()],
+    ], { browser });
+    assert.match(statusOf(seen[1]), /\n- Browser: At https:\/\/shop\.test\/b\.\n/, 'a first arrival is not counted out loud');
+    const at7 = statusOf(seen[6]);
+    assert.match(at7, /\n- Browser: At https:\/\/shop\.test\/b, which this run has arrived at 2 times\. The last 2 actions on the page left it as it was\.\n/);
+    assert.match(at7, /\n- The last step failed\.\n/);
+    assert.match(at7, /\n- Folder: empty\.\n/);
+    const at8 = statusOf(seen[7]);
+    assert.match(at8, /\n- Folder: 1 file: 1 \.csv\. data\.csv has 2 lines\. The last save was at turn 7\.\n/);
+    assert.doesNotMatch(at8, /failed/, 'a step that worked ends the run of failures');
+  });
+
+  await test('the finish line keeps every version, and changing it takes a reason', async () => {
+    const { result, seen, dir } = await go([
+      [call('set_finish_line', { finished_when: 'five rows' })],
+      [call('set_finish_line', { finished_when: 'ten rows' })],
+      [call('set_finish_line', { finished_when: 'five rows', why: 'only five exist' })],
+      [done()],
+    ], { finishedWhen: 'ten rows' });
+    assert.match(said(seen[1]).at(-1).content, /^error: the finish line is already set: ten rows\. To change it, give the reason in why/);
+    assert.strictEqual(said(seen[2]).at(-1).content, 'ok: the finish line is unchanged: ten rows');
+    assert.strictEqual(said(seen[3]).at(-1).content, 'ok: the finish line is now: five rows');
+    assert.strictEqual(result.finishLine, 'five rows');
+    assert.deepStrictEqual(result.finishLines, [{ line: 'ten rows', why: null }, { line: 'five rows', why: 'only five exist' }]);
+    assert.match(statusOf(seen[3]), /\n- Finish line: five rows \(it was first: ten rows; changed 1 time, last because: only five exist\)\n/);
+    assert.match(fs.readFileSync(path.join(dir, 'run.log'), 'utf8'), /^finish line: five rows\nfinish line changed because: only five exist$/m);
+    const schema = seen[0].tools.find(t => t.function.name === 'set_finish_line').function.parameters;
+    assert.deepStrictEqual(schema.required, ['finished_when'], 'why is asked for only when the line changes');
+
+    // Continued, twice: every version comes back from the log, and the line a
+    // continued run writes again at its start is not counted as a change.
+    const again = await go([[done()]], { dir, finishedWhen: undefined });
+    assert.deepStrictEqual(again.result.finishLines, result.finishLines);
+    assert.match(statusOf(again.seen[0]), /it was first: ten rows/);
+    const third = await go([[done()]], { dir, finishedWhen: undefined });
+    assert.deepStrictEqual(third.result.finishLines, result.finishLines);
+  });
+
+  await test('what the model has seen of the folder, a file or a page is cut back; what it has not seen stays', async () => {
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, 'a.md'), 'alpha');
+    fs.writeFileSync(path.join(dir, 'b.md'), 'beta');
+    const { seen } = await go([
+      [call('list_files', {})],
+      [call('read_file', { name: 'a.md' }), call('read_file', { name: 'b.md' })],
+      [call('list_files', {})],
+      [call('read_text', { memo: 'm', ref: '@t1' })],
+      [call('click', { memo: 'm', ref: '@e1' })],
+      [done()],
+    ], { dir, browser: siteBrowser([{ text: 'LONG PAGE TEXT' }, { to: 'https://shop.test/c' }]) });
+    const answers = (turn) => said(turn).filter(m => m.role === 'tool').map(m => m.content);
+    const listing = 'ok: 2 files: 2 .md\na.md (5 bytes)\nb.md (4 bytes)';
+    // Turn 3: the two files came in one reply and neither has been seen yet, so both are whole.
+    assert.deepStrictEqual(answers(seen[2]), [listing, 'ok: alpha', 'ok: beta']);
+    // Turn 4: both have been seen, and only the newer stays whole. The same for the folder listings.
+    assert.deepStrictEqual(answers(seen[3]), [
+      'ok: 2 files: 2 .md (an older listing of the folder; list_files again for the current one)',
+      'ok: read a.md here before (shortened since; read it again to see it)',
+      'ok: beta',
+      listing,
+    ]);
+    // Text read from the page stays whole until it has been seen and the browser is at another address.
+    assert.ok(answers(seen[4]).includes('ok: text of @t1:\nLONG PAGE TEXT'));
+    assert.ok(answers(seen[5]).includes('ok: text of @t1: … (shortened since; read it again to see it)'));
+    assert.ok(!JSON.stringify(seen[5].messages).includes('LONG PAGE TEXT'));
+
+    const stay = await go([[call('read_text', { memo: 'm', ref: '@t1' })], [call('scroll', { memo: 'm', direction: 'down' })], [done()]],
+      { browser: siteBrowser([{ text: 'STILL HERE' }, { same: true }]) });
+    assert.ok(JSON.stringify(stay.seen[2].messages).includes('STILL HERE'), 'the browser is still at that address: the text stays');
   });
 
   await test('the start page takes requests only from the page it served', async () => {

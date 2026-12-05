@@ -209,7 +209,9 @@ What the runner adds to the browser's own tools is small on purpose:
   it picks one itself). Nothing else is carried out until it has. The line is
   written in the log and shown with the result, next to the number of files in
   the folder, so you can hold one against the other. The runner itself does not
-  check it.
+  check it. The model can change the line, but only with a reason, and every
+  version is kept: the result, the start page and the log show the first one
+  next to the one it ended with.
 - **Four file tools** (`write_file`, `append_file`, `read_file`, `list_files`) that work only
   inside the run's folder. `list_files` gives the count, the count per type and
   up to 200 names, so the model counts files there and not from memory. Downloads and screenshots land in the same folder.
@@ -220,7 +222,16 @@ What the runner adds to the browser's own tools is small on purpose:
 - **A memo on every browser step.** Only the newest page listing is kept in
   full, so each browser tool takes a note of what the page said and why the step
   is taken. Without it a model forgets the previous page and goes round in
-  circles.
+  circles. The same goes for the newest folder listing, the newest file read and
+  text read from a page, which goes once the browser is somewhere else.
+- **A status every turn.** Before each model call the runner adds a short
+  status of its own, last in the conversation and replaced every turn: the goal
+  as you typed it, the finish line (and the first one, if it changed), the turns
+  and minutes used, what the folder holds, where the browser is and how often
+  the run has been there, and how many steps in a row changed nothing or failed.
+  However long a run gets, the goal stays in front of the model, and the counts
+  come from the folder and the browser, not from the model's notes. It reports;
+  it does not stop or steer anything.
 - **`ask_user`**, which brings your terminal to the front, puts a question to
   you there and waits. The
   model is told to ask before anything that spends money, sends or posts in your
@@ -250,7 +261,7 @@ From code:
 const { run } = require('browser-agent/runner');
 
 const result = await run('Download ten pictures of cats from …', { model, apiKey });
-// → { status: 'done' | 'stopped' | 'failed', success, summary, dir, files, turns, tokens }
+// → { status: 'done' | 'stopped' | 'failed', success, summary, finishLine, finishLines, dir, files, turns, tokens }
 ```
 
 `run` takes the same settings as the command (`api`, `dir`, `signedIn`, `images`,

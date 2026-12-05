@@ -134,7 +134,10 @@
       const outcome = result.status === 'done' ? (result.success ? 'Done' : 'Done, but the goal was not met') : result.status === 'stopped' ? 'Stopped' : 'Failed';
       // The count sits next to the outcome, to hold against what was asked for.
       $('status').textContent = `${outcome} · ${result.files.length} ${result.files.length === 1 ? 'file' : 'files'} in the folder`;
-      $('finishLine').textContent = result.finishLine ? `The model's finish line: ${result.finishLine}` : '';
+      // A line that was changed shows where it started, and why it moved.
+      const versions = result.finishLines || [];
+      const moved = versions.length > 1 ? ` (it was first: ${versions[0].line}; changed because: ${versions.at(-1).why || 'no reason was given'})` : '';
+      $('finishLine').textContent = result.finishLine ? `The model's finish line: ${result.finishLine}${moved}` : '';
       $('summary').textContent = result.summary;
       $('files').textContent = [result.files.length ? `Saved: ${result.files.slice(0, 20).join(', ')}${result.files.length > 20 ? `, … and ${result.files.length - 20} more` : ''}` : 'No files were saved.', `${result.turns} steps · ${result.tokens.in + result.tokens.out} tokens`].join('  ·  ');
       $('open').hidden = !folder;

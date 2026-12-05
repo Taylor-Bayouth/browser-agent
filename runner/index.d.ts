@@ -15,6 +15,9 @@ export interface RunOptions {
   baseURL?: string;
   /** Which OpenAI API that server speaks. Default 'chat' (Chat Completions). */
   api?: 'chat' | 'responses';
+  /** For the default model connection, each sent only when given: how much replies vary (0 to 2), and how hard the model thinks (e.g. 'low'). */
+  temperature?: number;
+  effort?: string;
   /** Your own model connection, instead of the default. */
   complete?: (request: { messages: unknown[]; tools: unknown[]; signal?: AbortSignal }) => Promise<Completion>;
   /** Work in the agent Chrome's ordinary windows, with whatever is signed in there. Default: a private window. */
@@ -23,9 +26,13 @@ export interface RunOptions {
   ask?: (question: string) => Promise<string>;
   /** Also show the model the screenshots it takes. */
   images?: boolean;
-  /** Default 100. */
+  /** The model is told not to ask before spending, sending, posting or anything that cannot be undone. Default off. */
+  autoApprove?: boolean;
+  /** What will be true when the goal is finished, if you already know. Without it the model sets it before it starts. */
+  finishedWhen?: string;
+  /** Default 1000. */
   maxTurns?: number;
-  /** Default 30. */
+  /** Default 120. */
   minutes?: number;
   /** Stops the run. */
   signal?: AbortSignal;
@@ -41,6 +48,10 @@ export interface RunResult {
   /** true only when the model reported the goal met. */
   success: boolean;
   summary: string;
+  /** What "finished" means for this goal, the newest version; null when none was set. */
+  finishLine: string | null;
+  /** Every version of the finish line, oldest first, each with the reason it replaced the one before (null for the first). */
+  finishLines: Array<{ line: string; why: string | null }>;
   /** The run's folder, as an absolute path. */
   dir: string;
   /** The files in it, without the runner's log. */
