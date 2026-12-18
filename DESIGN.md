@@ -16,7 +16,7 @@ The library is **browser control and nothing else**. It does three things:
 
 It does **not** connect to a model, choose a model, hold an API key, plan a task, keep a memory of a run, or write a report. Whatever runs the model — an OpenAI client, a compatible local server, an agent framework — passes tool definitions, tool calls and tool answers through.
 
-Earlier versions carried a full agent inside the library: four provider connectors, a task loop with stuck detection, an up-front plan, reflection turns and a report writer. All of that was removed. Two unit tests keep it out: no script in `lib/`, `tools/` or the repo root may load a model client, name a model endpoint or load the runner, and no script in `lib/`, `tools/`, `runner/` or the repo root may use CDP's `Input` domain.
+Earlier versions carried a full agent inside the library: four provider connectors, a task loop with stuck detection, an up-front plan, reflection turns and a report writer. All of that was removed. Two unit tests keep it out, both by running the code rather than scanning it: loading `index.js` and every file in `lib/` must load no model client and nothing of the runner, and driving the library's actions against a session that throws on any use of CDP's `Input` domain must never touch it.
 
 The one place in the repo that talks to a model is the **runner** in [`runner/`](runner/), a host like any other that happens to ship in the same package. It is described in [The runner](#the-runner-runner) below.
 
@@ -49,7 +49,7 @@ The one place in the repo that talks to a model is the **runner** in [`runner/`]
 | Reduce | `Brief` | page listing | [lib/reduce.js](lib/reduce.js), [lib/observe.js](lib/observe.js) |
 | *(a model, outside)* | listing + tool definitions | tool calls | — |
 | Validate | `Action`, `Brief.lookup` | checked `Action` or an error | [lib/validate.js](lib/validate.js) |
-| Execute | `Action`, `Session` | `Observation` | [lib/execute.js](lib/execute.js) + [lib/executors/os.js](lib/executors/os.js) |
+| Execute | `Action`, `Session` | `Observation` | [lib/execute.js](lib/execute.js) + [lib/executors/os.js](lib/executors/os.js) + [lib/executors/page.js](lib/executors/page.js) |
 | Controller | tool call | tool answer | [lib/browser.js](lib/browser.js), [lib/tools.js](lib/tools.js) |
 
 `lib/actions.js` (the action registry) is shared by the validator, the executor and the tool definitions. `lib/browser.js` is the one object a host uses; everything else is reachable through it.
@@ -75,7 +75,7 @@ await browser.close();
   - `content` — the text in it: `ok: …` or `error: …`, followed by the fresh page listing when one is included.
   - `summary` — the outcome without the page listing. A host that manages its own context keeps only this once a newer listing has made the old one redundant (the runner does exactly that). It is one line for most actions and several for `read_text` and `get_files`, whose outcome *is* the text.
   - `page` — the fresh observation, when one was taken.
-  - `image` — `{ path, mimeType, base64 }` for `take_screenshot`; `images` — the same, each with a `label` ("frame 3, at 0.4 s"), for `capture_burst`; `file` — `{ path, filename, mimeType, size, sourceUrl }` for `save_file`. The text the model reads names the file but never its location: a local path carries the user name, and the model may be a remote service.
+  - `image` — `{ path, mimeType, base64 }` for `take_screenshot`; `images` — the same, each with a `label` ("frame 3, at 0.4 s"), for `capture_burst`; `file` — `{ path, filename, mimeType, size, sourceUrl }` for `save_file` and `keep_frame`. The text the model reads names the file but never its location: a local path carries the user name, and the model may be a remote service.
 - **`toFront()`** brings the browser's window back to the front (the driver's `raise`, by process id). Input waits while another app is in front, so a host that sent the person elsewhere, such as the runner asking a question in a terminal, calls it when they are done. It resolves to `false` when it could not be done.
 - **`stepBack()`** is the other direction. Setup raises Chrome over whatever was in front, usually the terminal the host was started from, and remembers that app's process id. `stepBack()` gives the front back to it. It does nothing unless this Chrome is still the app in front: if the person has moved to another app, no window is pulled over what they are doing. Nothing is remembered when setup did not raise Chrome (`preflight: false`, `executor.raiseChromeOnStart: false`, or Chrome was already in front).
 - **`close()` always gives the front back**, before it shuts anything down, and whatever app is in front by then: the end of the work must never be hidden. It goes to the remembered app; when there is none (Chrome was already in front at the start) or it has quit, to the nearest app among the processes this program was started from (`ancestorPids` in `preflight.js`; the driver's `raise` answers `raised: false` for a process that is not an app, so the list is tried in order). A start that fails after setup raised Chrome gives the front back the same way (`giveBack`). Neither happens when setup did not raise Chrome.
@@ -143,7 +143,7 @@ The output of `extract.js` (`schemaVersion: "2.0"`): one snapshot of the page, p
 
 #### The perception band (below-fold look-ahead)
 
-When the controller extracts with `inViewportOnly`, the include/exclude filter is **not** the viewport — it is the *perception band*: the real viewport **plus one extra viewport-height of look-ahead below the fold** (`isInPerceptionBand` in `lib/extract.js`). `inViewport` stays the honest "actually on screen" flag; the band is only what governs membership in the brief.
+When the controller extracts with `inViewportOnly`, the include/exclude filter is **not** the viewport — it is the *perception band*: the real viewport **plus one extra viewport-height of look-ahead below the fold** (`isInPerceptionBand` in `lib/snapshot.js`, applied in `lib/extract.js`). `inViewport` stays the honest "actually on screen" flag; the band is only what governs membership in the brief.
 
 The motive is one saved LLM turn. Without look-ahead, a target sitting just past the fold costs a full round-trip: the model can't see it, calls `scroll`, the page is read again, and only then does it act. Pulling one screen of below-fold content into the brief lets the model find that target on the first turn and act immediately.
 
@@ -226,12 +226,11 @@ Measured on three public pages at 1440×900 (OpenAI's o200k tokenizer), against 
 - **`view.maxListingLines`** (default 1000) — cap on listed things (a row of a table counts for what is in it); the listing says how many were cut.
 - A trailing `↓` marks a node that is in the listing but below the current view (see the perception band above); acting on it scrolls there first. `↑` marks one above it, which only a whole-page listing holds.
 - **One line for one thing, decided by structure.** A node whose container (the nearest listed node around it) has exactly its name is left out when it adds nothing (`foldsOf` in `reduce.js`): a box with no role of its own inside a link or button; a control inside a control of the same role with no other address (YouTube's menu: a link holding an element with the role link); and a heading whose whole content is one link or button, which is listed as that link marked `(heading)`. A YouTube result was a heading, holding a link, holding a box, all named by the title: three lines, now one. Two separate elements that merely share a name (a menu drawn twice) are both kept: they are different elements and could do different things.
-- **Long addresses are shortened for reading, never lost.** A query value longer than 24 characters keeps its first 12 and ends in `…`, and so does a path segment longer than 64 (`shownUrl` in `url.js`); every parameter name and the rest stay. Nothing is guessed about which parts matter: the listing remembers the full address behind each shortened one (`listedUrl`), the controller keeps them (`_rememberAddresses`), and `navigate` and `save_file` go to the full address when given the shortened one. A shortened form never stands for two addresses: when it would, more of it is shown, and at worst the whole address. A shortened address no listing showed is refused, not guessed. (The known tracking parameters that `cleanUrl` leaves out are left out of what is shown too, but no longer of where navigate goes.)
+- **Long addresses are shortened for reading, never lost.** A query value longer than 24 characters keeps its first 12 and ends in `…`, and a path segment longer than 64 keeps its first 24 (`shownUrl` in `url.js`); every parameter name and the rest stay. Nothing is guessed about which parts matter: the listing remembers the full address behind each shortened one (`listedUrl`), the controller keeps them (`_rememberAddresses`), and `navigate` and `save_file` go to the full address when given the shortened one. A shortened form never stands for two addresses: when it would, more of it is shown, and at worst the whole address. A shortened address no listing showed is refused, not guessed. (The known tracking parameters that `cleanUrl` leaves out are left out of what is shown too, but no longer of where navigate goes.)
 - **`read_page` with `whole: true`** lists the whole page instead of the band, for a long list or table the model needs all of: one listing instead of scrolling and reading the page in parts. The usual band snapshot is taken too, and the whole listing carries its hash, so whether a later action changed the page is still told by comparing band snapshots.
 
 Bboxes are used internally for reading order, clicking and cropped screenshots, but they are not shown in the listing and are not hashed.
 
-`briefHash` is computed over content only (`computeBriefHash` in `reduce.js`): url, title, and per-node content. Timestamps, stats, `bbox` and the viewport are excluded, so re-reading an unchanged page yields the same hash.
 
 ### Action
 
@@ -411,7 +410,7 @@ What it cannot see: a change a page has scheduled for later with a timer (a clic
 
 ## Executor (the input driver)
 
-`lib/execute.js` is a thin dispatcher. The input mechanics live in one place, `lib/executors/os.js`:
+`lib/execute.js` is a thin dispatcher. The input mechanics live in one place, `lib/executors/os.js`, which holds every action's handler; `lib/executors/page.js` holds what those handlers use that is not input: the browser commands (`navigate`, `back`, the URL check) and the geometry that picks where to click (`clickablePoint`).
 
 | Module | Mechanism | Runs on |
 |---|---|---|
@@ -452,7 +451,7 @@ Perception (extract, screenshots, file discovery and download) and three actions
 - `back` → `Page.navigateToHistoryEntry` (or closing a history-less tab).
 - scrolling a click target into view → `DOM.scrollIntoViewIfNeeded`, inside `clickablePoint`.
 
-None of these dispatch input events. CDP's `Input` domain is not used anywhere in the codebase; a unit test (`no source file sends input over CDP`) keeps it that way.
+None of these dispatch input events. CDP's `Input` domain is not used anywhere in the codebase; a unit test (`no mouse or keyboard input is ever sent over CDP`) keeps it that way by failing on any use of it.
 
 ### Backend interface
 
@@ -538,7 +537,7 @@ Mouse motion is a cubic Bezier from current cursor position to target with a sma
 
 `run(goal, opts)` in `runner/index.js` is the loop; `runner/cli.js` is the `browser-agent` command around it. The runner uses the library only through `openBrowser()`, `browser.tools`, `observe()`, `call()`, `toFront()`, `stepBack()` and `close()`, plus `safeName` for file names, `withoutLocation` for file errors and `cleanUrl` to show an address the way the listing does. Nothing in `lib/` knows it exists.
 
-**The start page.** `runner/ui.js` (`npm start`) is a second way in, beside the command: a web server bound to `127.0.0.1` on a free port, one page (`runner/ui.html`) and six routes (state, run, answer, tell, stop, open folder). `createStartServer()` makes it, with what it reaches outside itself handed in (the runner's `run`, the runs folder, the settings, the Finder), so its test drives the whole of it with a stand-in runner and starts no browser and no model; loading the file reads no `.env`. An address the URL parser refuses is answered with an error like any other request: it used to end the process, and the run in it. It runs one run at a time and the page asks for its state once a second; there is no build step and no dependency. Because anything that can start a run can make a browser act, every request must carry a random token that exists only in the address the server opened, and must be addressed to the server's own local address, so neither another web page nor a name pointed at this computer can reach it. A folder is opened only by its plain name under `runs/`. The page opens in Safari so it is never a tab of the Chrome the model works in, which also means `stepBack()` brings the page forward when a run ends or asks something.
+**The start page.** `runner/ui.js` (`npm start`) is a second way in, beside the command: a web server bound to `127.0.0.1` on a free port, one page (`runner/ui.html`) and eight routes (state, run, answer, tell, stop, open folder, and saving and deleting a job). A job is a goal and its options saved under a name, in `jobs.json` in the working folder, so it can be run again with one click. `createStartServer()` makes it, with what it reaches outside itself handed in (the runner's `run`, the runs folder, the settings, the Finder), so its test drives the whole of it with a stand-in runner and starts no browser and no model; loading the file reads no `.env`. An address the URL parser refuses is answered with an error like any other request: it used to end the process, and the run in it. It runs one run at a time and the page asks for its state once a second; there is no build step and no dependency. Because anything that can start a run can make a browser act, every request must carry a random token that exists only in the address the server opened, and must be addressed to the server's own local address, so neither another web page nor a name pointed at this computer can reach it. A folder is opened only by its plain name under `runs/`. The page opens in Safari so it is never a tab of the Chrome the model works in, which also means `stepBack()` brings the page forward when a run ends or asks something.
 
 **One folder per run.** Every run has a folder (`runs/<date>-<time>-<goal>` unless one is given). `openBrowser({ outputDir })` points downloads and screenshots at it, the four file tools work only in it, and the runner's own `run.log` is there too, out of the model's reach: by its name, and by asking the file system whether a name leads to that same file, because on a Mac `Run.log` and `run.log` are one file (under another spelling the model could rewrite the log, and a `finish line:` it planted there was taken for the runner's own by a run that continued the folder). The folder is the run's whole state: a run given a folder that already holds files tells the model so, which is all "continue" needs.
 
@@ -601,7 +600,7 @@ DEFAULTS (lib/config.js)  <  browser-agent.config.json  <  env vars  <  openBrow
 
 `deepMerge` skips `undefined`, so a partial override never wipes sibling defaults. A section that is not known — a typo, or one left over from the removed agent (`models`, `loop`, `log`, …) — draws a one-line warning rather than being carried along silently, and so does a value of the wrong type (`"waitForChange": "yes"`), which is dropped in favour of the default. The settings that used to time the waiting (`settle`, `page.pollMs` and the like) are no longer read, and say so. The same check runs on `openBrowser({ config })`.
 
-A few settings are environment-only: `BROWSER_AGENT_CHROME_PATH` and the debug switches (`BROWSER_AGENT_DEBUG_COORDS`, `BROWSER_AGENT_DEBUG_NAV`, `BROWSER_AGENT_DEBUG_TABS`).
+A few settings are environment-only: `BROWSER_AGENT_CHROME_PATH` and the debug switches (`BROWSER_AGENT_DEBUG_COORDS`, `BROWSER_AGENT_DEBUG_FRAMES`, `BROWSER_AGENT_DEBUG_TABS`).
 
 | Key | Default | Meaning |
 |---|---|---|

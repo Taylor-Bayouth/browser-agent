@@ -351,7 +351,8 @@ const result = await run('Download ten pictures of cats from …', { model, apiK
 //     tokens: { in, out, cached }, cost }   (cached and cost: as the model's server reported them; cost is null when it did not)
 ```
 
-`run` takes the same settings as the command (`api`, `dir`, `signedIn` (true
+`run` takes the model connection (`model`, `apiKey`, `baseURL`: the command's
+`--model`, `OPENAI_API_KEY` and `--base-url`), the same settings as the command (`api`, `dir`, `signedIn` (true
 unless you pass false), `images`, `autoApprove`, `maxTurns`, `minutes`) and the
 model settings (`temperature`, `effort`, `contextLimit`, `contextShare`): `run`
 does not read the `OPENAI_*` variables itself, and `modelSettings()` turns them
@@ -434,7 +435,10 @@ Things worth knowing:
   `{ type: 'function_call_output', … }` answer.
 
 `toolDefinitions()` returns the tool definitions without opening a browser.
-`connect()` and `extract()` read a page without acting on it.
+`connect()` and `extract()` read a page without acting on it. The same read is a
+command, `browser-agent-extract` (`npm run extract`), which prints the page as
+JSON (`--tree`, `--lean`, `--pretty`, `--in-viewport-only`, `--port`;
+`--launch` only starts the browser-agent Chrome).
 
 ## The tools
 
