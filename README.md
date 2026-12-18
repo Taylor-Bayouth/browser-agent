@@ -142,7 +142,14 @@ Prerequisites:
 git clone https://github.com/Taylor-Bayouth/browser-agent.git
 cd browser-agent
 npm install
+cp .env.example .env   # then fill in OPENAI_MODEL and OPENAI_API_KEY
 ```
+
+You need a model that supports tool (function) calling and a key for it: for
+example `gpt-5` with an OpenAI API key, or a local model through Ollama (see
+`OPENAI_BASE_URL` under [Give it a goal](#give-it-a-goal); no key needed). The
+command asks for whatever `.env` leaves out; the start page (`npm start`) does
+not, so it needs both in `.env`.
 
 Give it a goal:
 
@@ -151,10 +158,12 @@ node runner/cli.js "Go to github.com/trending/javascript and tell me the top \
 three repositories."
 ```
 
-It asks for a model id and an API key, then you see each step as it happens.
-See [Give it a goal](#give-it-a-goal) below.
+You see each step as it happens. See [Give it a goal](#give-it-a-goal) below.
 
-The first run sets the machine up:
+The first run sets the machine up. **It pauses once for a permission:** macOS
+must allow your terminal to use Accessibility. Turn it on in the System Settings
+pane that opens, then press Enter. If macOS has not caught up yet and the run
+stops, just run the same command again.
 
 - builds the `browser-input` helper, the driver every mouse and keyboard
   action goes through, from the source in this checkout. That needs the Xcode
@@ -163,8 +172,7 @@ The first run sets the machine up:
   Apple's signature check says this project signed it and it is the version
   this code expects
 - checks OS input permission: requests Accessibility permission and opens the
-  correct System Settings pane; grant access, then re-run if macOS has not
-  reported it yet
+  correct System Settings pane (the pause described above)
 - launches regular Chrome with an isolated profile at `~/.browser-agent/profile`,
   brings it to the front, and makes its window fill the screen (turn that off
   with `executor.maximizeChromeOnStart: false`)
@@ -201,7 +209,8 @@ goal, and whatever the goal produces is saved as files in a folder for the run:
 node runner/cli.js [options] "<goal>"
 ```
 
-Installed as a package, the same command is `browser-agent`.
+It is not published on npm. To have it as a command named `browser-agent`
+anywhere, run `npm link` (or `npm install -g .`) once in the cloned folder.
 
 Or start it with a page to type into:
 
