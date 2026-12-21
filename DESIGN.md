@@ -607,6 +607,7 @@ A few settings are environment-only: `BROWSER_AGENT_CHROME_PATH` and the debug s
 | Key | Default | Meaning |
 |---|---|---|
 | `chrome.executablePath` | `null` | Explicit Chrome/Chromium path (also `BROWSER_AGENT_CHROME_PATH`). |
+| `chrome.themeColor` | `"#e8710a"` | Tint of the agent's Chrome, so it is plain which window is controlled. Written into the profile's `Default/Preferences` (`browser.theme.user_color2`, with Chrome's "vibrant" variant) by `launch()` before Chrome starts, since Chrome reads its settings only at start; a Chrome already running keeps its look until it is next started. Only the colour: Chrome's own dark setting was ruled out because it also switches web pages to their dark versions (measured: `prefers-color-scheme: dark` becomes true), which would change what the agent reads. `"none"` leaves the theme alone. |
 | `page.inResults` | `true` | Put the fresh listing in the result of every page-changing call. |
 | `page.waitForChange` | `true` | After an action, wait until the page has reacted and come to rest before reading it, on its own signals (*Waiting for the page*). `false` reads it straight away. |
 | `upload.dir` | `null` | The folder `upload_file` may give files from, and no other; `null` leaves uploading off. A protected setting. |

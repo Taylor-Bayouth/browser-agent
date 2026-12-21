@@ -313,6 +313,8 @@ export interface LaunchOptions {
   executablePath?: string;
   /** Chrome user data directory. Default: ~/.browser-agent/profile */
   userDataDir?: string;
+  /** Tint Chrome's window with this colour ("#rrggbb") when it starts, so it is plain which window is controlled. "none" or unset: leave its theme alone. */
+  themeColor?: string;
   /** Launch Chrome in headless mode. Default: false */
   headless?: boolean;
   /** Switch Chrome's sandbox off. Only for an environment where Chrome cannot run with it. */
@@ -504,7 +506,11 @@ export interface PageOptions {
 }
 
 export interface Config {
-  chrome?: { executablePath?: string | null };
+  chrome?: {
+    executablePath?: string | null;
+    /** Tint of the agent's Chrome ("#rrggbb"), applied when it starts. "none" leaves its theme alone. Default: "#e8710a". */
+    themeColor?: string;
+  };
   page?: PageOptions;
   view?: { includeText?: boolean; maxTextChars?: number; dedupeText?: boolean; maxListingLines?: number };
   executor?: ExecutorOptions;

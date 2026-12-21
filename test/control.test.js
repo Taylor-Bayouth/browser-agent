@@ -2077,6 +2077,29 @@ async function launchSuite() {
   const PROFILE = '/tmp/browser-agent-profile';
   const chrome = (port, extra = '') => `Google Chrome --remote-debugging-port=${port} --user-data-dir=${PROFILE}${extra}`;
 
+  await test('the agent Chrome is tinted: the colour goes into the profile before Chrome starts', async () => {
+    const { applyThemeColor, themeColorInt } = require('../lib/launch');
+    assert.strictEqual(themeColorInt('#e8710a'), 0xFFE8710A | 0);
+    assert.strictEqual(themeColorInt('E8710A'), 0xFFE8710A | 0);
+    assert.strictEqual(themeColorInt('orange'), null);
+    const dir = scratchDir();
+    const file = path.join(dir, 'Default', 'Preferences');
+    // A new profile: the settings file is made.
+    assert.strictEqual(applyThemeColor(dir, '#e8710a'), true);
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).browser.theme, { user_color2: 0xFFE8710A | 0, color_variant2: 3 });
+    // An existing one: everything else in it is kept.
+    fs.writeFileSync(file, JSON.stringify({ profile: { name: 'Agent' }, browser: { window_placement: { maximized: true }, theme: { color_scheme2: 0 } } }));
+    assert.strictEqual(applyThemeColor(dir, '#336699'), true);
+    const prefs = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.deepStrictEqual(prefs.profile, { name: 'Agent' });
+    assert.deepStrictEqual(prefs.browser.window_placement, { maximized: true });
+    assert.deepStrictEqual(prefs.browser.theme, { color_scheme2: 0, user_color2: 0xFF336699 | 0, color_variant2: 3 });
+    // "none", nothing, or a word that is not a colour: the file is not touched.
+    const before = fs.readFileSync(file, 'utf8');
+    for (const color of ['none', '', undefined, 'orange']) assert.strictEqual(applyThemeColor(dir, color), false);
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), before);
+  });
+
   await test('remoteDebuggingPortFromCommand parses Chrome command lines', () => {
     const { remoteDebuggingPortFromCommand } = require('../lib/launch');
     assert.strictEqual(remoteDebuggingPortFromCommand('chrome --remote-debugging-port=9223 --user-data-dir=/tmp/p'), 9223);

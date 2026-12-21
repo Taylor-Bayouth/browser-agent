@@ -176,6 +176,10 @@ stops, just run the same command again.
 - launches regular Chrome with an isolated profile at `~/.browser-agent/profile`,
   brings it to the front, and makes its window fill the screen (turn that off
   with `executor.maximizeChromeOnStart: false`)
+- tints that Chrome orange, so it is plain which window the agent controls.
+  Change the colour with `chrome.themeColor` (`"#rrggbb"`, or `"none"` to leave
+  its theme alone). It is applied when that Chrome starts: if it is already
+  open, quit it once and the next run brings it back tinted
 
 The native helper binary is not committed to git; `native/macos/browser-input/bin/`
 is a local build/download output. To build it yourself:
