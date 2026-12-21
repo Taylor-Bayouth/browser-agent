@@ -241,6 +241,7 @@ function makeFakeSession(briefQueue) {
     get extractCount() { return extractCount; },
     // What Chrome reports as its own process: the one input is tied to.
     async browserPid() { return CHROME_PID; },
+    async _browserClient() { return client; },
     // Watching the page (lib/watch.js): a watch notes how much input had gone
     // out when it was armed; settle is handed it and answers at once.
     watches,
@@ -712,7 +713,7 @@ function encodePng(width, height, pixel, { alpha = false, filter = (y) => y % 5 
 
 async function pictureSuite() {
   console.log('\npicture (did what the page shows change?):');
-  const { decodePng, changedShare, CHANGED } = require('../lib/picture');
+  const { decodePng, changedShare, downscale, CHANGED } = require('../lib/picture');
   const page = (x, y) => [(x * 7 + y * 3) & 0xff, (x * y) & 0xff, (200 - x) & 0xff, 255];
 
   await test('a PNG is read back pixel for pixel, RGB and RGBA, through every line filter', () => {
@@ -725,6 +726,7 @@ async function pictureSuite() {
       }
     }
     assert.throws(() => decodePng(Buffer.from('not a png')), /not a PNG/);
+    assert.throws(() => decodePng(encodePng(8, 4, page, { filter: () => 9 })), /unknown filter type \(9\)/);
   });
 
   await test('the share of the picture that changed: a blinking cursor is not a change, a new frame is', () => {
@@ -763,6 +765,47 @@ async function pictureSuite() {
     assert.match(still.summary, /— the page did not change$/);
     assert.strictEqual(still.page.pictureChanged, false);
     await browser.close();
+  });
+
+  await test('the picture is taken whole, with no clip: a scaled clip makes Chrome send the page a pointerleave, which closes a menu that opens on hover', async () => {
+    const { browser, session } = await openTestBrowser([makeBrief]);
+    const asked = [];
+    session.client.Page.captureScreenshot = async (p) => { asked.push(p); return { data: encodePng(960, 438, page).toString('base64') }; };
+    await browser.observe();
+    await browser.call(toolCall('press', { key: 'Space' }));
+    assert.ok(asked.length > 0, 'an ordinary action is looked at');
+    for (const p of asked) assert.strictEqual(p.clip, undefined, 'no clip, so nothing for Chrome to scale');
+    await browser.close();
+  });
+
+  await test('downscale averages the pixels in each new one, keeps the shape, and leaves a narrow picture alone', () => {
+    // 4x2: left half black, right half white; to 2 across, each new pixel is one colour.
+    const rgba = Buffer.alloc(4 * 2 * 4);
+    for (let y = 0; y < 2; y++) for (let x = 0; x < 4; x++) rgba.fill(x < 2 ? 0 : 255, (y * 4 + x) * 4, (y * 4 + x) * 4 + 3), rgba[(y * 4 + x) * 4 + 3] = 255;
+    const small = downscale({ width: 4, height: 2, rgba }, 2);
+    assert.deepStrictEqual([small.width, small.height], [2, 1]);
+    assert.deepStrictEqual([...small.rgba], [0, 0, 0, 255, 255, 255, 255, 255]);
+    // A black/white checkerboard averages to grey.
+    const checker = Buffer.alloc(2 * 2 * 4);
+    for (let i = 0; i < 4; i++) checker.fill(i === 0 || i === 3 ? 0 : 255, i * 4, i * 4 + 3), checker[i * 4 + 3] = 255;
+    assert.deepStrictEqual([...downscale({ width: 2, height: 2, rgba: checker }, 1).rgba], [128, 128, 128, 255]);
+    const narrow = { width: 320, height: 146, rgba: Buffer.alloc(320 * 146 * 4) };
+    assert.strictEqual(downscale(narrow, 480), narrow, 'already narrower than asked: the same picture');
+    // The same window size gives the same picture size every time.
+    const a = downscale({ width: 3456, height: 1814, rgba: Buffer.alloc(3456 * 1814 * 4) }, 480);
+    const b = downscale({ width: 3456, height: 1814, rgba: Buffer.alloc(3456 * 1814 * 4, 7) }, 480);
+    assert.deepStrictEqual([a.width, a.height], [b.width, b.height]);
+    assert.strictEqual(a.width, 480);
+  });
+
+  await test('a text cursor still reads as no change after a full-size picture is shrunk', () => {
+    const w = 1920, h = 876;
+    const big = (x, y) => (((x >> 6) + (y >> 6)) & 1 ? [235, 235, 235, 255] : [250, 250, 250, 255]);
+    const base = downscale(decodePng(encodePng(w, h, big)), 480);
+    const caret = downscale(decodePng(encodePng(w, h, (x, y) => (x === 400 && y >= 200 && y < 218 ? [0, 0, 0, 255] : big(x, y)))), 480);
+    assert.ok(changedShare(base, caret) < CHANGED, 'a caret is under the line');
+    const frame = downscale(decodePng(encodePng(w, h, (x, y) => (x < 960 && y < 438 ? [255 - big(x, y)[0], 0, 0, 255] : big(x, y)))), 480);
+    assert.ok(changedShare(base, frame) > 0.2, 'a quarter of the picture is a change');
   });
 }
 
@@ -2597,6 +2640,11 @@ async function dialogsTabsFilesSuite() {
     assert.match(answered.summary, /answered the dialog: OK/);
     assert.deepStrictEqual(sent(driver, 'key').map(k => k.key), ['return']);
     assert.strictEqual(sent(driver, 'key')[0].pid, CHROME_PID, 'to our browser, as all input');
+    const clicks = sent(driver, 'click');
+    assert.strictEqual(clicks.length, 1, 'one real click first: the keys do not reach a dialog without it');
+    assert.deepStrictEqual([clicks[0].x, clicks[0].y], [500, 400], 'in the middle of the browser window');
+    assert.strictEqual(clicks[0].pid, CHROME_PID);
+    assert.ok(driver.ops.indexOf(clicks[0]) < driver.ops.indexOf(sent(driver, 'key')[0]), 'before the key');
     assert.match(answered.page.text, /First result/, 'the page, read again once the dialog had closed');
     session.openDialog({ type: 'confirm', message: 'Again?' });
     const cancelled = await browser.call(toolCall('answer_dialog', { accept: false }));
