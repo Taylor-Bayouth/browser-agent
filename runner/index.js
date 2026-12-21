@@ -28,6 +28,7 @@ const fs = require('fs');
 const path = require('path');
 const { safeName, withoutLocation } = require('../lib/output');
 const { cleanUrl } = require('../lib/url');
+const { StatusIcon, iconStatus } = require('../lib/status-icon');
 
 const SYSTEM = `You operate a real Chrome browser to reach a goal the user has set, using the tools provided. The user is usually not watching. What they get at the end is your summary and the files in your working folder.
 
@@ -564,6 +565,10 @@ async function completeBeforeDeadline(complete, request, remainingMs, timeLimit)
 //   ask        async (question) → answer, for ask_user. Without it the model is
 //              told nobody is there, and to leave what needs approval undone
 //   images     also show the model the screenshots it takes
+//   statusIcon false to leave out the menu bar icon (on by default): it shows
+//              that the run is going and what it is doing, and its Stop ends
+//              the run like the signal does. Drawn by the input driver; a
+//              driver built before it existed shows none
 //   executor   input settings for the browser the run opens (pauseOnUserInput,
 //              userIdleMs, frontmostTimeoutMs, …: see ExecutorOptions). Not
 //              used when the caller passes its own browser
@@ -598,6 +603,9 @@ async function run(goal, opts = {}) {
   const maxTurns = opts.maxTurns ?? DEFAULTS.maxTurns;
   const minutes = opts.minutes ?? DEFAULTS.minutes;
   const complete = opts.complete || openaiComplete(opts);
+  // Stop from the caller (opts.signal) or from the menu bar icon.
+  const stopper = new AbortController();
+  const signal = opts.signal ? AbortSignal.any([opts.signal, stopper.signal]) : stopper.signal;
 
   const dir = path.resolve(opts.dir || newRunDir(goal));
   fs.mkdirSync(dir, { recursive: true });
@@ -623,7 +631,7 @@ async function run(goal, opts = {}) {
   const remainingMs = () => minutes * 60000 - worked();
   const timeLimit = new Error(`reached the limit of ${plural(minutes, 'minute')}; what was saved so far is in the folder`);
   const checkStop = () => {
-    opts.signal?.throwIfAborted();
+    signal.throwIfAborted();
     if (remainingMs() <= 0) throw timeLimit;
   };
   // What the run used, as the model's server counted it. `cached` is the part
@@ -688,9 +696,25 @@ async function run(goal, opts = {}) {
   if (opts.autoApprove) log('auto-approve: on (no asking before posting, sending or buying)');
   if (finishLine) { mark(`finish line: ${finishLine}`); say(`finish line: ${finishLine}`); }
   let browser = opts.browser;
+  let icon = null;
+  let iconTimer = null;
+  let asking = false;
   try {
     checkStop();
     if (!browser) browser = await require('..').openBrowser({ privateWindow: opts.signedIn === false, outputDir: dir, config: opts.executor ? { executor: opts.executor } : undefined });
+
+    // The menu bar icon: that the run is going, what it is doing, and a Stop.
+    if (opts.statusIcon !== false) {
+      icon = await StatusIcon.open(browser.inputDriverPath, {
+        goal,
+        onStop: () => { log('Stop was chosen in the menu bar'); stopper.abort(); },
+      });
+      if (icon) {
+        const show = () => icon.set(iconStatus({ hold: browser.holdState?.(), asking, turn }));
+        iconTimer = setInterval(show, 500);
+        iconTimer.unref();
+      }
+    }
 
     // Other people and other runs can open tabs in the same signed-in Chrome.
     // Keep only IDs attributed to this run's own calls. A private window is
@@ -958,7 +982,7 @@ async function run(goal, opts = {}) {
       }
       putStatusIn();
 
-      const { message: reply, usage } = await completeBeforeDeadline(complete, { messages, tools, signal: opts.signal }, remainingMs, timeLimit);
+      const { message: reply, usage } = await completeBeforeDeadline(complete, { messages, tools, signal }, remainingMs, timeLimit);
       if (!reply) throw new Error('the model server returned no message');
       tokens.in += usage?.prompt_tokens || 0;
       if (usage?.prompt_tokens) used = usage.prompt_tokens + (usage.completion_tokens || 0);
@@ -1119,7 +1143,8 @@ async function run(goal, opts = {}) {
             // However long the answer takes, it is not the run's working time.
             const asked = now();
             let reply;
-            try { reply = await opts.ask(question); } finally { waited += now() - asked; }
+            asking = true;
+            try { reply = await opts.ask(question); } finally { waited += now() - asked; asking = false; }
             answer = `the user answered: ${reply || '(nothing)'}`;
             checkStop();
             await browser.toFront?.();
@@ -1170,10 +1195,12 @@ async function run(goal, opts = {}) {
       }
     }
   } catch (err) {
-    if (opts.signal?.aborted) return finish('stopped', 'stopped by the user');
+    if (signal.aborted) return finish('stopped', 'stopped by the user');
     if (err === timeLimit || remainingMs() <= 0) return finish('stopped', timeLimit.message);
     return finish('failed', err?.message || String(err));
   } finally {
+    clearInterval(iconTimer);
+    icon?.close();
     if (browser && !opts.browser) await browser.close().catch(() => {});
   }
 }
