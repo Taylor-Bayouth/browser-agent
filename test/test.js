@@ -791,7 +791,13 @@ test('chooseTab: stays put when nothing changed', () => {
         assert.ok([...brief.text, ...brief.elements].some(n => n.name === 'Target page'), 'and read it loaded');
         // Back to the first tab for what follows.
         const browserClient = await session._browserClient();
-        await browserClient.Target.closeTarget({ targetId: session._target.id });
+        const closedId = session._target.id;
+        await browserClient.Target.closeTarget({ targetId: closedId });
+        // closeTarget answers before Chrome drops the tab from its list; following
+        // too early leaves the session on the closed tab.
+        for (let i = 0; i < 50 && (await CDP.List({ port: chromePort })).some(t => t.id === closedId); i++) {
+          await new Promise(r => setTimeout(r, 50));
+        }
         await session.followActiveTab(false);
       });
 
