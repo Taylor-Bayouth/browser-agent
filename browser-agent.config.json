@@ -17,7 +17,7 @@
     "binPath": null,
     "pauseOnUserInput": true,
     "userIdleMs": null,
-    "stepAsideOnUserInput": false,
+    "stepAsideOnUserInput": true,
     "stepAsideResumeSeconds": 10,
     "raiseChromeOnStart": true,
     "maximizeChromeOnStart": true,

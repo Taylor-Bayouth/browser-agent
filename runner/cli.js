@@ -48,12 +48,13 @@ Input (the agent uses the real mouse and keyboard, so it waits for you):
   --frontmost-timeout-ms <n>
                       how long to wait for Chrome to come back to the front
                       before giving up (default 0: wait as long as it takes)
-  --step-aside        when you touch the mouse or keyboard, minimize the
-                      browser and hold the run; it comes back full screen and
-                      carries on once you have stopped
+  --no-step-aside     keep the browser in front while you use the Mac. By
+                      default, when you touch the mouse or keyboard, the
+                      browser is minimized and the run holds; it comes back
+                      full screen and carries on once you have stopped
   --step-aside-seconds <n>
                       how many seconds without input before it comes back
-                      (default 10). Turns --step-aside on
+                      (default 10)
   --no-status-icon    do not show the menu bar icon (by default one shows
                       while the run goes: what it is doing, and a Stop item)
 
@@ -107,7 +108,8 @@ function parseArgs(argv) {
     else if (a === '--no-pause-on-user-input') args.executor.pauseOnUserInput = false;
     else if (a === '--user-idle-ms') args.executor.userIdleMs = ms(i++, a);
     else if (a === '--frontmost-timeout-ms') args.executor.frontmostTimeoutMs = ms(i++, a);
-    else if (a === '--step-aside') args.executor.stepAsideOnUserInput = true;
+    else if (a === '--step-aside') args.executor.stepAsideOnUserInput = true;   // the default; kept so older commands still work
+    else if (a === '--no-step-aside') args.executor.stepAsideOnUserInput = false;
     else if (a === '--no-status-icon') args.statusIcon = false;
     else if (a === '--step-aside-seconds') {
       const n = Number(value(i++, a));
