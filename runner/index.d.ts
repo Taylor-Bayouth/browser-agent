@@ -27,6 +27,8 @@ export interface RunOptions {
   ask?: (question: string) => Promise<string>;
   /** Also show the model the screenshots it takes. */
   images?: boolean;
+  /** Show a menu bar icon while the run goes: what it is doing, and a Stop item. Default true. Needs an input driver built with it. */
+  statusIcon?: boolean;
   /** Input settings for the browser the run opens: whether to pause while you use the mouse or keyboard, and for how long. Ignored when `browser` is given. */
   executor?: ExecutorOptions;
   /** The model is told not to ask before spending, sending, posting or anything that cannot be undone. Default off. */

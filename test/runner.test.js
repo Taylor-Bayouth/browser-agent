@@ -1193,6 +1193,63 @@ const statusOf = (turn) => {
     } finally { pkg.openBrowser = real; }
   });
 
+  await test('the menu bar icon shows what the run does, and its Stop ends the run', async () => {
+    // A stand-in for `browser-input --status`: says it is ready, keeps every
+    // line it is sent, and chooses Stop once it has been told about a hold.
+    const dir = tmp();
+    const seen = path.join(dir, 'seen.jsonl');
+    const bin = path.join(dir, 'status-icon');
+    fs.writeFileSync(bin, `#!${process.execPath}
+const fs = require('fs');
+if (!process.argv.includes('--status')) process.exit(1);
+console.log(JSON.stringify({ status: 'ready' }));
+let buf = '';
+process.stdin.on('data', (c) => {
+  buf += c;
+  let nl;
+  while ((nl = buf.indexOf('\\n')) >= 0) {
+    const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
+    fs.appendFileSync(${JSON.stringify(seen)}, line + '\\n');
+    if (JSON.parse(line).state === 'waiting') console.log(JSON.stringify({ event: 'stop' }));
+  }
+});
+process.stdin.on('end', () => process.exit(0));
+`, { mode: 0o755 });
+    const browser = fakeBrowser();
+    browser.inputDriverPath = bin;
+    let holding = false;
+    browser.holdState = () => (holding ? { reason: 'user-active' } : null);
+    let turns = 0;
+    const result = await run('watch the icon', {
+      dir: tmp(), browser, canary: false, log: () => {},
+      complete: async ({ signal }) => {
+        turns++;
+        if (turns === 1) return { message: { tool_calls: [call('set_finish_line', { line: 'never' })] } };
+        holding = true;   // the person takes the mouse: the icon says so, and Stop comes back
+        await new Promise((resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+          setTimeout(resolve, 5000);
+        });
+        return { message: { tool_calls: [call('read_page', {})] } };
+      },
+    });
+    assert.strictEqual(result.status, 'stopped');
+    assert.strictEqual(result.summary, 'stopped by the user');
+    const lines = fs.readFileSync(seen, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+    assert.deepStrictEqual(lines[0], { goal: 'watch the icon', state: 'working' });
+    assert.ok(lines.some(l => l.state === 'waiting' && /using the mouse or keyboard/.test(l.detail)), 'the hold was shown');
+  });
+
+  await test('the icon is left out with statusIcon: false, and without a driver', async () => {
+    const browser = fakeBrowser();
+    browser.inputDriverPath = '/bin/sh-should-not-be-started';
+    const result = await run('no icon', {
+      dir: tmp(), browser, canary: false, log: () => {}, statusIcon: false,
+      complete: async () => ({ message: { tool_calls: [call('done', { summary: 'ok', success: true })] } }),
+    });
+    assert.notStrictEqual(result.status, 'failed');
+  });
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })();

@@ -257,6 +257,7 @@ computer only, and only the page that `npm start` opened can start a run.
 | | `--user-idle-ms <n>` | How long you must be idle before the agent carries on. Default: your double-click interval. |
 | | `--frontmost-timeout-ms <n>` | How long to wait for the agent's Chrome to come back to the front before giving up. Default 0: wait as long as it takes. |
 | | `--step-aside`, `--step-aside-seconds <n>` | For working on the same Mac while a run goes: as soon as you touch the mouse or keyboard, the browser is minimized and the run holds. Once you have been quiet for the given seconds (default 10), it comes back full screen and carries on. `--step-aside-seconds` turns it on as well. The time it is put away counts toward `--minutes`. |
+| | `--no-status-icon` | Leave out the menu bar icon. By default one shows while a run goes: what it is doing (working, waiting for you, put away with a countdown, asking a question), with a Stop item that ends the run like Ctrl-C. The input driver draws it, so a driver built before it existed shows none until rebuilt (`bash native/macos/browser-input/build.sh`). |
 
 All of these can go in a `.env` file in the folder you run from (see
 `.env.example`). To keep settings for a second server, put them in a file of

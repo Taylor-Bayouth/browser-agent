@@ -32,6 +32,9 @@
 //   { "id": "<corr>", "op": "version" }                      // driver build version
 //   { "id": "<corr>", "op": "keycode", "char": "a", "modifiers": ["cmd"] }   // which key that is (no input)
 //
+// Started with --status, it is instead a menu bar icon for a run: see
+// "Status icon" near the end.
+//
 // The guard. Every op that sends input takes an optional "pid": the process the
 // input is meant for. When it is given, the driver itself checks, immediately
 // before each event goes out, that
@@ -1031,6 +1034,101 @@ func handle(_ cmd: [String: Any]) {
         fail(id, "unknown op: \(op)")
     }
 }
+
+// ─── Status icon (browser-input --status) ───────────────────────────────────
+//
+// A second, separate use of this binary: an icon in the menu bar showing that
+// a run is going and what it is doing, with a Stop item. It sends no input and
+// answers none of the ops above. The input driver itself never runs an app
+// event loop (see "Which app is in front"), and a menu bar icon needs one, so
+// the icon is its own process: the runner starts `browser-input --status`
+// beside the driver.
+//
+// Protocol, one JSON object per line:
+//   out: { "status": "ready" }                                once the icon is up
+//   in:  { "goal": "...", "state": "working" | "asking" | "waiting" | "away",
+//          "detail": "...", "badge": "8s" }                   any of them, any time
+//   out: { "event": "stop" }                                  Stop was chosen
+// The icon goes when standard input closes (the runner ended, or died).
+
+final class StatusIcon: NSObject {
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    let goalItem = NSMenuItem(title: "browser-agent", action: nil, keyEquivalent: "")
+    let stateItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    let stopItem = NSMenuItem(title: "Stop the run", action: nil, keyEquivalent: "")
+    var stopping = false
+
+    override init() {
+        super.init()
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        goalItem.isEnabled = false
+        stateItem.isEnabled = false
+        stopItem.target = self
+        stopItem.action = #selector(stop)
+        menu.addItem(goalItem)
+        menu.addItem(stateItem)
+        menu.addItem(NSMenuItem.separator())
+        menu.addItem(stopItem)
+        item.menu = menu
+        apply(["state": "working"])
+    }
+
+    @objc func stop() {
+        stopping = true
+        stopItem.isEnabled = false
+        stateItem.title = "Stopping after the step in hand…"
+        writeResponse(["event": "stop"])
+    }
+
+    func apply(_ s: [String: Any]) {
+        if let goal = s["goal"] as? String {
+            goalItem.title = goal.count > 70 ? String(goal.prefix(69)) + "…" : goal
+        }
+        guard let state = s["state"] as? String else { return }
+        let symbol: String
+        let said: String
+        switch state {
+        case "asking":  symbol = "questionmark.bubble"; said = "Waiting for your answer"
+        case "waiting": symbol = "hourglass";           said = "Waiting"
+        case "away":    symbol = "pause.circle";        said = "Put away while you use the Mac"
+        default:        symbol = "cursorarrow.rays";    said = "Working"
+        }
+        let detail = (s["detail"] as? String) ?? said
+        if let button = item.button {
+            if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "browser-agent: \(detail)") {
+                image.isTemplate = true
+                button.image = image
+                button.imagePosition = .imageLeading
+                button.title = (s["badge"] as? String).map { " " + $0 } ?? ""
+            } else {
+                button.image = nil
+                button.title = "BA" + ((s["badge"] as? String).map { " " + $0 } ?? "")
+            }
+            button.toolTip = "browser-agent: \(detail)"
+        }
+        if !stopping { stateItem.title = detail }
+    }
+}
+
+func runStatusIcon() -> Never {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)   // no Dock icon, no menu bar of its own
+    let icon = StatusIcon()
+    Thread.detachNewThread {
+        while let line = readLine(strippingNewline: true) {
+            guard let data = line.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+            DispatchQueue.main.async { icon.apply(obj) }
+        }
+        DispatchQueue.main.async { exit(0) }
+    }
+    writeResponse(["status": "ready"])
+    app.run()
+    exit(0)
+}
+
+if CommandLine.arguments.contains("--status") { runStatusIcon() }
 
 // ─── Main loop ───────────────────────────────────────────────────────────────
 

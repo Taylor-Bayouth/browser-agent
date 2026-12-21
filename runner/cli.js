@@ -54,6 +54,8 @@ Input (the agent uses the real mouse and keyboard, so it waits for you):
   --step-aside-seconds <n>
                       how many seconds without input before it comes back
                       (default 10). Turns --step-aside on
+  --no-status-icon    do not show the menu bar icon (by default one shows
+                      while the run goes: what it is doing, and a Stop item)
 
   --help, -h          show this help
 
@@ -72,7 +74,7 @@ function usage(message) {
 }
 
 function parseArgs(argv) {
-  const args = { goal: null, model: null, baseUrl: null, api: null, dir: null, signedIn: true, autoApprove: false, images: false, maxTurns: undefined, minutes: undefined, executor: {} };
+  const args = { goal: null, model: null, baseUrl: null, api: null, dir: null, signedIn: true, autoApprove: false, images: false, statusIcon: true, maxTurns: undefined, minutes: undefined, executor: {} };
   const words = [];
   const value = (i, flag) => {
     if (argv[i + 1] === undefined || argv[i + 1].startsWith('--')) usage(`${flag} requires a value`);
@@ -106,6 +108,7 @@ function parseArgs(argv) {
     else if (a === '--user-idle-ms') args.executor.userIdleMs = ms(i++, a);
     else if (a === '--frontmost-timeout-ms') args.executor.frontmostTimeoutMs = ms(i++, a);
     else if (a === '--step-aside') args.executor.stepAsideOnUserInput = true;
+    else if (a === '--no-status-icon') args.statusIcon = false;
     else if (a === '--step-aside-seconds') {
       const n = Number(value(i++, a));
       if (!Number.isFinite(n) || n < 0) usage(`${a} must be a number of seconds, 0 or more`);
@@ -194,6 +197,7 @@ async function main() {
     signedIn: args.signedIn,
     autoApprove: args.autoApprove,
     images: args.images,
+    statusIcon: args.statusIcon,
     maxTurns: args.maxTurns,
     minutes: args.minutes,
     executor: Object.keys(args.executor).length ? args.executor : undefined,
