@@ -98,7 +98,7 @@ function makeFakeDriver(overrides = {}) {
     ops,
     probes,
     gatePollMs: 100,   // how long the executor waits between checks while held back
-    processAlive: () => true,   // the browser has not quit (see ensureInputSafe)
+    processAlive: () => true,   // the browser has not quit (see waitUntilSafeToSendInput)
     ...(overrides.processAlive ? { processAlive: overrides.processAlive } : {}),
     async init() {},
     async close() {},
@@ -984,11 +984,11 @@ async function screenshotSuite() {
 
 async function osGateSuite() {
   console.log('\nos backend (input gate):');
-  const { ensureInputSafe, pageToScreen, pageOnScreen } = require('../lib/executors/os');
+  const { waitUntilSafeToSendInput, pageToScreen, pageOnScreen } = require('../lib/executors/os');
 
   // Minimal fake of the browser-input helper client: send() answers the gate
   // probes. Deliberately NO `Page` domain — the real helper is a JSON-RPC client
-  // over the native binary, not a CDP client, so ensureInputSafe must never reach
+  // over the native binary, not a CDP client, so waitUntilSafeToSendInput must never reach
   // for `.Page` (foregrounding lives in pageToScreen, which holds the CDP client).
   const fakeClient = (overrides = {}) => ({
     idleGuard: { enabled: false, thresholdMs: 0 },
@@ -1002,7 +1002,7 @@ async function osGateSuite() {
     const client = fakeClient({
       send: async ({ op }) => { calls.push(op); return op === 'frontapp' ? { pid: CHROME_PID } : {}; },
     });
-    const waited = await ensureInputSafe(client, { pid: CHROME_PID });   // must resolve without ever touching client.Page
+    const waited = await waitUntilSafeToSendInput(client, { pid: CHROME_PID });   // must resolve without ever touching client.Page
     assert.ok(calls.includes('frontapp'), 'checked which process is frontmost');
     assert.strictEqual(waited, false, 'did not have to wait');
   });
@@ -1011,7 +1011,7 @@ async function osGateSuite() {
     const client = fakeClient({
       send: async ({ op }) => (op === 'frontapp' ? { pid: 77, bundleId: 'com.apple.Terminal', name: 'Terminal' } : {}),
     });
-    await assert.rejects(() => ensureInputSafe(client, { pid: CHROME_PID, wait: false }), /not the frontmost app \(foreground: Terminal, process 77\)/);
+    await assert.rejects(() => waitUntilSafeToSendInput(client, { pid: CHROME_PID, wait: false }), /not the frontmost app \(foreground: Terminal, process 77\)/);
   });
 
   await test('ANOTHER Chrome in front does not count: the process id decides, not the app name', async () => {
@@ -1020,13 +1020,13 @@ async function osGateSuite() {
       send: async ({ op }) => (op === 'frontapp' ? { pid: 506, bundleId: 'com.google.Chrome', name: 'Google Chrome' } : {}),
     });
     await assert.rejects(
-      () => ensureInputSafe(client, { pid: CHROME_PID, wait: false }),
+      () => waitUntilSafeToSendInput(client, { pid: CHROME_PID, wait: false }),
       (err) => err.fatal === true && /not the frontmost app \(foreground: Google Chrome, process 506\)/.test(err.message)
     );
   });
 
   await test('the gate refuses to run without the browser process id', async () => {
-    await assert.rejects(() => ensureInputSafe(fakeClient(), {}), (err) => err.fatal === true && /which browser process/.test(err.message));
+    await assert.rejects(() => waitUntilSafeToSendInput(fakeClient(), {}), (err) => err.fatal === true && /which browser process/.test(err.message));
   });
 
   await test('it waits while another app is in front, then reports that it waited', async () => {
@@ -1034,7 +1034,7 @@ async function osGateSuite() {
     const client = fakeClient({
       send: async ({ op }) => (op === 'frontapp' ? { pid: ++asks < 3 ? 77 : CHROME_PID, name: 'Finder' } : {}),
     });
-    const waited = await ensureInputSafe(client, { pid: CHROME_PID, pollMs: 100 });
+    const waited = await waitUntilSafeToSendInput(client, { pid: CHROME_PID, pollMs: 100 });
     assert.strictEqual(waited, true);
     assert.strictEqual(asks, 3);
   });
@@ -1049,7 +1049,7 @@ async function osGateSuite() {
         return {};
       },
     });
-    assert.strictEqual(await ensureInputSafe(client, { pid: CHROME_PID, pollMs: 100 }), true);
+    assert.strictEqual(await waitUntilSafeToSendInput(client, { pid: CHROME_PID, pollMs: 100 }), true);
   });
 
   // Foregrounding the followed tab lives in the coordinate mapping: it holds the
@@ -2184,13 +2184,13 @@ async function backSuite() {
     const quiet = process.stderr.write;
     process.stderr.write = () => true;
     try {
-      assert.strictEqual(await osExec.ensureInputSafe(driver, { pid: CHROME_PID, pollMs: 100 }), true, 'it waited');
+      assert.strictEqual(await osExec.waitUntilSafeToSendInput(driver, { pid: CHROME_PID, pollMs: 100 }), true, 'it waited');
     } finally { process.stderr.write = quiet; }
     assert.strictEqual(asks, 3, '300 ms idle is inside an 800 ms double-click interval; 900 ms is past it');
     // A length set in the settings wins over the Mac's.
     asks = 0;
     driver.idleGuard = { enabled: true, thresholdMs: 200 };
-    assert.strictEqual(await osExec.ensureInputSafe(driver, { pid: CHROME_PID, pollMs: 100 }), false, '300 ms is past a 200 ms setting');
+    assert.strictEqual(await osExec.waitUntilSafeToSendInput(driver, { pid: CHROME_PID, pollMs: 100 }), false, '300 ms is past a 200 ms setting');
   });
 
   await test('while the browser is not in front the gate keeps waiting, and ends only when the browser has quit', async () => {
@@ -2203,7 +2203,7 @@ async function backSuite() {
     const quiet = process.stderr.write;
     process.stderr.write = () => true;
     try {
-      await assert.rejects(osExec.ensureInputSafe(driver, { pid: CHROME_PID, pollMs: 100 }), (err) => err.fatal && /has quit/.test(err.message));
+      await assert.rejects(osExec.waitUntilSafeToSendInput(driver, { pid: CHROME_PID, pollMs: 100 }), (err) => err.fatal && /has quit/.test(err.message));
     } finally { process.stderr.write = quiet; }
     assert.strictEqual(fronts, 3, 'it waited while the browser was still running, with no time limit');
   });

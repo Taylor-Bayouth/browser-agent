@@ -1,4 +1,4 @@
-import type { Browser } from '..';
+import type { Browser, ExecutorOptions } from '..';
 
 /** The model's reply to one turn, in Chat Completions shape. */
 export interface Completion {
@@ -27,6 +27,8 @@ export interface RunOptions {
   ask?: (question: string) => Promise<string>;
   /** Also show the model the screenshots it takes. */
   images?: boolean;
+  /** Input settings for the browser the run opens: whether to pause while you use the mouse or keyboard, and for how long. Ignored when `browser` is given. */
+  executor?: ExecutorOptions;
   /** The model is told not to ask before spending, sending, posting or anything that cannot be undone. Default off. */
   autoApprove?: boolean;
   /** What will be true when the goal is finished, if you already know. Without it the model sets it before it starts. */

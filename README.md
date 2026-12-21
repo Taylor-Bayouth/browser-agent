@@ -253,6 +253,9 @@ computer only, and only the page that `npm start` opened can start a run.
 | | `--auto-approve` | Do not ask before spending money, sending or posting in your name, or anything that cannot be undone: the model goes ahead when the goal calls for it and lists each such step in its summary. It still asks you to sign in and to make choices only you can make. On the start page: the Auto-approve box, off by default. |
 | | `--images` | Also show the model the screenshots it takes. Only for a model that can read images. `capture_burst` and `keep_frame` are offered only with it. On the start page this switch, like the signed-in one, is on by default. |
 | | `--max-turns <n>`, `--minutes <n>` | Defaults to 1000 turns and 120 minutes of working time. At the time limit the runner cancels a pending model request and stops starting tool calls. A tool call already underway can finish. Time spent waiting for your answer is excluded. |
+| | `--no-pause-on-user-input` | The agent uses the real mouse and keyboard, so by default it waits while you use them and carries on once you stop. This turns that off. |
+| | `--user-idle-ms <n>` | How long you must be idle before the agent carries on. Default: your double-click interval. |
+| | `--frontmost-timeout-ms <n>` | How long to wait for the agent's Chrome to come back to the front before giving up. Default 0: wait as long as it takes. |
 
 All of these can go in a `.env` file in the folder you run from (see
 `.env.example`). To keep settings for a second server, put them in a file of

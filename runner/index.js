@@ -564,6 +564,9 @@ async function completeBeforeDeadline(complete, request, remainingMs, timeLimit)
 //   ask        async (question) → answer, for ask_user. Without it the model is
 //              told nobody is there, and to leave what needs approval undone
 //   images     also show the model the screenshots it takes
+//   executor   input settings for the browser the run opens (pauseOnUserInput,
+//              userIdleMs, frontmostTimeoutMs, …: see ExecutorOptions). Not
+//              used when the caller passes its own browser
 //   canary     false to leave out the canary secret (on by default): see
 //              canaryLine. A run that trips it stops with tripwire: 'canary'
 //   autoApprove   the model is told not to ask before spending, sending,
@@ -687,7 +690,7 @@ async function run(goal, opts = {}) {
   let browser = opts.browser;
   try {
     checkStop();
-    if (!browser) browser = await require('..').openBrowser({ privateWindow: opts.signedIn === false, outputDir: dir });
+    if (!browser) browser = await require('..').openBrowser({ privateWindow: opts.signedIn === false, outputDir: dir, config: opts.executor ? { executor: opts.executor } : undefined });
 
     // Other people and other runs can open tabs in the same signed-in Chrome.
     // Keep only IDs attributed to this run's own calls. A private window is
