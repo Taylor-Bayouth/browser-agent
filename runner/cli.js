@@ -38,6 +38,17 @@ produces (data, notes, downloads) is saved in a folder for the run.
   --max-turns <n>     stop after this many model turns (default ${DEFAULTS.maxTurns})
   --minutes <n>       stop after this many minutes of work (default ${DEFAULTS.minutes}); the
                       time a question waits for your answer is not counted
+
+Input (the agent uses the real mouse and keyboard, so it waits for you):
+  --no-pause-on-user-input
+                      do not pause while you use the mouse or keyboard (by
+                      default the agent waits until you stop)
+  --user-idle-ms <n>  how long you must be idle before the agent carries on
+                      (default: your double-click interval)
+  --frontmost-timeout-ms <n>
+                      how long to wait for Chrome to come back to the front
+                      before giving up (default 0: wait as long as it takes)
+
   --help, -h          show this help
 
 Put "--" before a goal that starts with a dash.
@@ -55,7 +66,7 @@ function usage(message) {
 }
 
 function parseArgs(argv) {
-  const args = { goal: null, model: null, baseUrl: null, api: null, dir: null, signedIn: true, autoApprove: false, images: false, maxTurns: undefined, minutes: undefined };
+  const args = { goal: null, model: null, baseUrl: null, api: null, dir: null, signedIn: true, autoApprove: false, images: false, maxTurns: undefined, minutes: undefined, executor: {} };
   const words = [];
   const value = (i, flag) => {
     if (argv[i + 1] === undefined || argv[i + 1].startsWith('--')) usage(`${flag} requires a value`);
@@ -64,6 +75,11 @@ function parseArgs(argv) {
   const positive = (i, flag) => {
     const n = Number(value(i, flag));
     if (!(n > 0)) usage(`${flag} must be a number above zero`);
+    return n;
+  };
+  const ms = (i, flag) => {
+    const n = Number(value(i, flag));
+    if (!Number.isFinite(n) || n < 0) usage(`${flag} must be a number of milliseconds, 0 or more`);
     return n;
   };
   for (let i = 0; i < argv.length; i++) {
@@ -80,6 +96,9 @@ function parseArgs(argv) {
     else if (a === '--images') args.images = true;
     else if (a === '--max-turns') args.maxTurns = Math.ceil(positive(i++, a));
     else if (a === '--minutes') args.minutes = positive(i++, a);
+    else if (a === '--no-pause-on-user-input') args.executor.pauseOnUserInput = false;
+    else if (a === '--user-idle-ms') args.executor.userIdleMs = ms(i++, a);
+    else if (a === '--frontmost-timeout-ms') args.executor.frontmostTimeoutMs = ms(i++, a);
     else if (a === '--help' || a === '-h') usage();
     else if (a.startsWith('-')) usage(`unknown option: ${a}`);
     else words.push(a);
@@ -164,6 +183,7 @@ async function main() {
     images: args.images,
     maxTurns: args.maxTurns,
     minutes: args.minutes,
+    executor: Object.keys(args.executor).length ? args.executor : undefined,
     signal: stopper.signal,
     ask: attended ? (question) => ask(`\nThe model asks: ${question}\n> `) : undefined,
   });

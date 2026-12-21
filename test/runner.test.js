@@ -1168,6 +1168,28 @@ const statusOf = (turn) => {
     } finally { server.close(); server.closeAllConnections(); }
   });
 
+  await test('the CLI input flags reach the browser the run opens, and a bad value is refused', async () => {
+    const { spawnSync } = require('child_process');
+    const cli = path.join(__dirname, '..', 'runner', 'cli.js');
+    const help = spawnSync(process.execPath, [cli, '--help'], { encoding: 'utf8' }).stderr;
+    for (const flag of ['--no-pause-on-user-input', '--user-idle-ms', '--frontmost-timeout-ms']) assert.match(help, new RegExp(flag));
+    const bad = spawnSync(process.execPath, [cli, '--user-idle-ms', 'soon', 'goal'], { encoding: 'utf8' });
+    assert.strictEqual(bad.status, 2);
+    assert.match(bad.stderr, /--user-idle-ms must be a number of milliseconds/);
+
+    // run() hands its executor settings to openBrowser as config.
+    const pkg = require('..');
+    const real = pkg.openBrowser;
+    let given;
+    pkg.openBrowser = async (o) => { given = o; throw new Error('no browser in this test'); };
+    try {
+      const executor = { pauseOnUserInput: false, userIdleMs: 250, frontmostTimeoutMs: 5000 };
+      const result = await run('a goal', { dir: tmp(), complete: async () => { throw new Error('unused'); }, executor, log: () => {} });
+      assert.strictEqual(result.status, 'failed');
+      assert.deepStrictEqual(given.config, { executor });
+    } finally { pkg.openBrowser = real; }
+  });
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })();

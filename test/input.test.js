@@ -185,7 +185,7 @@ function watchCdpInput(client) {
 // true once OUR Chrome process is the frontmost app, judged by the executor's
 // own input gate; otherwise the gate's reason (e.g. which app is in front).
 async function chromeFrontmost(probe, pid) {
-  try { await osExec.ensureInputSafe(probe, { pid, wait: false }); return true; }
+  try { await osExec.waitUntilSafeToSendInput(probe, { pid, wait: false }); return true; }
   catch (err) { return err.message; }
 }
 
@@ -492,7 +492,7 @@ const bboxOf = (node) => {
       const zoom = async () => (await session.client.Page.getLayoutMetrics()).cssVisualViewport.zoom;
       const zoomKey = async (key) => {
         if (!oursInFront()) throw new Error('stopped: the browser-agent Chrome is no longer the frontmost app');
-        await osExec.ensureInputSafe(probe, { pid: ourPid });
+        await osExec.waitUntilSafeToSendInput(probe, { pid: ourPid });
         await probe.send({ op: 'key', key, modifiers: ['cmd'], pid: ourPid });
       };
       const before = await zoom();
@@ -762,7 +762,7 @@ const bboxOf = (node) => {
     if (zoomed && ourPid) {
       try {
         await probe.send({ op: 'raise', pid: ourPid });
-        await osExec.ensureInputSafe(probe, { pid: ourPid });
+        await osExec.waitUntilSafeToSendInput(probe, { pid: ourPid });
         await probe.send({ op: 'key', key: '0', modifiers: ['cmd'], pid: ourPid });
       } catch (err) {
         console.error(`  (could not reset the page zoom: ${err.message} — press Cmd+0 in the test Chrome)`);
