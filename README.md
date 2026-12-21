@@ -249,10 +249,10 @@ computer only, and only the page that `npm start` opened can start a run.
 | `OPENAI_CONTEXT_SHARE` | | Optional: the share of the context window a run may use, more than 0 and at most 1. Default `0.5`. |
 | `VIEW_PORT` | | Optional, for `npm start`: also serve a page on this port for watching a run from a phone on the same Wi-Fi (three tabs: Watch, with pictures of the screen while a run is going and its latest steps; Prompt, with the goal, the opening message and the standing instructions the model was given, the canary hidden; Notes, with the finish line and the model's note on every step, newest first. Its one control is an emergency Stop, so it cannot start a run, answer a question or make the browser act). The address, with its key, is printed at start; the key is kept in `~/.browser-agent/view-key`. Plain HTTP, so for a home network only. The Mac's firewall asks once whether `node` may accept incoming connections, and the terminal it is started from needs Screen Recording permission (System Settings › Privacy & Security) or the Watch tab gets no pictures. |
 | | `--out <folder>` | The run's folder. Default: a new one under `runs/`. Name the folder of an earlier run to continue it. |
-| | `--private` | Work in a private window with no sign-ins, cookies or history, removed when the run ends. Without it (the default) the run works in the agent Chrome's ordinary windows, with whatever is signed in there; when such a run succeeds, the tabs it opened are closed (unless the model leaves a page open for you to finish something on: `done` with `leave_open`); tabs that were already open are left alone, and after a run that fails or is stopped all stay. |
+| | `--private` | Work in a private window with no sign-ins, cookies or history, removed when the run ends. By default the runner uses the agent Chrome’s signed-in windows. On success it closes only tabs Chrome and the input driver trace to this run’s clicks or keystrokes. Other tabs stay open. A failed or stopped run, or `done` with `leave_open`, keeps all tabs open. |
 | | `--auto-approve` | Do not ask before spending money, sending or posting in your name, or anything that cannot be undone: the model goes ahead when the goal calls for it and lists each such step in its summary. It still asks you to sign in and to make choices only you can make. On the start page: the Auto-approve box, off by default. |
 | | `--images` | Also show the model the screenshots it takes. Only for a model that can read images. `capture_burst` and `keep_frame` are offered only with it. On the start page this switch, like the signed-in one, is on by default. |
-| | `--max-turns <n>`, `--minutes <n>` | Limits. Default 1000 turns and 120 minutes. The minutes are working time: while a question waits for your answer, the clock does not run. |
+| | `--max-turns <n>`, `--minutes <n>` | Defaults to 1000 turns and 120 minutes of working time. At the time limit the runner cancels a pending model request and stops starting tool calls. A tool call already underway can finish. Time spent waiting for your answer is excluded. |
 
 All of these can go in a `.env` file in the folder you run from (see
 `.env.example`). To keep settings for a second server, put them in a file of
@@ -330,8 +330,8 @@ What the runner adds to the browser's own tools is small on purpose:
   holding what was typed, the rest are not carried out. A step that sends, posts
   or buys is to go in a reply of its own.
 - **`done`**, which ends the run with a summary and whether the goal was met.
-  When a signed-in run succeeds, the tabs it opened are closed, unless the model
-  left a page for you to finish something on (`leave_open`).
+  On success, a signed-in run closes tabs traced to its clicks or keystrokes.
+  The model can keep them open for you with `leave_open`.
 
 It does not plan, reflect, detect loops or write reports. A run ends when the
 model calls `done`, a limit is reached (steps, minutes, or the share of the
@@ -607,6 +607,12 @@ also at 125% zoom, inside a frame, and on a button half cut off by the window's
 edge — and that the driver refuses input meant for an app that is not in front.
 It skips with a reason when the driver, the permission, Chrome, or an awake
 screen is missing.
+
+`tools/` holds a few debugging scripts, not part of the package:
+`debug-overlay.js` draws a box over every element the model is shown,
+`probe-pos.js` prints the mouse position the driver sees,
+`check-dpr.js` prints the screen scale, and `pull-visual-images.mjs <url>`
+lists the images a page reader finds. Each says how to run it at its top.
 
 ## Contributing
 

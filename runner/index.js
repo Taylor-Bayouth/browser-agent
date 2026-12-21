@@ -511,6 +511,34 @@ function argsOf(call) {
   } catch { return null; }
 }
 
+// A model request uses the working time left at the start of this turn.
+// Both OpenAI APIs take the signal. A custom completion may ignore it, so
+// also end our wait on abort and discard any eventual reply.
+async function completeBeforeDeadline(complete, request, remainingMs, timeLimit) {
+  const deadline = new AbortController();
+  const signal = request.signal ? AbortSignal.any([request.signal, deadline.signal]) : deadline.signal;
+  let timer, onAbort;
+  function arm() {
+    const left = remainingMs();
+    if (left <= 0) deadline.abort(timeLimit);
+    // Node timers accept at most a signed 32-bit delay. Recheck the clock
+    // when the timer fires, including for budgets longer than that.
+    else if (Number.isFinite(left)) timer = setTimeout(arm, Math.min(2 ** 31 - 1, Math.ceil(left)));
+  }
+  try {
+    return await new Promise((resolve, reject) => {
+      onAbort = () => reject(signal.reason);
+      signal.addEventListener('abort', onAbort, { once: true });
+      arm();
+      signal.throwIfAborted();
+      Promise.resolve(complete({ ...request, signal })).then(resolve, reject);
+    });
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
 // Work toward `goal` until the model calls done, a limit is reached, or
 // something breaks. Never throws once the run has started: the outcome is in
 // the result's `status`.
@@ -531,8 +559,8 @@ function argsOf(call) {
 //              { message, usage? }, with message in Chat Completions shape
 //   signedIn   work in the agent Chrome's ordinary windows, with whatever is
 //              signed in there: the default. false gives the run a private
-//              window. A signed-in run closes the tabs it opened when it
-//              succeeds, unless done says leave_open
+//              window. On success a signed-in run closes tabs attributed to its
+//              clicks and keystrokes, unless done says leave_open
 //   ask        async (question) → answer, for ask_user. Without it the model is
 //              told nobody is there, and to leave what needs approval undone
 //   images     also show the model the screenshots it takes
@@ -589,6 +617,12 @@ async function run(goal, opts = {}) {
   // passed used to end the run before it could be used.
   let waited = 0;
   const worked = () => now() - started - waited;
+  const remainingMs = () => minutes * 60000 - worked();
+  const timeLimit = new Error(`reached the limit of ${plural(minutes, 'minute')}; what was saved so far is in the folder`);
+  const checkStop = () => {
+    opts.signal?.throwIfAborted();
+    if (remainingMs() <= 0) throw timeLimit;
+  };
   // What the run used, as the model's server counted it. `cached` is the part
   // of `in` the server had in its cache (billed at a fraction of the price);
   // it and `cost` are added up only when the server reports them, and the cost
@@ -652,27 +686,21 @@ async function run(goal, opts = {}) {
   if (finishLine) { mark(`finish line: ${finishLine}`); say(`finish line: ${finishLine}`); }
   let browser = opts.browser;
   try {
+    checkStop();
     if (!browser) browser = await require('..').openBrowser({ privateWindow: opts.signedIn === false, outputDir: dir });
 
-    // A private window goes when the run ends, and its tabs with it. A signed-in
-    // run works among the tabs that are already open, so it tidies up itself:
-    // when it succeeds, the tabs it opened are closed. Tabs that were open
-    // before it are left alone, and after anything but success all stay, to
-    // show where the work stopped.
-    // Signed in unless signedIn is false (the same test as openBrowser's above).
-    const tabsBefore = opts.signedIn !== false && browser.session?.tabs
-      ? new Set((await browser.session.tabs()).map(tab => tab.id))
-      : null;
+    // Other people and other runs can open tabs in the same signed-in Chrome.
+    // Keep only IDs attributed to this run's own calls. A private window is
+    // disposed of by its session.
+    const signedIn = opts.signedIn !== false && !browser.session?.privateWindow;
+    const openedTabs = new Set();
     const closeOpenedTabs = async () => {
-      if (!tabsBefore) return;
-      try {
-        let closed = 0;
-        for (const tab of await browser.session.tabs()) {
-          if (tabsBefore.has(tab.id)) continue;
-          try { await browser.session.closeTab(tab.id); closed++; } catch {}
-        }
-        if (closed) log(`closed ${plural(closed, 'tab')} this run opened`);
-      } catch {}
+      if (!signedIn || !browser.session?.closeTab) return;
+      let closed = 0;
+      for (const id of openedTabs) {
+        try { await browser.session.closeTab(id); closed++; } catch { /* already closed, or the last tab */ }
+      }
+      if (closed) log(`closed ${plural(closed, 'tab')} this run opened`);
     };
 
     // What the status reports, kept as the run goes: the files written in this
@@ -881,14 +909,14 @@ async function run(goal, opts = {}) {
     };
     const hideCanary = (text) => (canary ? String(text).split(canary).join('[the run\'s canary secret, not shown here]') : String(text));
     try { opts.onStart?.({ goal, instructions: SYSTEM, opening: hideCanary(opening) }); } catch { /* not the run's concern */ }
+    checkStop();
     const first = await browser.observe();
     notePage(first, false);
     remember(pages, { role: 'user', content: `${opening}\n\nThe browser currently shows:\n\n${first.text}` }, opening);
 
     for (;;) {
-      if (opts.signal?.aborted) return finish('stopped', 'stopped by the user');
+      checkStop();
       if (turn >= maxTurns) return finish('stopped', `reached the limit of ${plural(maxTurns, 'turn')}; what was saved so far is in the folder`);
-      if (worked() > minutes * 60000) return finish('stopped', `reached the limit of ${plural(minutes, 'minute')}; what was saved so far is in the folder`);
       if (room && used >= room) return finish('stopped', `the conversation reached ${used} tokens, the most this run may use (${Math.round(share * 100)}% of the model's ${opts.contextLimit}); what was saved so far is in the folder, and continuing from it starts a fresh conversation`);
       turn++;
       // The last turn's status comes out before anything is cut back, so that
@@ -927,7 +955,7 @@ async function run(goal, opts = {}) {
       }
       putStatusIn();
 
-      const { message: reply, usage } = await complete({ messages, tools, signal: opts.signal });
+      const { message: reply, usage } = await completeBeforeDeadline(complete, { messages, tools, signal: opts.signal }, remainingMs, timeLimit);
       if (!reply) throw new Error('the model server returned no message');
       tokens.in += usage?.prompt_tokens || 0;
       if (usage?.prompt_tokens) used = usage.prompt_tokens + (usage.completion_tokens || 0);
@@ -939,6 +967,7 @@ async function run(goal, opts = {}) {
       tokens.cached += cached;
       if (spent !== null) cost = (cost ?? 0) + spent;
       log(`\nturn ${turn}${usage ? ` · ${usage.prompt_tokens} in${cached ? ` (${cached} cached)` : ''} / ${usage.completion_tokens} out${spent !== null ? ` · ${dollars(spent)}` : ''}` : ''}`);
+      checkStop();
 
       const calls = reply.tool_calls || [];
       // The model's notes on this turn, for whoever is watching: its scratchpad.
@@ -983,9 +1012,7 @@ async function run(goal, opts = {}) {
       }
 
       for (const call of calls) {
-        // Stop (Ctrl-C, the start page, the phone page) between the steps of
-        // one reply too, not only between replies.
-        if (opts.signal?.aborted) return finish('stopped', 'stopped by the user');
+        checkStop();
         const name = call.function?.name;
         const args = argsOf(call);
         if (failed) {
@@ -1026,7 +1053,9 @@ async function run(goal, opts = {}) {
             }
             rest.text = rest.text.replace(PASSWORD_HOLE, (_, site) => passwords.get(site.toLowerCase()));
           }
+          checkStop();   // looking up a password can take working time too
           const result = hidePasswords(await browser.call(args ? { ...call, function: { ...call.function, arguments: JSON.stringify(rest) } } : call));
+          if (result.ok && result.openedTabId) openedTabs.add(result.openedTabId);
           log(`  ${result.summary}`);
           if (result.page) remember(pages, result.message, result.summary);
           else if (result.ok !== false && PAGE_READS.has(name)) remember(pageReads, result.message, `${result.summary.split('\n')[0]} … (shortened since; read it again to see it)`, { url: here });
@@ -1075,7 +1104,7 @@ async function run(goal, opts = {}) {
         } else if (name === 'done') {
           // A page left for the user to finish something on stays open.
           if (args.success === true && args.leave_open !== true) await closeOpenedTabs();
-          else if (args.leave_open === true) log(tabsBefore ? 'left the tabs this run opened open, for the user' : 'a private window cannot be left open: it is removed when the run ends');
+          else if (args.leave_open === true) log(signedIn ? 'left the tabs this run opened open, for the user' : 'a private window cannot be left open: it is removed when the run ends');
           return finish('done', String(args.summary || '(no summary given)'), args.success === true);
         } else if (name === 'ask_user') {
           const question = clean(args.question || '');
@@ -1083,11 +1112,13 @@ async function run(goal, opts = {}) {
           // the question appears, and bring the browser back once it is answered.
           if (opts.ask) {
             await browser.stepBack?.();
+            checkStop();
             // However long the answer takes, it is not the run's working time.
             const asked = now();
             let reply;
             try { reply = await opts.ask(question); } finally { waited += now() - asked; }
             answer = `the user answered: ${reply || '(nothing)'}`;
+            checkStop();
             await browser.toFront?.();
           } else {
             answer = 'Nobody is here to answer. Leave undone whatever needs the user\'s say, and tell them in done what is waiting for them.';
@@ -1137,6 +1168,7 @@ async function run(goal, opts = {}) {
     }
   } catch (err) {
     if (opts.signal?.aborted) return finish('stopped', 'stopped by the user');
+    if (err === timeLimit || remainingMs() <= 0) return finish('stopped', timeLimit.message);
     return finish('failed', err?.message || String(err));
   } finally {
     if (browser && !opts.browser) await browser.close().catch(() => {});

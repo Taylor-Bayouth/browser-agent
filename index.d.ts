@@ -610,6 +610,8 @@ export interface ToolResult<Answer extends ToolAnswer = ToolAnswer> {
   message: Answer;
   /** The fresh observation, when one was taken. */
   page: PageView | null;
+  /** The Chrome tab ID when the action's input can be traced to one newly opened tab. */
+  openedTabId?: string;
   /** Set by take_screenshot. */
   image?: { path: string; mimeType: string; base64: string };
   /** Set by type when the field does not hold what was typed (autocorrect, a format the field imposes): the step worked, but not as asked. */

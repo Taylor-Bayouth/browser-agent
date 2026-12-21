@@ -279,6 +279,16 @@ test('chooseTab: stays put when nothing changed', () => {
   assert.strictEqual(chooseTab({ pages, currentId: 'A', openerId: null, knownIds: new Set(['A']) }), null);
 });
 
+test('extract --launch prints a follow-up command using the port Chrome actually chose', () => {
+  const { execFileSync } = require('child_process');
+  const output = execFileSync(process.execPath, ['-e', `
+    require('./index').launch = async () => 9333;
+    process.argv = ['node', 'cli.js', '--launch', '--port', '9332'];
+    require('./cli');
+  `], { cwd: path.resolve(__dirname, '..'), encoding: 'utf8' });
+  assert.match(output, /browser-agent-extract --tree --port 9333\s*$/);
+});
+
 // ─── Integration tests (a real Chrome, hidden) ───────────────────────────────
 
 (async () => {
@@ -783,11 +793,14 @@ test('chooseTab: stays put when nothing changed', () => {
       await testAsync('waiting: a tab a click opens is followed and waited for until it has loaded', async () => {
         await open('/newtab');
         const first = session._target.id;
+        const link = await session.watchTabOpen(waitOrigin + '/target?d=' + DELAY);
+        link.dispatched();
         const outcome = await act();
         assert.ok(['quiet', 'gone'].includes(outcome.reason), outcome.reason);
         const { readPage } = require('../lib/observe');
         const { brief } = await readPage(session, {}, null);
         assert.notStrictEqual(session._target.id, first, 'the session moved to the new tab');
+        assert.strictEqual(await link.openedTab(), session._target.id, 'Chrome identified the new tab opened by the link');
         assert.ok([...brief.text, ...brief.elements].some(n => n.name === 'Target page'), 'and read it loaded');
         // Back to the first tab for what follows.
         const browserClient = await session._browserClient();

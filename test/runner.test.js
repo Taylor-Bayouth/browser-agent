@@ -280,28 +280,79 @@ const statusOf = (turn) => {
     assert.strictEqual(late.result.status, 'stopped');
     assert.match(late.result.summary, /reached the limit of 5 minutes/);
     assert.strictEqual(late.result.turns, 2);
+    assert.strictEqual(late.browser.calls.length, 1, 'only the reply received before the deadline could act');
+  });
+
+  await test('at the deadline, later steps in the same reply cannot write a file or finish the run', async () => {
+    let clock = 0;
+    const browser = fakeBrowser();
+    const works = browser.call.bind(browser);
+    browser.call = async c => { const answer = await works(c); clock = 60000; return answer; };
+    const { result } = await go([[
+      call('click', { ref: '@e1' }), call('write_file', { name: 'late.txt', text: 'late' }), done(),
+    ]], { browser, minutes: 1, now: () => clock });
+    assert.strictEqual(result.status, 'stopped');
+    assert.match(result.summary, /limit of 1 minute/);
+    assert.deepStrictEqual(result.files, []);
+  });
+
+  await test('the deadline aborts an outstanding model request even if the provider ignores its signal', async () => {
+    let clock = 0, signal;
+    const late = Promise.withResolvers();
+    const reply = { message: { tool_calls: [call('click', { ref: '@e1' }), done()] } };
+    // Release the fake provider even if a regression leaves the runner waiting.
+    const fallback = setTimeout(() => late.resolve(reply), 2000);
+    try {
+      const { result, browser } = await go([], {
+        minutes: 50 / 60000, now: () => clock,
+        complete(request) { signal = request.signal; clock = 50; return late.promise; },
+      });
+      assert.strictEqual(signal.aborted, true);
+      assert.strictEqual(result.status, 'stopped');
+      assert.match(result.summary, /reached the limit/);
+      late.resolve(reply);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepStrictEqual(browser.calls, []);
+    } finally { clearTimeout(fallback); late.resolve(reply); }
+  });
+
+  await test('a user stop aborts the model request and keeps its own stop reason', async () => {
+    const stopper = new AbortController();
+    let modelSignal;
+    const { result } = await go([], {
+      signal: stopper.signal,
+      complete({ signal }) { modelSignal = signal; stopper.abort(); return { message: { tool_calls: [done()] } }; },
+    });
+    assert.strictEqual(modelSignal.aborted, true);
+    assert.deepStrictEqual([result.status, result.summary], ['stopped', 'stopped by the user']);
   });
 
   await test('a signed-in run that succeeds closes the tabs it opened, and only those', async () => {
     const withTabs = () => {
       const browser = fakeBrowser();
-      const open = ['mine', 'opened-1', 'opened-2'];
-      let asked = 0;
+      const open = ['already-open'];
       browser.shut = [];
       browser.session = {
-        // Before the run only "mine" is open; the run opens the other two.
-        async tabs() { return (asked++ ? open : ['mine']).map(id => ({ id })); },
+        async tabs() { return open.map(id => ({ id })); },
         async closeTab(id) { browser.shut.push(id); },
+      };
+      const works = browser.call.bind(browser);
+      browser.call = async c => {
+        const answer = await works(c);
+        const id = 'opened-' + browser.calls.length;
+        open.push(id, 'opened-by-person-' + browser.calls.length);
+        return { ...answer, openedTabId: id };
       };
       return browser;
     };
-    const ok = await go([[done()]], { browser: withTabs(), signedIn: true });
+    const clicks = () => [call('click', { ref: '@e1' }), call('click', { ref: '@e2' })];
+    const ok = await go([clicks(), [done()]], { browser: withTabs(), signedIn: true });
     assert.deepStrictEqual(ok.browser.shut, ['opened-1', 'opened-2']);
-    const notMet = await go([[done('could not', false)]], { browser: withTabs(), signedIn: true });
+    const notMet = await go([clicks(), [done('could not', false)]], { browser: withTabs(), signedIn: true });
     assert.deepStrictEqual(notMet.browser.shut, [], 'the goal was not met: the tabs stay, to show where it stopped');
-    const byDefault = await go([[done()]], { browser: withTabs() });
+    const byDefault = await go([clicks(), [done()]], { browser: withTabs() });
     assert.deepStrictEqual(byDefault.browser.shut, ['opened-1', 'opened-2'], 'signed in is the default');
-    const priv = await go([[done()]], { browser: withTabs(), signedIn: false });
+    const priv = await go([clicks(), [done()]], { browser: withTabs(), signedIn: false });
     assert.deepStrictEqual(priv.browser.shut, [], 'a private window is removed whole; nothing is closed tab by tab');
   });
 
@@ -537,7 +588,7 @@ const statusOf = (turn) => {
     const closed = [];
     browser.session = { tabs: async () => tabs.map(id => ({ id })), closeTab: async (id) => { closed.push(id); tabs = tabs.filter(t => t !== id); } };
     const works = browser.call.bind(browser);
-    browser.call = async (c) => { tabs.push('password-page'); return works(c); };
+    browser.call = async (c) => { tabs.push('password-page'); return { ...await works(c), openedTabId: 'password-page' }; };
     await go([[call('click', { memo: 'm', ref: '@e1' })], [call('done', { success: true, summary: 'Set your password on the page I left open.', leave_open: true })]], { browser, signedIn: true });
     assert.deepStrictEqual(closed, [], 'the page for the user is still there');
   });
