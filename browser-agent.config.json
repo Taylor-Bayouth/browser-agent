@@ -1,6 +1,7 @@
 {
   "chrome": {
-    "executablePath": null
+    "executablePath": null,
+    "themeColor": "#e8710a"
   },
   "page": {
     "inResults": true,
