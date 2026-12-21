@@ -457,6 +457,15 @@ export interface ExecutorOptions {
    * the Mac's double-click interval, the person's own setting.
    */
   userIdleMs?: number | null;
+  /**
+   * When the person touches the mouse or keyboard, minimize the browser and
+   * hold every call and input; once they have been quiet for
+   * `stepAsideResumeSeconds`, restore it full screen, bring it to the front and
+   * carry on. Default: false.
+   */
+  stepAsideOnUserInput?: boolean;
+  /** Seconds without input before a browser put away comes back. Default: 10. */
+  stepAsideResumeSeconds?: number;
   /** Foreground the agent Chrome at start. Default: true. */
   raiseChromeOnStart?: boolean;
   /**

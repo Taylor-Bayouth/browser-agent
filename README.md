@@ -256,6 +256,7 @@ computer only, and only the page that `npm start` opened can start a run.
 | | `--no-pause-on-user-input` | The agent uses the real mouse and keyboard, so by default it waits while you use them and carries on once you stop. This turns that off. |
 | | `--user-idle-ms <n>` | How long you must be idle before the agent carries on. Default: your double-click interval. |
 | | `--frontmost-timeout-ms <n>` | How long to wait for the agent's Chrome to come back to the front before giving up. Default 0: wait as long as it takes. |
+| | `--step-aside`, `--step-aside-seconds <n>` | For working on the same Mac while a run goes: as soon as you touch the mouse or keyboard, the browser is minimized and the run holds. Once you have been quiet for the given seconds (default 10), it comes back full screen and carries on. `--step-aside-seconds` turns it on as well. The time it is put away counts toward `--minutes`. |
 
 All of these can go in a `.env` file in the folder you run from (see
 `.env.example`). To keep settings for a second server, put them in a file of

@@ -1172,7 +1172,10 @@ const statusOf = (turn) => {
     const { spawnSync } = require('child_process');
     const cli = path.join(__dirname, '..', 'runner', 'cli.js');
     const help = spawnSync(process.execPath, [cli, '--help'], { encoding: 'utf8' }).stderr;
-    for (const flag of ['--no-pause-on-user-input', '--user-idle-ms', '--frontmost-timeout-ms']) assert.match(help, new RegExp(flag));
+    for (const flag of ['--no-pause-on-user-input', '--user-idle-ms', '--frontmost-timeout-ms', '--step-aside', '--step-aside-seconds']) assert.match(help, new RegExp(flag));
+    const badSeconds = spawnSync(process.execPath, [cli, '--step-aside-seconds', '-1', 'goal'], { encoding: 'utf8' });
+    assert.strictEqual(badSeconds.status, 2);
+    assert.match(badSeconds.stderr, /--step-aside-seconds must be a number of seconds/);
     const bad = spawnSync(process.execPath, [cli, '--user-idle-ms', 'soon', 'goal'], { encoding: 'utf8' });
     assert.strictEqual(bad.status, 2);
     assert.match(bad.stderr, /--user-idle-ms must be a number of milliseconds/);
