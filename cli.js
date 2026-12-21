@@ -43,7 +43,7 @@ async function main() {
   if (opts._launchOnly) {
     const port = await launch(opts);
     console.log(`Chrome ready on port ${port}.`);
-    console.log('Navigate to any page, then run: browser-agent-extract --tree');
+    console.log(`Navigate to any page, then run: browser-agent-extract --tree --port ${port}`);
     return;
   }
 

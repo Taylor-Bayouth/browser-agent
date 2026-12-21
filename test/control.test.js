@@ -3706,6 +3706,30 @@ async function browserSuite() {
     await browser.close();
   });
 
+  await test('a link click reports the confirmed tab to the host only while the mouse stayed idle', async () => {
+    const url = 'https://example.test/child';
+    const link = () => makeBrief({ elements: [{ ref: '@e1', role: 'link', url, name: 'Child', bbox: [10, 10, 50, 20] }] });
+    for (const personClicked of [false, true]) {
+      let watching = false;
+      nextDriver({
+        click: () => assert.ok(watching, 'the watcher was armed before the click'),
+        idle: () => ({ userIdleMs: 5000, doubleClickMs: 500, userActive: personClicked }),
+      });
+      const { browser, session } = await openTestBrowser([link, resultsBrief]);
+      try {
+        session.watchTabOpen = async address => {
+          assert.strictEqual(address, url);
+          return { dispatched: () => { watching = true; }, openedTab: async () => 'child-id' };
+        };
+        await browser.observe();
+        const result = await browser.call(toolCall('click', { ref: '@e1' }));
+        assert.strictEqual(result.ok, true, result.content);
+        assert.strictEqual(result.openedTabId, personClicked ? undefined : 'child-id');
+        assert.doesNotMatch(result.message.content, /child-id/);
+      } finally { await browser.close(); }
+    }
+  });
+
   await test('the result of a page-changing call carries the fresh page listing', async () => {
     const { browser } = await openTestBrowser([makeBrief, resultsBrief]);
     await browser.observe();
@@ -5353,6 +5377,9 @@ async function connectSuite() {
         },
         DOM: { setFileInputFiles: async (p) => { (world.filesSet = world.filesSet || []).push({ ...p, id }); } },
         Target: {
+          setDiscoverTargets: async () => {
+            for (const t of world.tabs) world.emit('browser', 'Target.targetCreated', { targetInfo: info(t) });
+          },
           getTargets: async () => ({ targetInfos: (world.targetOrder || world.tabs.map(t => t.id)).map(tid => world.tabs.find(t => t.id === tid)).filter(Boolean).map(info) }),
           getTargetInfo: async ({ targetId }) => { guard(); return { targetInfo: info(world.tabs.find(t => t.id === targetId)) }; },
           closeTarget: async ({ targetId }) => { (world.closed = world.closed || []).push(targetId); world.tabs = world.tabs.filter(t => t.id !== targetId); },
@@ -5370,7 +5397,7 @@ async function connectSuite() {
         },
         SystemInfo: { getProcessInfo: async () => { world.pidAsks = (world.pidAsks || 0) + 1; return { processInfo: [{ type: 'GPU', id: 9 }, { type: 'browser', id: 4242 }] }; } },
       };
-      if (!isBrowser) (world.clients = world.clients || {})[id] = listeners;
+      (world.clients = world.clients || {})[id] = listeners;
       return client;
     };
     // What a tab's page announces: an event on the latest connection to it.
@@ -5460,6 +5487,47 @@ async function connectSuite() {
     await withBrowser({ tabs: [{ id: 'C' }, { id: 'B' }, { id: 'A' }] }, async ({ connect }) => {
       const session = await connect({ port: 9222 });
       assert.strictEqual((await session.extract()).readFrom, 'C');
+    });
+  });
+
+  await test('tab cleanup needs one matching link gesture and one new child of the clicked tab', async () => {
+    const url = 'https://example.test/child';
+    await withBrowser({ tabs: [{ id: 'A' }, { id: 'old-child', openerId: 'A', url }] }, async ({ connect }, world) => {
+      const session = await connect({});
+      const watch = await session.watchTabOpen(url);
+      const opened = (address = url, userGesture = true) => world.emit('A', 'Page.windowOpen', { url: address, userGesture });
+      const created = (id, openerId) => {
+        world.tabs.push({ id, openerId, url });
+        world.emit('browser', 'Target.targetCreated', { targetInfo: { type: 'page', targetId: id, openerId } });
+      };
+      opened();   // a person opened a link before the input gate let the agent through
+      watch.dispatched();
+      created('manual');
+      created('other-child', 'manual');
+      assert.strictEqual(await watch.openedTab(), null);
+      opened();
+      assert.strictEqual(await watch.openedTab(), null, 'a pre-existing child or a tab with the same URL is insufficient');
+      created('child', 'A');
+      assert.strictEqual(await watch.openedTab(), 'child');
+      world.tabs.at(-1).url += '/redirected';
+      assert.strictEqual(await watch.openedTab(), null);
+      world.tabs.at(-1).url = url;
+      created('second', 'A');
+      assert.strictEqual(await watch.openedTab(), null, 'two new children are ambiguous');
+      watch.dispatched();
+      created('third', 'A');
+      opened();
+      opened();
+      assert.strictEqual(await watch.openedTab(), null, 'two gestures are ambiguous');
+      watch.dispatched();
+      created('fourth', 'A');
+      opened(url, false);
+      assert.strictEqual(await watch.openedTab(), null);
+      watch.dispatched();
+      created('fifth', 'A');
+      opened('https://example.test/different-link');
+      assert.strictEqual(await watch.openedTab(), null);
+      await session.close();
     });
   });
 
