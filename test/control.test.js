@@ -4142,6 +4142,15 @@ async function browserSuite() {
     await browser.close();
   });
 
+  await test('step aside is on by default, and off when the settings say so', async () => {
+    const on = await openTestBrowser([makeBrief]);
+    assert.ok(on.browser._exec.backend.stepAside, 'watching for the person by default');
+    await on.browser.close();
+    const off = await openTestBrowser([makeBrief], { config: { executor: { stepAsideOnUserInput: false } } });
+    assert.strictEqual(off.browser._exec.backend.stepAside, null);
+    await off.browser.close();
+  });
+
   await test('step aside: a call waits while the browser is put away, and the window is minimized and restored', async () => {
     let quiet = 60000;
     nextDriver({ idle: () => ({ userIdleMs: quiet, doubleClickMs: 500 }) });

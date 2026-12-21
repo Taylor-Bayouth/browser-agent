@@ -461,7 +461,7 @@ export interface ExecutorOptions {
    * When the person touches the mouse or keyboard, minimize the browser and
    * hold every call and input; once they have been quiet for
    * `stepAsideResumeSeconds`, restore it full screen, bring it to the front and
-   * carry on. Default: false.
+   * carry on. Default: true.
    */
   stepAsideOnUserInput?: boolean;
   /** Seconds without input before a browser put away comes back. Default: 10. */
