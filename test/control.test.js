@@ -1052,6 +1052,95 @@ async function osGateSuite() {
     assert.strictEqual(await waitUntilSafeToSendInput(client, { pid: CHROME_PID, pollMs: 100 }), true);
   });
 
+  // Stepping aside (lib/step-aside.js): the person's input puts the browser
+  // away, and it comes back once they have been quiet long enough.
+  const { StepAside } = require('../lib/step-aside');
+  const stepAsideWith = (quiet, over = {}) => {
+    const events = [];
+    const aside = new StepAside({
+      idle: async () => ({ userIdleMs: quiet() }),
+      hide: async () => { events.push('hide'); },
+      restore: async ({ toFront }) => { events.push(toFront ? 'restore+front' : 'restore'); },
+      resumeAfterMs: 3000,
+      ...over,
+    });
+    return { aside, events };
+  };
+
+  await test('step aside: input from the person puts the browser away, and quiet brings it back', async () => {
+    let quiet = 60000;   // nobody has touched the Mac for a minute
+    const { aside, events } = stepAsideWith(() => quiet);
+    await aside.poll();
+    assert.strictEqual(aside.away, false, 'input from long ago (before the run) does not count');
+    quiet = 100;
+    await aside.poll();
+    assert.strictEqual(aside.away, true);
+    assert.deepStrictEqual(events, ['hide']);
+    let released = false;
+    const waiting = aside.whileAway().then(w => { released = w; });
+    quiet = 2000;
+    await aside.poll();
+    assert.strictEqual(aside.away, true, 'not quiet for long enough yet');
+    quiet = 3000;
+    await aside.poll();
+    await waiting;
+    assert.strictEqual(aside.away, false);
+    assert.strictEqual(released, true, 'what waited was let go, and told it waited');
+    assert.deepStrictEqual(events, ['hide', 'restore+front']);
+    assert.strictEqual(await aside.whileAway(), false, 'nothing waits once it is back');
+  });
+
+  await test('step aside: stopping lets waiters go and restores the window without raising it', async () => {
+    const { aside, events } = stepAsideWith(() => 0);
+    await aside.poll();
+    const waiting = aside.whileAway();
+    await aside.stop();
+    assert.strictEqual(await waiting, true);
+    assert.strictEqual(aside.away, false);
+    assert.deepStrictEqual(events, ['hide', 'restore']);
+    await aside.poll();
+    assert.deepStrictEqual(events, ['hide', 'restore'], 'a stopped watcher checks nothing');
+  });
+
+  await test('step aside: the input gate waits while the browser is away, and sees the input itself', async () => {
+    let quiet = 100;
+    const { aside, events } = stepAsideWith(() => quiet);
+    const client = fakeClient({
+      stepAside: aside,
+      idleGuard: { enabled: true, thresholdMs: 500 },
+      send: async ({ op }) => (op === 'frontapp' ? { pid: CHROME_PID } : op === 'idle' ? { userIdleMs: quiet } : {}),
+    });
+    await assert.rejects(() => (async () => { await aside.poll(); return waitUntilSafeToSendInput(client, { pid: CHROME_PID, wait: false }); })(),
+      /put away while you use the Mac/);
+    let done = false;
+    const gate = waitUntilSafeToSendInput(client, { pid: CHROME_PID, pollMs: 100 }).then(w => { done = w; });
+    await new Promise(r => setTimeout(r, 150));
+    assert.strictEqual(done, false, 'no input while the browser is away');
+    quiet = 5000;
+    await aside.poll();
+    await gate;
+    assert.strictEqual(done, true);
+    assert.deepStrictEqual(events, ['hide', 'restore+front']);
+  });
+
+  await test('step aside: the gate puts the browser away at once on input it notices first', async () => {
+    let quiet = 60000;
+    const { aside, events } = stepAsideWith(() => quiet);
+    const client = fakeClient({
+      stepAside: aside,
+      idleGuard: { enabled: true, thresholdMs: 500 },
+      send: async ({ op }) => (op === 'frontapp' ? { pid: CHROME_PID } : op === 'idle' ? { userIdleMs: quiet } : {}),
+    });
+    quiet = 50;   // the person moves the mouse; the watcher has not looked yet
+    const gate = waitUntilSafeToSendInput(client, { pid: CHROME_PID, pollMs: 100 });
+    await new Promise(r => setTimeout(r, 50));
+    assert.strictEqual(aside.away, true, 'the gate asked the watcher to look');
+    quiet = 4000;
+    await aside.poll();
+    assert.strictEqual(await gate, true);
+    assert.deepStrictEqual(events, ['hide', 'restore+front']);
+  });
+
   // Foregrounding the followed tab lives in the coordinate mapping: it holds the
   // CDP client (session.client, with a real Page domain), so this is where the
   // pinned target's window is actually raised before input lands.
@@ -4050,6 +4139,31 @@ async function browserSuite() {
     await browser.observe();
     await assert.rejects(() => browser.call(toolCall('click', { ref: '@e1' })), /has not been frontmost/);
     assert.strictEqual(driver.ops.length, 0);
+    await browser.close();
+  });
+
+  await test('step aside: a call waits while the browser is put away, and the window is minimized and restored', async () => {
+    let quiet = 60000;
+    nextDriver({ idle: () => ({ userIdleMs: quiet, doubleClickMs: 500 }) });
+    const { browser, session, driver } = await openTestBrowser([makeBrief], { pageInResults: false, config: { executor: { stepAsideOnUserInput: true, stepAsideResumeSeconds: 0.3 } } });
+    const windows = [];
+    session.minimizeWindow = async () => { windows.push('minimized'); return true; };
+    session.restoreWindow = async () => { windows.push('restored'); return true; };
+    await browser.observe();
+    quiet = 50;   // the person touches the mouse
+    const aside = browser._exec.backend.stepAside;
+    await aside.poll();
+    assert.strictEqual(aside.away, true);
+    let clicked = false;
+    const call = browser.call(toolCall('click', { ref: '@e1' })).then(r => { clicked = r.ok; });
+    await new Promise(r => setTimeout(r, 150));
+    assert.strictEqual(clicked, false, 'the call waits');
+    assert.ok(!driver.ops.some(op => op.op === 'click'), 'no input went out while away');
+    quiet = 1000;   // quiet for longer than 0.3 s
+    await call;
+    assert.strictEqual(clicked, true);
+    assert.deepStrictEqual(windows, ['minimized', 'restored']);
+    assert.ok(driver.probes.some(op => op.op === 'raise') || driver.ops.some(op => op.op === 'raise'), 'the browser was brought back to the front');
     await browser.close();
   });
 
