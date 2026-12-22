@@ -8,8 +8,10 @@ export interface Completion {
 }
 
 export interface RunOptions {
-  /** The run's folder. Default: a new one under runs/. A folder an earlier run used continues that run. */
+  /** The run's folder. Default: a new one in runsDir, named like "2026-12-21 14.30 Book a table". A folder an earlier run used continues that run. */
   dir?: string;
+  /** Where new run folders go. Default: BROWSER_AGENT_RUNS_DIR, or runs/ in the working folder. */
+  runsDir?: string;
   /** For the default model connection (OpenAI's client; needs the optional `openai` package). */
   model?: string;
   apiKey?: string;
@@ -59,6 +61,8 @@ export interface RunOptions {
   onStep?: (step: { turn: number; finishLine: string | null; said: string | null; steps: Array<{ tool: string; memo: string | null; what: string | null }> }) => void;
   /** Where passwords made with new_password are kept. Default: the macOS keychain. */
   keychain?: { save(site: string, account: string, password: string): Promise<void>; find(site: string): Promise<string | null> };
+  /** Once, when the run has opened its browser: for a host that shows why input is being held (holdState()) or brings the window back to the front (toFront()). Not called for a browser passed in as `browser`. */
+  onBrowser?: (browser: Browser) => void;
   /** A controller that is already open. The caller closes it. */
   browser?: Browser;
 }
@@ -91,3 +95,28 @@ export const SYSTEM: string;
 export const DEFAULTS: { maxTurns: number; minutes: number; contextShare: number };
 /** The model settings kept in the environment (OPENAI_TEMPERATURE, OPENAI_REASONING_EFFORT, OPENAI_CONTEXT_LIMIT, OPENAI_CONTEXT_SHARE), as run() options. */
 export function modelSettings(env?: Record<string, string | undefined>): { temperature?: number; effort?: string; contextLimit?: number; contextShare?: number };
+
+/** What a run folder's log says about the run that last used it. */
+export interface EarlierRun {
+  goal: string;
+  /** When it started, as an ISO time; null when the log does not say. */
+  started: string | null;
+  /** null for a run that never ended: it is still going, or the program was ended. */
+  status: 'done' | 'stopped' | 'failed' | null;
+  /** Whether the goal was met; null for a run that never ended, and for a log from before the outcome line existed. */
+  success: boolean | null;
+  tripwire: 'canary' | null;
+  summary: string;
+  finishLine: string | null;
+  turns: number | null;
+  tokens: { in: number; out: number } | null;
+  cost: number | null;
+  /** The files in the folder now, without the runner's log. */
+  files: string[];
+}
+/** Read a run folder: what its log says of the run, from the lines only the runner writes. null when the folder has no log. */
+export function readRun(dir: string): EarlierRun | null;
+/** The folder new run folders go in: BROWSER_AGENT_RUNS_DIR (a leading ~ is the home folder), or runs/ in the working folder. */
+export function runsFolder(env?: Record<string, string | undefined>): string;
+/** A path for a new run folder in runsDir, named by the time and the goal ("2026-12-21 14.30 Book a table at Nopa"). The folder is not made. */
+export function newRunDir(goal: string, runsDir?: string, now?: Date): string;

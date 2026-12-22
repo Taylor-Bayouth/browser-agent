@@ -1,0 +1,204 @@
+#!/usr/bin/env node
+'use strict';
+
+// The start page with a pretend model and a pretend browser, for working on
+// the page (runner/ui.html) without a key, a model or a Chrome:
+//
+//   node tools/demo-page.js            a few earlier runs and jobs to look at
+//   node tools/demo-page.js --empty    as on a first start: no model, no runs
+//
+// It prints the page's address. The runs are the real loop (runner/index.js)
+// with a script of replies in place of the model and a stand-in for the
+// browser, so the steps, the log and the files are what a real run makes.
+// Everything is kept in a folder of its own (DEMO_DIR, or a new temporary
+// one): no .env is read, and the settings it saves go to that folder.
+//
+// Words in the goal change what the pretend run does:
+//   ask      it asks a question on the way
+//   hold     its input is held until its "Chrome" is brought to the front
+//   fail     the model server fails part-way
+//   notmet   it ends without reaching the goal
+//   long     it takes many more steps
+//   DEMO_SPEED (default 1) scales how long each step takes; 0 is at once.
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const runner = require('../runner');
+const { createStartServer } = require('../runner/ui');
+const { toolDefinitions } = require('../lib/tools');
+
+const EMPTY = process.argv.includes('--empty');
+const PORT = Number(process.env.DEMO_PORT) || 4810;
+const DIR = process.env.DEMO_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'browser-agent-demo-'));
+const SPEED = process.env.DEMO_SPEED === undefined ? 1 : Number(process.env.DEMO_SPEED);
+fs.mkdirSync(DIR, { recursive: true });
+
+const pause = (ms, speed) => (speed > 0 ? new Promise(resolve => setTimeout(resolve, ms * speed)) : Promise.resolve());
+const call = (name, args, id) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+
+const STORIES = [
+  ['Show HN: A browser agent that uses the real mouse', 412, 187], ['The unreasonable effectiveness of plain text', 356, 204],
+  ['Why your terminal is slow', 298, 141], ['A visual guide to B-trees', 271, 63], ['Launch HN: Kettle (YC W27) – tea, but on a schedule', '', ''],
+  ['What I learned running a Rust meetup for five years', 233, 98], ['SQLite as an application file format', 221, 77], ['The orange website turns twenty', 207, 310],
+  ['Ask HN: What is your most used shell alias?', 198, 412], ['Reverse engineering a parking meter', 176, 54],
+];
+
+// The replies of the pretend model for a goal, one a turn.
+function script(goal) {
+  const wants = (word) => new RegExp(`\\b${word}\\b`, 'i').test(goal);
+  const rows = (from, to) => Array.from({ length: to - from }, (_, i) => {
+    const [title, points, comments] = STORIES[(from + i) % STORIES.length];
+    return `"${title}",${points},${comments}`;
+  }).join('\n');
+  const replies = [
+    { calls: [['set_finish_line', { finished_when: 'stories.csv in the folder holds 30 rows (title, points, comments), one for each story on the Hacker News front page.' }]] },
+    { calls: [['navigate', { memo: 'Starting at the Hacker News front page.', url: 'https://news.ycombinator.com/' }]] },
+    { calls: [['read_page', { memo: 'The front page lists 30 stories. Each has a title line, and under it a line with its points and comments.', whole: true }]] },
+    { calls: [['write_file', { name: 'stories.csv', text: 'title,points,comments\n' }], ['append_file', { name: 'stories.csv', text: rows(0, 10) }]] },
+    { calls: [['click', { memo: 'Rows 1 to 10 are saved. Looking at More to see whether the list goes on.', ref: '@e212' }]], fails: true },
+    { said: 'The More link is not needed: all 30 stories are on this page. Carrying on with rows 11 to 30.' },
+    { calls: [['append_file', { name: 'stories.csv', text: rows(10, 30) }]] },
+  ];
+  if (wants('hold')) replies.push({ calls: [['scroll', { memo: 'Checking the bottom of the list for stories that were missed.', direction: 'down' }]], held: true });
+  if (wants('ask')) replies.push({ calls: [['ask_user', { question: 'Two of the stories are job posts and have no points. Should I leave their points empty, or write 0?' }]] });
+  if (wants('long')) {
+    for (let i = 0; i < 24; i++) {
+      replies.push({ calls: [['scroll', { memo: `Part ${i + 1} of the comments read; nothing new for the table.`, direction: i % 2 ? 'up' : 'down' }], ['read_text', { memo: 'Reading the thread under the top story.', ref: `@t${40 + i}` }]] });
+    }
+  }
+  if (wants('fail')) replies.push({ throws: 'the model server answered 529: overloaded, try again later' });
+  replies.push({ calls: [['take_screenshot', { memo: 'A picture of the front page as it was read, for the record.' }], ['list_files', {}]] });
+  replies.push(wants('notmet')
+    ? { calls: [['done', { success: false, summary: 'Only 10 of the 30 stories could be saved: the page stopped answering after the first ten rows.\n\nstories.csv holds those 10. Run it again to get the rest.' }]] }
+    : { calls: [['done', { success: true, summary: 'Saved all 30 stories from the Hacker News front page to stories.csv, with the title, points and comment count of each.\n\n- Two of them are job posts, which have no points or comments: their cells are empty.\n- screenshot.jpg is a picture of the page as it was read.\n\nNothing was posted, sent or changed.' }]] });
+  return replies;
+}
+
+// A browser that answers the way the real one words its answers.
+function pretendBrowser(dir, speed, state) {
+  const said = {
+    navigate: (a) => `loaded ${a.url}`,
+    read_page: () => 'read the whole page (212 lines)',
+    scroll: (a) => `scrolled ${a.direction}`,
+    read_text: (a) => `text of ${a.ref}:\nThe comments under the top story, as the page shows them.\nA second line of them, to show a long answer.\nAnd a third.`,
+    take_screenshot: () => 'took a screenshot of the visible page (1440×900) and saved it as screenshot.jpg',
+    click: () => 'clicked "More" link',
+    type: (a) => `typed "${a.text}" into "Search" field`,
+  };
+  let n = 1;
+  let page = { url: 'about:blank', briefHash: 'h0', viewport: { scrollX: 0, scrollY: 0 }, text: 'URL: about:blank' };
+  return {
+    tools: toolDefinitions(),
+    async observe() { return page; },
+    async call(toolCall) {
+      const name = toolCall.function.name;
+      const args = JSON.parse(toolCall.function.arguments || '{}');
+      if (state.reply?.held) {
+        state.hold = { reason: 'not-frontmost' };
+        while (state.hold && !state.signal?.aborted) await pause(200, 1);
+      }
+      await pause(700, speed);
+      const ok = !(state.reply?.fails && name === 'click');
+      const summary = ok
+        ? `ok: ${(said[name] || (() => `did ${name}`))(args)}`
+        : 'error: clicked "More" link — failed: it is covered by something else on the page (a cookie notice), so the click would not reach it. Close what covers it first';
+      if (name === 'take_screenshot') fs.writeFileSync(path.join(dir, 'screenshot.jpg'), Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2Q==', 'base64'));
+      const changes = ok && name !== 'read_text' && name !== 'take_screenshot';
+      if (changes) page = { url: args.url || page.url, briefHash: `h${++n}`, viewport: { scrollX: 0, scrollY: name === 'scroll' ? n * 100 : 0 }, text: `URL: ${args.url || page.url}\n[@t1] Hacker News` };
+      const content = changes ? `${summary}\n\n${page.text}` : summary;
+      return { ok, name, summary, content, message: { role: 'tool', tool_call_id: toolCall.id, content }, page: changes ? page : null };
+    },
+    holdState: () => state.hold || null,
+    async toFront() { state.hold = null; return true; },
+    async stepBack() { return true; },
+    async close() {},
+  };
+}
+
+// run(goal, opts) as the page's server calls it: the real loop, with the
+// pretend model and browser in place of the real ones.
+// `also` is more of the words above, for a run whose goal should not show them.
+function pretendRun(speed = SPEED, also = '') {
+  return (goal, opts) => {
+    const replies = script(`${goal} ${also}`);
+    const state = { reply: null, hold: null, signal: opts.signal };
+    const dir = opts.dir;
+    fs.mkdirSync(dir, { recursive: true });
+    const browser = pretendBrowser(dir, speed, state);
+    try { opts.onBrowser?.(browser); } catch { /* the page's concern */ }
+    let turn = 0;
+    let sent = 5200;
+    const complete = async () => {
+      await pause(900, speed);
+      const reply = replies[Math.min(turn, replies.length - 1)];
+      state.reply = reply;
+      turn++;
+      if (reply.throws) throw new Error(reply.throws);
+      sent += 380;
+      return {
+        message: { role: 'assistant', content: reply.said || null, ...(reply.calls ? { tool_calls: reply.calls.map(([name, args], i) => call(name, args, `c${turn}-${i}`)) } : {}) },
+        usage: { prompt_tokens: sent, completion_tokens: 60 + (turn * 37) % 180, prompt_tokens_details: { cached_tokens: turn > 1 ? sent - 400 : 0 }, cost: sent * 0.0000012 },
+      };
+    };
+    return runner.run(goal, { ...opts, complete, browser, statusIcon: false });
+  };
+}
+
+// A few earlier runs, made by the pretend run at once, at times in the past.
+async function seed(runsDir) {
+  const hour = 3600000;
+  const past = [
+    ['Collect the title, points and comment count of the 30 stories on the Hacker News front page into a CSV.', 2 * hour, ''],
+    ['Find three Rust meetups this week and write up when and where they are.', 26 * hour, 'notmet'],
+    ['Download the ten newest kettle reviews from the shop.', 50 * hour, 'fail'],
+    ['Research standing desks under $400 and write up what you find.', 75 * hour, 'long', 6],
+  ];
+  for (const [goal, ago, also, stopAfter] of past) {
+    const at = Date.now() - ago;
+    const dir = runner.newRunDir(goal, runsDir, new Date(at));
+    const stopper = new AbortController();
+    let lines = 0;
+    await pretendRun(0, also)(goal, { dir, now: () => at, signal: stopper.signal, log: () => { if (stopAfter && ++lines > stopAfter * 3) stopper.abort(); } });
+    const when = new Date(at + 4 * 60000);
+    fs.utimesSync(path.join(dir, 'run.log'), when, when);
+  }
+}
+
+async function main() {
+  const runsDir = path.join(DIR, 'runs');
+  const jobsFile = path.join(DIR, 'jobs.json');
+  if (!EMPTY && !fs.existsSync(runsDir)) {
+    await seed(runsDir);
+    fs.writeFileSync(jobsFile, JSON.stringify([
+      { name: 'Front page, every morning', goal: 'Collect the title, points and comment count of the 30 stories on the Hacker News front page into a CSV.', signedIn: false, images: true },
+      { name: 'Kettle prices', goal: 'Check the price of the Fellow Stagg kettle at the three shops in shops.md and add today\'s prices to prices.csv. Ask me if a shop is out of stock.', maxTurns: '60', minutes: '15', autoApprove: false, stepAside: true },
+    ], null, 2));
+  }
+  const env = EMPTY ? {} : { OPENAI_MODEL: 'gpt-5.1', OPENAI_API_KEY: 'demo-key-that-is-not-real', OPENAI_CONTEXT_LIMIT: '400000' };
+  const page = () => fs.readFileSync(path.join(__dirname, '..', 'runner', 'ui.html'), 'utf8');
+  const { server, token } = createStartServer({
+    run: pretendRun(),
+    runsDir,
+    env,
+    envFile: path.join(DIR, '.env'),
+    prefsFile: path.join(DIR, 'page.json'),
+    jobsFile,
+    token: process.env.DEMO_TOKEN || 'demo',
+    page,
+    reveal: (target, select) => console.error(`(the Finder would ${select ? 'show the file' : 'open'} ${target})`),
+    viewPage: async ({ port }) => ({ address: `http://192.168.1.23:${port}/?k=3f9a1c2e5b7d4a6f8091a2b3c4d5e6f708192a3b`, close: async () => {} }),
+    models: async (url, init) => {
+      await pause(600, 1);
+      if (/bad/.test(url)) return { ok: false, status: 401, json: async () => ({}) };
+      if (/down/.test(url)) throw new Error('connect ECONNREFUSED 127.0.0.1:11434');
+      return { ok: true, status: 200, json: async () => ({ data: ['gpt-5.1', 'gpt-5.1-mini', 'gpt-4.1', 'o4-mini', 'claude-opus-5-5', 'claude-sonnet-5-5', 'llama3.3:70b', 'qwen3:32b'].map(id => ({ id })) }) };
+    },
+  });
+  const quiet = console.error;
+  server.listen(PORT, '127.0.0.1', () => {
+    quiet(`the pretend start page is at http://127.0.0.1:${PORT}/?t=${token}\nits files are in ${DIR}`);
+  });
+}
+
+main().catch(err => { console.error(err); process.exit(1); });

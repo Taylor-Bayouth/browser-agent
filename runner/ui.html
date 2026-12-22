@@ -2,264 +2,1816 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Browser Agent</title>
-<style>
-  :root { color-scheme: light dark; --line: color-mix(in srgb, currentColor 18%, transparent); --soft: color-mix(in srgb, currentColor 6%, transparent); --accent: #2f6fed; }
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23e8710a'/%3E%3Cpath d='M10 7.5l13 8.2-5.9 1.5-2.3 5.8z' fill='%23fff' stroke='%23fff' stroke-width='1.4' stroke-linejoin='round'/%3E%3C/svg%3E">
+<!--
+  The start page (see ./ui.js). One file, no framework and no build step: the
+  style, the markup and the script below are all there is, and nothing is
+  loaded from anywhere else. Text that comes from a run (a goal, a page, the
+  model's words) is only ever put on the page as text, never as markup.
+-->
+<style nonce="{{nonce}}">
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f3ee; --surface: #fffefb; --sunken: #f0ece5; --raised: #ffffff;
+    --ink: #1f1b16; --ink-2: #595249; --ink-3: #736b61;
+    --line: #e6e0d6; --line-2: #d4ccbf;
+    /* The orange of the agent's own Chrome window (chrome.themeColor). */
+    --brand: #e8710a;
+    --accent: #bd5406; --accent-hover: #a74903; --on-accent: #ffffff; --accent-ink: #a34803; --accent-soft: #fbeddc;
+    --ok: #1b7443; --ok-soft: #e3f2e8;
+    --warn: #8a5300; --warn-soft: #faefd6;
+    --bad: #b5372a; --bad-soft: #fae8e5;
+    --shadow: 0 1px 2px rgba(70, 45, 10, .05), 0 10px 28px -14px rgba(70, 45, 10, .2);
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+    --serif: ui-serif, "New York", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #171512; --surface: #201d19; --sunken: #1b1916; --raised: #2a2621;
+      --ink: #f3eee7; --ink-2: #c0b7ab; --ink-3: #9a9185;
+      --line: #322d27; --line-2: #4a433a;
+      --brand: #ff8a2b;
+      --accent: #ff8f33; --accent-hover: #ffa459; --on-accent: #201103; --accent-ink: #ffa459; --accent-soft: #38230f;
+      --ok: #62d199; --ok-soft: #163224;
+      --warn: #f2b65a; --warn-soft: #382a10;
+      --bad: #ff8a78; --bad-soft: #3d1f1a;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 12px 32px -16px rgba(0, 0, 0, .7);
+    }
+  }
+
   * { box-sizing: border-box; }
-  body { font: 15px/1.5 -apple-system, system-ui, sans-serif; max-width: 760px; margin: 40px auto; padding: 0 20px; }
-  h1 { font-size: 20px; margin: 0 0 16px; }
-  label { display: block; font-weight: 600; margin: 0 0 6px; }
-  textarea, input[type=text], input[type=number], select { font: inherit; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; }
-  textarea { min-height: 110px; resize: vertical; }
-  button { font: inherit; font-weight: 600; padding: 8px 18px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; }
-  button.go { background: var(--accent); border-color: var(--accent); color: white; }
-  button:disabled { opacity: .5; cursor: default; }
-  .row { display: flex; gap: 10px; align-items: center; margin-top: 12px; }
-  details { margin-top: 14px; border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
-  summary { cursor: pointer; font-weight: 600; }
-  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; margin-top: 12px; }
-  .grid .wide { grid-column: 1 / -1; }
-  .check { display: flex; gap: 8px; align-items: baseline; font-weight: 400; }
-  .check input { flex: none; }
-  .hint { font-weight: 400; opacity: .7; font-size: 13px; }
-  section { margin-top: 22px; }
-  .card { border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
-  .ask { border-color: var(--accent); }
-  #status { font-weight: 600; }
-  #summary { white-space: pre-wrap; margin: 8px 0 0; }
-  #files { opacity: .8; font-size: 13px; margin-top: 8px; }
-  pre { font: 12px/1.5 ui-monospace, Menlo, monospace; background: var(--soft); border-radius: 8px; padding: 12px; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; margin: 0; }
-  .jobs { list-style: none; padding: 0; margin: 0; }
-  .jobs li { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
-  .jobs li:first-child { border-top: none; }
-  .jobs .what { flex: 1; min-width: 0; }
-  .jobs .what b { display: block; }
-  .jobs .what span { display: block; opacity: .7; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .jobs button { padding: 4px 12px; }
-  .save input { flex: 1; }
+  html { -webkit-text-size-adjust: 100%; scroll-padding-top: 76px; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
   [hidden] { display: none !important; }
+  h1, h2, h3, p { margin: 0; }
+  button, input, textarea, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+  ::selection { background: color-mix(in srgb, var(--brand) 28%, transparent); }
+  .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+  svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .grow { flex: 1; }
+  .mono { font-family: var(--mono); font-size: .92em; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  /* The bar across the top */
+  .app-head { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px; height: 60px; padding: 0 24px;
+    background: color-mix(in srgb, var(--bg) 84%, transparent); -webkit-backdrop-filter: saturate(1.5) blur(14px); backdrop-filter: saturate(1.5) blur(14px);
+    border-bottom: 1px solid transparent; transition: border-color .2s; }
+  .app-head.scrolled { border-bottom-color: var(--line); }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; letter-spacing: -.01em; color: inherit; text-decoration: none; border-radius: 8px; white-space: nowrap; }
+  .brand-mark { width: 28px; height: 28px; border-radius: 8px; background: var(--brand); display: grid; place-items: center;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .06), 0 1px 2px rgba(130, 60, 0, .35); }
+  .brand-mark svg { width: 17px; height: 17px; fill: #fff; stroke: #fff; stroke-width: 1.3; stroke-linejoin: round; }
+  .model-chip { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: 99px; border: 1px solid var(--line);
+    background: var(--surface); color: var(--ink-2); font-weight: 500; font-size: 13px; max-width: 46vw; }
+  .model-chip:hover { border-color: var(--line-2); color: var(--ink); }
+  .model-chip .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
+  .model-chip.unset { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); background: var(--warn-soft); }
+  .model-chip.unset .dot { background: var(--warn); }
+  .model-chip span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .icon-btn { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; border: 1px solid transparent; background: transparent; color: var(--ink-2); padding: 0; }
+  .icon-btn:hover { background: var(--sunken); color: var(--ink); }
+
+  .wrap { max-width: 868px; margin: 0 auto; padding: 0 24px 96px; }
+
+  /* Buttons and small controls */
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 36px; padding: 0 14px; border-radius: 10px;
+    border: 1px solid var(--line-2); background: var(--raised); color: var(--ink); font-weight: 550; font-size: 14px; line-height: 1; white-space: nowrap;
+    text-decoration: none; transition: background .12s, border-color .12s, transform .05s; }
+  .btn:hover { background: var(--sunken); }
+  .btn:active { transform: translateY(1px); }
+  .btn svg.i { width: 16px; height: 16px; }
+  .btn.primary { background: var(--accent); border-color: transparent; color: var(--on-accent); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22), 0 1px 2px rgba(120, 50, 0, .4); }
+  .btn.primary:hover { background: var(--accent-hover); }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--ink-2); }
+  .btn.ghost:hover { background: var(--sunken); color: var(--ink); }
+  .btn.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 42%, var(--line)); }
+  .btn.danger:hover { background: var(--bad-soft); }
+  .btn.sm { height: 30px; padding: 0 10px; font-size: 13px; border-radius: 8px; gap: 6px; }
+  .btn.sm svg.i { width: 15px; height: 15px; }
+  .btn.lg { height: 44px; padding: 0 20px; font-size: 15px; border-radius: 12px; }
+  .btn:disabled { opacity: .5; cursor: default; pointer-events: none; }
+  kbd { font: 500 11.5px/1 var(--sans); opacity: .78; letter-spacing: .02em; }
+  .link { border: 0; background: none; padding: 0; color: var(--accent-ink); font-weight: 550; text-decoration: none; }
+  .link:hover { text-decoration: underline; }
+
+  .seg { display: inline-flex; padding: 3px; border-radius: 10px; background: var(--sunken); border: 1px solid var(--line); }
+  .seg button { font-weight: 500; font-size: 13px; line-height: 1; height: 28px; padding: 0 11px; border: 0; border-radius: 7px; background: transparent; color: var(--ink-2); white-space: nowrap; }
+  .seg button:hover { color: var(--ink); }
+  .seg button[aria-checked="true"] { background: var(--raised); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .12), 0 0 0 1px var(--line); }
+  .seg button.caution[aria-checked="true"] { background: var(--warn-soft); color: var(--warn); box-shadow: 0 0 0 1px color-mix(in srgb, var(--warn) 40%, transparent); }
+
+  .knob { width: 32px; height: 20px; border-radius: 99px; background: var(--line-2); position: relative; transition: background .15s; flex: none; display: block; }
+  .knob::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .3); transition: transform .15s; }
+  [aria-checked="true"] > .knob { background: var(--brand); }
+  [aria-checked="true"] > .knob::after { transform: translateX(12px); }
+  .sw { border: 0; background: none; padding: 2px; border-radius: 99px; }
+  .toggle { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px 0 7px; border-radius: 10px; border: 1px solid var(--line); background: var(--sunken);
+    color: var(--ink-2); font-weight: 500; font-size: 13px; line-height: 1; }
+  .toggle[aria-checked="true"] { color: var(--ink); }
+
+  .input { height: 36px; width: 100%; padding: 0 11px; border-radius: 9px; border: 1px solid var(--line-2); background: var(--raised); color: inherit; font-size: 14px; }
+  .input::placeholder { color: var(--ink-3); font-family: var(--sans); font-size: 14px; }
+  .input:focus { outline: 2px solid color-mix(in srgb, var(--brand) 55%, transparent); outline-offset: 0; border-color: var(--brand); }
+  .input:disabled { opacity: .6; }
+  .input.num { width: 104px; text-align: right; font-variant-numeric: tabular-nums; -moz-appearance: textfield; }
+  /* Safari keeps a number field's arrows in view; here they crowd a short field, and one that says "auto". */
+  .input.num::-webkit-inner-spin-button, .input.num::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  .input.secret { -webkit-text-security: disc; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); }
+  .err { color: var(--bad); font-size: 13.5px; font-weight: 500; }
+
+  /* Home: the goal */
+  .hero { padding: 60px 0 26px; text-align: center; }
+  .hero h1 { font: 500 44px/1.07 var(--serif); letter-spacing: -.024em; text-wrap: balance; }
+  .lede { color: var(--ink-2); font-size: 16.5px; margin: 14px auto 0; max-width: 540px; text-wrap: balance; }
+
+  .banner { display: flex; gap: 12px; align-items: center; padding: 12px 14px 12px 16px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); margin-bottom: 14px; }
+  .banner p { flex: 1; min-width: 0; }
+  .banner b { font-weight: 600; }
+  .banner .sub { color: var(--ink-2); font-size: 13.5px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .banner.setup { border-color: color-mix(in srgb, var(--brand) 45%, var(--line)); background: var(--accent-soft); }
+  .banner.setup > svg.i { color: var(--accent-ink); }
+  .banner.lost { position: sticky; top: 68px; z-index: 4; max-width: 820px; margin: 8px auto 0; background: var(--bad-soft); border-color: transparent; color: var(--bad); font-weight: 500; }
+  .spin { width: 15px; height: 15px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--brand) 28%, transparent); border-top-color: var(--brand); animation: spin .8s linear infinite; flex: none; }
+
+  .composer { border-radius: 20px; overflow: clip; transition: border-color .15s, box-shadow .15s; }
+  .composer:focus-within { border-color: color-mix(in srgb, var(--brand) 55%, var(--line)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand) 14%, transparent), var(--shadow); }
+  .continuing { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 18px; background: var(--accent-soft); color: var(--accent-ink); font-size: 13.5px; font-weight: 500; border-bottom: 1px solid color-mix(in srgb, var(--brand) 25%, transparent); }
+  .continuing span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .composer textarea { display: block; width: 100%; min-height: 104px; max-height: 46vh; padding: 20px 22px 6px; border: 0; outline: 0; resize: none; background: transparent; font-size: 17px; line-height: 1.5; }
+  .composer textarea::placeholder { color: var(--ink-3); }
+  .c-controls { display: grid; gap: 10px; padding: 10px 14px 14px; }
+  .c-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; background: var(--brand); color: #fff; font-size: 11px; font-weight: 700; display: inline-grid; place-items: center; }
+  @media (prefers-color-scheme: dark) { .badge { color: #201103; } }
+
+  .options { border-top: 1px solid var(--line); padding: 2px 22px 18px; }
+  .opt-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 40px; }
+  .opt-group h3, .set h3, .section-head h2, .label-caps { font: 600 12px/1.2 var(--sans); letter-spacing: .07em; text-transform: uppercase; color: var(--ink-3); }
+  .opt-group h3 { margin: 20px 0 2px; }
+  .opt-group > p { color: var(--ink-2); font-size: 13px; margin-bottom: 4px; }
+  .opt { display: grid; grid-template-columns: 1fr auto; gap: 3px 14px; align-items: center; padding: 11px 0; border-top: 1px solid var(--line); }
+  .opt-group .opt:first-of-type { border-top: 0; }
+  .opt .name { font-weight: 550; font-size: 14px; }
+  .opt .hint { color: var(--ink-2); font-size: 13px; grid-column: 1; }
+  .opt .ctl { grid-column: 2; grid-row: 1 / span 2; display: flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 13px; }
+  .opt.stack .ctl { grid-column: 1 / -1; grid-row: auto; margin-top: 4px; }
+  .flag { font: 11.5px/1.4 var(--mono); color: var(--ink-3); grid-column: 1 / -1; }
+  .opt-foot { display: flex; gap: 18px; justify-content: flex-end; margin-top: 12px; font-size: 13px; }
+
+  .c-foot { display: flex; gap: 8px 18px; align-items: baseline; justify-content: space-between; flex-wrap: wrap; padding: 11px 22px 12px; background: var(--sunken); border-top: 1px solid var(--line); font-size: 13px; color: var(--ink-2); }
+  .c-foot p { flex: 1 1 360px; }
+  .c-foot .caution { color: var(--warn); font-weight: 600; }
+  .c-foot-actions { display: flex; gap: 16px; }
+  .form-error { margin: 10px 4px 0; }
+
+  .examples { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 20px; }
+  .examples > span { color: var(--ink-3); font-size: 13.5px; align-self: center; margin-right: 2px; }
+  .example { font-size: 13.5px; padding: 7px 13px; border-radius: 99px; border: 1px solid var(--line); background: transparent; color: var(--ink-2); }
+  .example:hover { background: var(--surface); color: var(--ink); border-color: var(--line-2); }
+
+  /* Home: jobs and earlier runs */
+  .section { margin-top: 56px; }
+  .section-head { display: flex; align-items: center; gap: 10px; margin: 0 2px 12px; min-height: 30px; }
+  .count { font: 600 11.5px/1 var(--sans); color: var(--ink-3); background: var(--sunken); border: 1px solid var(--line); border-radius: 99px; padding: 3px 7px; }
+  .job-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(264px, 1fr)); gap: 12px; }
+  .job { padding: 16px 16px 12px; display: flex; flex-direction: column; gap: 8px; box-shadow: none; }
+  .job h3 { font: 600 15px/1.3 var(--sans); overflow-wrap: anywhere; }
+  .job > p { color: var(--ink-2); font-size: 13.5px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .job .actions { display: flex; gap: 4px; margin-top: auto; padding-top: 6px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tag { font: 500 12px/1 var(--sans); padding: 5px 8px; border-radius: 7px; background: var(--sunken); color: var(--ink-2); border: 1px solid var(--line); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .tag.caution { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+
+  .run-list { list-style: none; margin: 0; padding: 0; overflow: clip; box-shadow: none; }
+  .run-row { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 11px 12px 11px 14px; border-top: 1px solid var(--line); position: relative; }
+  .run-row:first-child { border-top: 0; }
+  .run-row:hover { background: color-mix(in srgb, var(--sunken) 55%, transparent); }
+  .run-row .what { min-width: 0; color: inherit; text-decoration: none; }
+  .run-row .what::after { content: ''; position: absolute; inset: 0; }
+  .run-row .g { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+  .run-row .m { display: block; color: var(--ink-3); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+  .run-row .acts { display: flex; gap: 2px; position: relative; z-index: 1; opacity: 0; transition: opacity .12s; }
+  .run-row:hover .acts, .run-row:focus-within .acts { opacity: 1; }
+  .mark { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--sunken); color: var(--ink-3); }
+  .mark svg.i { width: 14px; height: 14px; stroke-width: 2.2; }
+  .mark.ok { background: var(--ok-soft); color: var(--ok); }
+  .mark.warn { background: var(--warn-soft); color: var(--warn); }
+  .mark.bad { background: var(--bad-soft); color: var(--bad); }
+  .mark.live { background: var(--accent-soft); }
+  .more-row { display: flex; justify-content: center; margin-top: 10px; }
+  .foot { margin-top: 64px; color: var(--ink-3); font-size: 13px; text-align: center; text-wrap: balance; }
+  .foot .swatch { display: inline-block; width: 9px; height: 9px; border-radius: 3px; background: var(--brand); margin: 0 3px 0 1px; vertical-align: baseline; }
+
+  /* A run */
+  .crumbs { padding: 20px 2px 12px; }
+  .back { display: inline-flex; gap: 6px; align-items: center; color: var(--ink-2); text-decoration: none; font-weight: 550; font-size: 14px; border-radius: 6px; }
+  .back:hover { color: var(--ink); }
+  .head-card { position: relative; padding: 22px 24px 24px; overflow: clip; }
+  .progress { position: absolute; inset: 0 0 auto 0; height: 3px; background: linear-gradient(90deg, transparent, var(--brand), transparent) no-repeat; background-size: 42% 100%; animation: slide 1.7s ease-in-out infinite; }
+  .head-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 30px; }
+  .pill { display: inline-flex; align-items: center; gap: 7px; font: 600 12.5px/1 var(--sans); padding: 6px 10px; border-radius: 99px; background: var(--accent-soft); color: var(--accent-ink); }
+  .pill .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .pill.working .dot { animation: pulse 1.4s ease-in-out infinite; }
+  .pill.needs { background: var(--warn-soft); color: var(--warn); }
+  .pill.waiting { background: var(--sunken); color: var(--ink-2); }
+  .stats { color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .goal { font: 500 25px/1.25 var(--serif); letter-spacing: -.014em; margin: 16px 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .now { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 16px; padding: 12px 14px; border-radius: 10px; background: var(--sunken); font-weight: 500; }
+  .now p { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+  .now .spin + p { flex-basis: 0; }
+  .now.held { background: var(--warn-soft); color: var(--warn); }
+  .now.held .spin { display: none; }
+  .kv { margin: 18px 0 0; padding-top: 16px; border-top: 1px solid var(--line); display: grid; grid-template-columns: 96px 1fr; gap: 12px 14px; font-size: 14px; }
+  .kv dt { font: 600 12px/1.75 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+  .kv dd { margin: 0; color: var(--ink-2); min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .kv dd small { display: block; color: var(--ink-3); font-size: 13px; margin-top: 3px; }
+
+  .outcome { display: flex; gap: 14px; align-items: center; }
+  .outcome .mark { width: 46px; height: 46px; }
+  .outcome .mark svg.i { width: 22px; height: 22px; }
+  .outcome h2 { font: 500 29px/1.12 var(--serif); letter-spacing: -.018em; }
+  .outcome .stats { display: block; margin-top: 4px; }
+  .summary { margin-top: 18px; font-size: 15.5px; line-height: 1.6; overflow-wrap: anywhere; }
+  .summary p { white-space: pre-wrap; }
+  .summary p + p, .summary p + ul, .summary ul + p, .summary ul + ul { margin-top: 10px; }
+  .summary ul { margin: 0; padding-left: 22px; }
+  .summary li { margin-top: 3px; padding-left: 2px; white-space: pre-wrap; }
+  .summary li::marker { color: var(--ink-3); }
+  .files { display: flex; flex-wrap: wrap; gap: 6px; }
+  .file { display: inline-flex; gap: 6px; align-items: center; font: 500 12.5px/1 var(--mono); height: 28px; padding: 0 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--raised); color: var(--ink); max-width: 280px; }
+  .file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file svg.i { width: 14px; height: 14px; color: var(--ink-3); }
+  .file:hover { border-color: var(--line-2); background: var(--sunken); }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+
+  .ask-card { margin-top: 14px; padding: 20px 22px 22px; border-color: color-mix(in srgb, var(--brand) 60%, var(--line)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand) 14%, transparent), var(--shadow); animation: rise .25s ease-out; }
+  .ask-card .q { font: 500 20px/1.35 var(--serif); margin: 8px 0 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row .input { flex: 1; }
+  .ask-card .input { height: 42px; font-size: 15px; }
+  .ask-card .btn { height: 42px; }
+  .tell { margin-top: 14px; display: flex; gap: 8px; align-items: center; padding: 7px 7px 7px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+  .tell:focus-within { border-color: var(--line-2); }
+  .tell svg.i { color: var(--ink-3); }
+  .tell input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 14.5px; height: 32px; }
+  .tell input::placeholder { color: var(--ink-3); }
+  .tell-note { margin: 6px 4px 0; color: var(--ink-3); font-size: 13px; min-height: 19px; }
+
+  .tabs { display: flex; gap: 2px; margin-top: 22px; border-bottom: 1px solid var(--line); align-items: flex-end; }
+  .tab { white-space: nowrap; border: 0; background: none; font-weight: 550; font-size: 14px; line-height: 1; color: var(--ink-3); padding: 10px 12px 12px; border-bottom: 2px solid transparent; margin-bottom: -1px; border-radius: 6px 6px 0 0; }
+  .tab:hover { color: var(--ink-2); }
+  .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--brand); }
+  .tabs .btn { margin-bottom: 6px; }
+
+  .feed { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column-reverse; }
+  .feed.oldest-first { flex-direction: column; }
+  .step { display: grid; grid-template-columns: 30px 1fr auto; gap: 12px; padding: 13px 2px; border-bottom: 1px solid var(--line); animation: drop .25s ease-out; }
+  .step .ico { width: 30px; height: 30px; border-radius: 50%; background: var(--sunken); color: var(--ink-2); display: grid; place-items: center; position: relative; }
+  .step .ico svg.i { width: 15px; height: 15px; }
+  .step .body { min-width: 0; }
+  .step .title { margin-top: 4px; font-weight: 500; overflow-wrap: anywhere; }
+  .step .detail { margin-top: 3px; color: var(--ink-2); font-size: 13.5px; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .step .memo { margin-top: 7px; padding-left: 10px; border-left: 2px solid var(--line-2); color: var(--ink-2); font-size: 13.5px; overflow-wrap: anywhere; }
+  .step .meta { color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; padding-top: 7px; white-space: nowrap; text-align: right; }
+  .step.pending .ico { background: var(--accent-soft); color: var(--accent-ink); }
+  .step.pending .ico::after { content: ''; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid transparent; border-top-color: var(--brand); animation: spin .9s linear infinite; }
+  .step.failed .ico { background: var(--bad-soft); color: var(--bad); }
+  .step.failed .title { color: var(--bad); }
+  .step.skipped .title, .step.info .title { color: var(--ink-2); font-weight: 400; }
+  .step.told .ico, .step.flagged .ico { background: var(--accent-soft); color: var(--accent-ink); }
+  .step.finished .ico { background: var(--ok-soft); color: var(--ok); }
+  .empty { padding: 28px 4px; color: var(--ink-3); }
+  details.more { margin-top: 7px; }
+  details.more summary { color: var(--accent-ink); font-size: 13px; font-weight: 550; cursor: pointer; width: fit-content; border-radius: 4px; }
+  pre.block { margin: 8px 0 0; padding: 12px 14px; border-radius: 10px; background: var(--sunken); border: 1px solid var(--line); font: 12.5px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto; }
+  #log, #earlierLog { max-height: 64vh; margin-top: 14px; }
+  .pane h3 { font: 600 12px/1.2 var(--sans); letter-spacing: .07em; text-transform: uppercase; color: var(--ink-3); margin: 20px 2px 0; }
+  .pane .note { color: var(--ink-3); font-size: 13px; margin: 12px 2px 0; }
+
+  /* Settings and the small dialogs */
+  dialog { border: 1px solid var(--line); border-radius: 18px; padding: 0; background: var(--surface); color: var(--ink); width: min(660px, calc(100vw - 32px)); max-height: min(88vh, 900px);
+    box-shadow: 0 30px 90px -24px rgba(0, 0, 0, .5); overflow: hidden; }
+  dialog.small { width: min(440px, calc(100vw - 32px)); }
+  dialog[open] { display: flex; flex-direction: column; animation: pop .18s ease-out; }
+  dialog::backdrop { background: rgba(30, 22, 12, .42); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+  .dlg-head { display: flex; align-items: center; padding: 18px 16px 14px 24px; border-bottom: 1px solid var(--line); }
+  .dlg-head h2 { font: 500 23px/1.1 var(--serif); letter-spacing: -.01em; flex: 1; }
+  /* (Positioned, so that what is placed out of sight inside it scrolls with it.) */
+  .dlg-body { position: relative; padding: 2px 24px 22px; overflow: auto; }
+  .dlg-foot { display: flex; align-items: center; gap: 10px; padding: 13px 16px 13px 24px; border-top: 1px solid var(--line); background: var(--sunken); }
+  .dlg-foot .where { color: var(--ink-3); font-size: 12.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .small .dlg-body { padding-top: 16px; }
+  .copy-box { display: block; width: 100%; height: 112px; margin-top: 12px; padding: 10px 12px; border-radius: 9px; border: 1px solid var(--line-2); background: var(--raised);
+    font: 12.5px/1.55 var(--mono); resize: none; overflow-wrap: anywhere; }
+  .copy-box:focus { outline: 2px solid color-mix(in srgb, var(--brand) 55%, transparent); outline-offset: 0; border-color: var(--brand); }
+  .set h3 { margin: 28px 0 6px; }
+  .about { color: var(--ink-2); font-size: 13.5px; }
+  .field { display: grid; gap: 6px; margin-top: 14px; }
+  .field label, .field .label { font-weight: 550; font-size: 14px; }
+  .hint { color: var(--ink-2); font-size: 13px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+  .presets { display: flex; flex-wrap: wrap; gap: 6px; }
+  .preset { height: 32px; padding: 0 12px; border-radius: 99px; border: 1px solid var(--line-2); background: var(--raised); color: var(--ink-2); font-weight: 500; font-size: 13.5px; }
+  .preset:hover { color: var(--ink); }
+  .preset[aria-pressed="true"] { border-color: var(--brand); background: var(--accent-soft); color: var(--accent-ink); }
+  .check-row { display: flex; gap: 12px; align-items: center; margin-top: 14px; min-height: 30px; font-size: 13.5px; }
+  .check-row .good { color: var(--ok); font-weight: 550; }
+  details.adv { margin-top: 16px; }
+  details.adv summary { color: var(--accent-ink); font-weight: 550; font-size: 13.5px; cursor: pointer; width: fit-content; border-radius: 4px; }
+  .switch-row { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; margin-top: 12px; }
+  .switch-row b { font-weight: 550; display: block; font-size: 14px; }
+  .switch-row .hint { display: block; margin-top: 2px; }
+  .address { display: flex; gap: 14px; align-items: center; margin-top: 12px; padding: 12px; border-radius: 12px; background: var(--sunken); border: 1px solid var(--line); }
+  .address canvas { width: 148px; height: 148px; border-radius: 8px; background: #fff; flex: none; image-rendering: pixelated; }
+  .address div { min-width: 0; display: grid; gap: 8px; justify-items: start; }
+  .address code { font: 12.5px/1.5 var(--mono); overflow-wrap: anywhere; }
+
+  .toasts { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); display: grid; gap: 8px; justify-items: center; z-index: 40; pointer-events: none; }
+  .toast { background: var(--ink); color: var(--bg); padding: 10px 15px; border-radius: 11px; font-weight: 500; font-size: 14px; box-shadow: 0 10px 30px -10px rgba(0, 0, 0, .5); animation: rise .2s ease-out; max-width: min(520px, 92vw); }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes pulse { 50% { opacity: .35; transform: scale(.78); } }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+  @keyframes drop { from { opacity: 0; transform: translateY(-6px); } }
+  @keyframes pop { from { opacity: 0; transform: translateY(8px) scale(.985); } }
+  @keyframes slide { from { background-position: -70% 0; } to { background-position: 170% 0; } }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .001s !important; animation-iteration-count: 1 !important; transition-duration: .001s !important; }
+    .progress { display: none; }
+  }
+  @media (max-width: 720px) {
+    .app-head { padding: 0 16px; }
+    .wrap { padding: 0 16px 72px; }
+    .hero { padding: 36px 0 22px; }
+    .hero h1 { font-size: 32px; }
+    .opt-cols, .two { grid-template-columns: 1fr; }
+    .step { grid-template-columns: 30px 1fr; }
+    .step .meta { display: none; }
+    #orderText { display: none; }
+    .tab { padding-left: 9px; padding-right: 9px; }
+    .run-row .acts { display: none; }
+    .head-card { padding: 18px 18px 20px; }
+    .goal { font-size: 21px; }
+    .outcome h2 { font-size: 24px; }
+    .kv { grid-template-columns: 1fr; gap: 2px 0; }
+    .kv dd { margin-bottom: 10px; }
+    .address { flex-direction: column; align-items: flex-start; }
+  }
 </style>
 
-<h1>Browser Agent</h1>
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-pointer" viewBox="0 0 24 24"><path d="M6.5 4l12.5 7.8-5.7 1.5-2.2 5.6z"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8.5 5.8v12.4a.6.6 0 0 0 .9.5l10-6.2a.6.6 0 0 0 0-1l-10-6.2a.6.6 0 0 0-.9.5z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7.5h9M17.5 7.5H20M4 16.5h2.5M11 16.5h9"/><circle cx="15.2" cy="7.5" r="2.3"/><circle cx="8.8" cy="16.5" r="2.3"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M7 3.5h7l4.5 4.5v11a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 19V5A1.5 1.5 0 0 1 7 3.5z"/><path d="M14 3.5V8h4.5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.5l8.5 15h-17z"/><path d="M12 10.5v4M12 17v.2"/></symbol>
+  <symbol id="i-question" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M9.6 9.6a2.5 2.5 0 1 1 3.7 2.2c-.8.5-1.3 1-1.3 1.9M12 16.6v.2"/></symbol>
+  <symbol id="i-flag" viewBox="0 0 24 24"><path d="M6 21V4M6 5h11l-2.2 3.5L17 12H6"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M15.6 8.4l-2.1 5.1-5.1 2.1 2.1-5.1z"/></symbol>
+  <symbol id="i-cursor" viewBox="0 0 24 24"><path d="M6.5 4l12.5 7.8-5.7 1.5-2.2 5.6z"/></symbol>
+  <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="3" y="6.5" width="18" height="11" rx="2"/><path d="M7 10.5h.1M10.4 10.5h.1M13.7 10.5h.1M17 10.5h.1M8 14h8"/></symbol>
+  <symbol id="i-scroll" viewBox="0 0 24 24"><path d="M12 4v16M8 8l4-4 4 4M8 16l4 4 4-4"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8.5a2 2 0 0 1 2-2h2l1.5-2h5l1.5 2h2a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3.2"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 19.5h14"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15.5V4.5M7.5 9L12 4.5 16.5 9M5 19.5h14"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
+  <symbol id="i-tabs" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9.5h18M10 5v4.5"/></symbol>
+  <symbol id="i-message" viewBox="0 0 24 24"><path d="M5 5.5h14A1.5 1.5 0 0 1 20.5 7v8a1.5 1.5 0 0 1-1.5 1.5h-7L7.5 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15.5" r="3.5"/><path d="M10.5 13L19 4.5M15.5 8l2.5 2.5"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M5 15V6.5A1.5 1.5 0 0 1 6.5 5H15"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.2"/><path d="M11 17.5h2"/></symbol>
+  <symbol id="i-again" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 0 1-13.2 4.9M4.5 12a7.5 7.5 0 0 1 13.2-4.9"/><path d="M18.5 3.5v4h-4M5.5 20.5v-4h4"/></symbol>
+  <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M9.5 7V5h5v2M7 7l.8 12a1.5 1.5 0 0 0 1.5 1.4h5.4a1.5 1.5 0 0 0 1.5-1.4L17 7"/></symbol>
+  <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 20l1-4L16.5 4.5a1.8 1.8 0 0 1 2.5 0l.5.5a1.8 1.8 0 0 1 0 2.5L8 19z"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6.5 9.5l5.5 5.5 5.5-5.5"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5l7 2.5v5.5c0 4.3-2.9 7.6-7 9-4.1-1.4-7-4.7-7-9V6z"/><path d="M12 9v3.5M12 15v.2"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 7.8v.2"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 4l1.7 4.6L18.5 10l-4.8 1.4L12 16l-1.7-4.6L5.5 10l4.8-1.4z"/><path d="M18.5 15.5l.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6z"/></symbol>
+  <symbol id="i-order" viewBox="0 0 24 24"><path d="M8 5v14M4.5 15.5L8 19l3.5-3.5M16 19V5M12.5 8.5L16 5l3.5 3.5"/></symbol>
+</svg>
 
-<section id="jobsBox" class="card" hidden style="margin: 0 0 22px">
-  <label>Jobs</label>
-  <ul class="jobs" id="jobs"></ul>
-</section>
+<header class="app-head" id="appHead">
+  <a class="brand" href="#" aria-label="Browser Agent: start"><span class="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-pointer"/></svg></span><span>Browser Agent</span></a>
+  <span class="grow"></span>
+  <button class="model-chip" id="modelChip" type="button" title="The model that works the browser. Click to change it."><span class="dot"></span><span id="modelName">…</span></button>
+  <button class="icon-btn" id="openSettings" type="button" aria-label="Settings" title="Settings"><svg class="i"><use href="#i-sliders"/></svg></button>
+</header>
 
-<label for="goal">What should the browser do?</label>
-<textarea id="goal" placeholder="Collect the title, points and comment count of the 30 stories on the Hacker News front page into a CSV." autofocus></textarea>
+<div class="banner lost" id="lost" role="alert" hidden><svg class="i"><use href="#i-alert"/></svg><p>Lost touch with browser-agent. Is it still running in the terminal?</p></div>
 
-<div class="row">
-  <button class="go" id="go">Go</button>
-  <button id="stop" hidden>Stop</button>
-  <span class="hint" id="note"></span>
-</div>
+<!-- Home: a goal, saved jobs, earlier runs -->
+<main class="wrap" id="home" hidden>
+  <section class="hero">
+    <h1>What should the browser do?</h1>
+    <p class="lede">Give it a goal. A model works toward it in its own Chrome window, and saves what it finds in a folder.</p>
+  </section>
 
-<div class="row save">
-  <input type="text" id="jobName" maxlength="80" placeholder="A name, to save this goal and its options as a job">
-  <button id="save">Save as job</button>
-</div>
-
-<details>
-  <summary>Options</summary>
-  <div class="grid">
-    <div><label for="model">Model</label><input type="text" id="model"></div>
-    <div><label for="continue">Continue an earlier run</label><select id="continue"><option value="">No, start a new one</option></select></div>
-    <div><label for="turns">Stop after this many steps</label><input type="number" id="turns" min="1"></div>
-    <div><label for="minutes">Stop after this many minutes</label><input type="number" id="minutes" min="1"></div>
-    <label class="check wide"><input type="checkbox" id="signedIn" checked><span>Use my signed-in windows <span class="hint">Off: a private window with no sign-ins. On: the model can act as you on any site you are signed in to in the agent's Chrome, and what it reads there goes to whoever runs the model.</span></span></label>
-    <label class="check wide"><input type="checkbox" id="autoApprove"><span>Auto-approve <span class="hint">Off: the model asks you before it buys, sends or posts anything in your name, or does anything that cannot be undone. On: it goes ahead without asking and lists what it did at the end.</span></span></label>
-    <label class="check wide"><input type="checkbox" id="images" checked><span>Let the model see screenshots <span class="hint">For charts, maps and pictures the page text cannot describe. Only for a model that can read images.</span></span></label>
+  <div class="banner setup" id="setup" hidden>
+    <svg class="i"><use href="#i-spark"/></svg>
+    <p><b>Choose a model to get started.</b> <span class="sub" id="setupSub">It takes a model id and, for most servers, a key.</span></p>
+    <button class="btn primary sm" id="setupOpen" type="button">Set it up</button>
   </div>
-</details>
+  <div class="banner" id="going" hidden>
+    <span class="spin"></span>
+    <p><b>A run is going.</b> <span class="sub" id="goingGoal"></span></p>
+    <a class="btn sm" href="#run">Watch it</a>
+  </div>
 
-<section id="tellBox" class="card" hidden>
-  <label for="tell">Tell it something while it works</label>
-  <div class="row"><input type="text" id="tell" placeholder="A fact, a correction, a place to look. It reads this before its next step."><button id="tellSend">Tell it</button></div>
-  <div class="hint" id="tellNote"></div>
-</section>
+  <section class="composer card" id="composer" aria-label="A new run">
+    <div class="continuing" id="continuing" hidden>
+      <svg class="i"><use href="#i-again"/></svg>
+      <span id="continuingText"></span>
+      <button class="btn ghost sm" id="continuingCancel" type="button">Start a new one instead</button>
+    </div>
+    <label class="sr" for="goal">What should the browser do?</label>
+    <textarea id="goal" rows="3" placeholder="Collect the title, points and comment count of the 30 stories on the Hacker News front page into a CSV." autofocus></textarea>
+    <div class="c-controls">
+      <div class="c-row">
+      <div class="seg" role="radiogroup" aria-label="Where it works" id="segWindows">
+        <button type="button" role="radio" data-value="signedIn" title="It works in the agent Chrome's ordinary windows. The model can act as you on any site you are signed in to there, and what it reads there goes to whoever runs the model.">My signed-in windows</button>
+        <button type="button" role="radio" data-value="private" title="It works in a private window with no sign-ins, cookies or history, removed when the run ends.">A private window</button>
+      </div>
+      <div class="seg" role="radiogroup" aria-label="Before it buys, sends or posts" id="segApproval">
+        <button type="button" role="radio" data-value="ask" title="The model asks you before it buys, sends or posts anything in your name, or does anything that cannot be undone.">Ask me first</button>
+        <button type="button" role="radio" data-value="auto" class="caution" title="It goes ahead without asking when the goal calls for it, and lists what it did at the end. It still asks you to sign in and to make choices only you can make.">Auto-approve</button>
+      </div>
+      <button type="button" class="toggle" role="switch" id="images" title="Let the model see the screenshots it takes: for charts, maps and pictures the page text cannot describe. Only for a model that can read images."><span class="knob"></span>Sees screenshots</button>
+      </div>
+      <div class="c-row">
+      <button type="button" class="btn ghost sm" id="optionsToggle" aria-expanded="false" aria-controls="options"><svg class="i"><use href="#i-sliders"/></svg>More options<span class="badge" id="optionsCount" hidden></span></button>
+      <span class="grow"></span>
+      <button type="button" class="btn primary lg" id="start"><svg class="i"><use href="#i-play"/></svg>Start <kbd>⌘↵</kbd></button>
+      </div>
+    </div>
 
-<section id="askBox" class="card ask" hidden>
-  <label for="answer">The model asks</label>
-  <div id="question"></div>
-  <div class="row"><input type="text" id="answer"><button class="go" id="send">Answer</button></div>
-</section>
+    <div class="options" id="options" hidden>
+      <div class="opt-cols">
+        <div class="opt-group">
+          <h3>This run</h3>
+          <div class="opt stack">
+            <label class="name" for="model">Model</label>
+            <span class="hint">Another model for this run only.</span>
+            <div class="ctl"><input class="input" id="model" spellcheck="false" autocomplete="off" autocapitalize="off"></div>
+            <code class="flag">--model</code>
+          </div>
+          <div class="opt stack">
+            <label class="name" for="folder">Folder</label>
+            <span class="hint">A name for the run's folder. An earlier run's name continues that run.</span>
+            <div class="ctl"><input class="input" id="folder" spellcheck="false" autocomplete="off" placeholder="A new one, named by the date and the goal"></div>
+            <code class="flag">--out</code>
+          </div>
+          <div class="opt">
+            <label class="name" for="maxTurns">Stop after</label>
+            <span class="hint">Replies from the model. Each one is a step or a few.</span>
+            <div class="ctl"><input class="input num" id="maxTurns" type="number" min="1" inputmode="numeric">steps</div>
+            <code class="flag">--max-turns</code>
+          </div>
+          <div class="opt">
+            <label class="name" for="minutes">And after</label>
+            <span class="hint">Of working time. Waiting for your answer is not counted.</span>
+            <div class="ctl"><input class="input num" id="minutes" type="number" min="1" inputmode="decimal">minutes</div>
+            <code class="flag">--minutes</code>
+          </div>
+        </div>
+        <div class="opt-group">
+          <h3>While it works</h3>
+          <div class="opt">
+            <span class="name" id="lblPause">Wait while I use the mouse or keyboard</span>
+            <span class="hint">It uses the real ones, so it holds off until you stop.</span>
+            <div class="ctl"><button type="button" class="sw" role="switch" id="pauseOnUserInput" aria-labelledby="lblPause"><span class="knob"></span></button></div>
+            <code class="flag">--no-pause-on-user-input</code>
+          </div>
+          <div class="opt">
+            <label class="name" for="userIdleMs">Carry on once I have been idle for</label>
+            <span class="hint">Empty: your double-click interval.</span>
+            <div class="ctl"><input class="input num" id="userIdleMs" type="number" min="0" inputmode="numeric" placeholder="auto">ms</div>
+            <code class="flag">--user-idle-ms</code>
+          </div>
+          <div class="opt">
+            <span class="name" id="lblAside">Step aside when I touch the mouse or keyboard</span>
+            <span class="hint">The browser is minimized and the run holds. It comes back full screen once you have been quiet.</span>
+            <div class="ctl"><button type="button" class="sw" role="switch" id="stepAside" aria-labelledby="lblAside"><span class="knob"></span></button></div>
+            <code class="flag">--no-step-aside</code>
+          </div>
+          <div class="opt" id="asideSecondsRow">
+            <label class="name" for="stepAsideSeconds">Come back after I have been quiet for</label>
+            <span class="hint">Empty: 10 seconds.</span>
+            <div class="ctl"><input class="input num" id="stepAsideSeconds" type="number" min="0" inputmode="decimal" placeholder="10">seconds</div>
+            <code class="flag">--step-aside-seconds</code>
+          </div>
+          <div class="opt">
+            <label class="name" for="frontmostTimeoutMs">Give up if Chrome is not in front after</label>
+            <span class="hint">Empty: wait for as long as it takes.</span>
+            <div class="ctl"><input class="input num" id="frontmostTimeoutMs" type="number" min="0" inputmode="numeric" placeholder="never">ms</div>
+            <code class="flag">--frontmost-timeout-ms</code>
+          </div>
+          <div class="opt">
+            <span class="name" id="lblIcon">Show an icon in the menu bar</span>
+            <span class="hint">What the run is doing, with a Stop item.</span>
+            <div class="ctl"><button type="button" class="sw" role="switch" id="statusIcon" aria-labelledby="lblIcon"><span class="knob"></span></button></div>
+            <code class="flag">--no-status-icon</code>
+          </div>
+        </div>
+      </div>
+      <div class="opt-foot"><button type="button" class="link" id="resetOptions">Back to the defaults</button></div>
+    </div>
 
-<section id="resultBox" class="card" hidden>
-  <div id="status"></div>
-  <div id="finishLine" class="hint"></div>
-  <div id="summary"></div>
-  <div id="files"></div>
-  <div class="row"><button id="open">Open folder</button></div>
-</section>
+    <div class="c-foot">
+      <p id="plain"></p>
+      <div class="c-foot-actions">
+        <button type="button" class="link" id="copyCommand" title="The same run as a command for the terminal">Copy as a command</button>
+        <button type="button" class="link" id="saveJob" title="Keep this goal and its options under a name, to run again with one click">Save as a job</button>
+      </div>
+    </div>
+  </section>
+  <p class="err form-error" id="formError" role="alert" hidden></p>
 
-<section id="logBox" hidden>
-  <label>Steps</label>
-  <pre id="log"></pre>
-</section>
+  <div class="examples" id="examples">
+    <span>Try</span>
+    <button type="button" class="example" data-goal="Collect the title, points and comment count of the 30 stories on the Hacker News front page into a CSV.">Hacker News into a spreadsheet</button>
+    <button type="button" class="example" data-goal="Research the three best-reviewed standing desks under $400 and write up what you find, with the address of each source.">Research and write it up</button>
+    <button type="button" class="example" data-goal="Download ten pictures of lighthouses from Wikimedia Commons.">Download some pictures</button>
+    <button type="button" class="example" data-goal="What year was Ada Lovelace born?">A quick question</button>
+  </div>
 
-<script>
+  <section class="section" id="jobsSection" hidden>
+    <div class="section-head"><h2>Saved jobs</h2><span class="count" id="jobsCount"></span></div>
+    <div class="job-grid" id="jobs"></div>
+  </section>
+
+  <section class="section" id="runsSection" hidden>
+    <div class="section-head"><h2>Earlier runs</h2><span class="count" id="runsCount"></span><span class="grow"></span><button type="button" class="btn ghost sm" id="openRuns"><svg class="i"><use href="#i-folder"/></svg>Open the runs folder</button></div>
+    <ol class="run-list card" id="runs"></ol>
+    <div class="more-row"><button type="button" class="btn ghost sm" id="moreRuns" hidden></button></div>
+  </section>
+
+  <p class="foot" id="foot"></p>
+</main>
+
+<!-- The run that is going, or the last one -->
+<main class="wrap" id="run" hidden>
+  <nav class="crumbs"><a class="back" href="#"><svg class="i"><use href="#i-back"/></svg><span id="runBack">Start</span></a></nav>
+
+  <section class="card head-card" id="runHead">
+    <div class="progress" id="runProgress" hidden></div>
+    <div id="live">
+      <div class="head-top">
+        <span class="pill working" id="statePill" role="status"><span class="dot"></span><span id="stateText">Working</span></span>
+        <span class="stats" id="liveStats"></span>
+        <span class="grow"></span>
+        <button type="button" class="btn ghost sm" id="liveFolder"><svg class="i"><use href="#i-folder"/></svg>Folder</button>
+        <button type="button" class="btn danger sm" id="stop"><svg class="i"><use href="#i-stop"/></svg>Stop</button>
+      </div>
+      <h2 class="goal" id="runGoal"></h2>
+      <div class="chips" id="runChips"></div>
+      <div class="now" id="now"><span class="spin"></span><p id="nowText"></p><button type="button" class="btn sm" id="front" hidden>Bring it to the front</button></div>
+      <dl class="kv"><dt>Finish line</dt><dd id="runFinish"></dd></dl>
+    </div>
+    <div id="result" hidden></div>
+  </section>
+
+  <section class="card ask-card" id="askBox" hidden>
+    <p class="label-caps">The model asks</p>
+    <p class="q" id="question"></p>
+    <div class="row"><input class="input" id="answer" aria-label="Your answer" placeholder="Your answer" autocomplete="off"><button type="button" class="btn primary" id="send">Answer</button></div>
+  </section>
+
+  <div id="tellBox" hidden>
+    <div class="tell">
+      <svg class="i"><use href="#i-message"/></svg>
+      <input id="tell" aria-label="Tell it something while it works" placeholder="Tell it something while it works: a fact, a correction, a place to look" autocomplete="off">
+      <button type="button" class="btn sm" id="tellSend">Tell it</button>
+    </div>
+    <p class="tell-note" id="tellNote"></p>
+  </div>
+
+  <div class="tabs" role="tablist" aria-label="What the run did">
+    <button type="button" class="tab" role="tab" id="tabSteps" aria-controls="paneSteps" aria-selected="true">Steps</button>
+    <button type="button" class="tab" role="tab" id="tabLog" aria-controls="paneLog" aria-selected="false">Log</button>
+    <button type="button" class="tab" role="tab" id="tabPrompt" aria-controls="panePrompt" aria-selected="false">What it was told</button>
+    <span class="grow"></span>
+    <button type="button" class="btn ghost sm" id="order" title="Change the order of the steps"><svg class="i"><use href="#i-order"/></svg><span id="orderText">Newest first</span></button>
+  </div>
+  <section class="pane" id="paneSteps" role="tabpanel" aria-labelledby="tabSteps">
+    <p class="empty" id="feedEmpty">Getting the browser ready…</p>
+    <ol class="feed" id="feed"></ol>
+  </section>
+  <section class="pane" id="paneLog" role="tabpanel" aria-labelledby="tabLog" hidden>
+    <pre class="block" id="log" tabindex="0"></pre>
+    <p class="note">The same lines are in run.log in the run's folder.</p>
+  </section>
+  <section class="pane" id="panePrompt" role="tabpanel" aria-labelledby="tabPrompt" hidden>
+    <p class="note" id="promptNote">What the model was given when the run started.</p>
+    <h3>The opening message</h3><pre class="block" id="promptOpening" tabindex="0"></pre>
+    <h3>The standing instructions</h3><pre class="block" id="promptInstructions" tabindex="0"></pre>
+  </section>
+</main>
+
+<!-- An earlier run, read from its folder -->
+<main class="wrap" id="earlier" hidden>
+  <nav class="crumbs"><a class="back" href="#"><svg class="i"><use href="#i-back"/></svg>Start</a></nav>
+  <section class="card head-card" id="earlierHead"></section>
+  <section class="pane" id="earlierLogPane" hidden>
+    <h3>The log</h3>
+    <p class="note" id="earlierLogNote" hidden>This is the end of a long log. All of it is in run.log in the run's folder.</p>
+    <pre class="block" id="earlierLog" tabindex="0"></pre>
+  </section>
+</main>
+
+<dialog id="settings" aria-labelledby="settingsTitle">
+  <div class="dlg-head"><h2 id="settingsTitle">Settings</h2><button type="button" class="icon-btn" id="settingsClose" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="dlg-body set">
+    <h3 id="setModelHead">The model</h3>
+    <p class="about">The model that works the browser. Any server that speaks the OpenAI API will do. The model must support tool calling.</p>
+    <div class="field">
+      <span class="label" id="lblWhere">Where it runs</span>
+      <div class="presets" role="group" aria-labelledby="lblWhere" id="presets">
+        <button type="button" class="preset" data-base="">OpenAI</button>
+        <button type="button" class="preset" data-base="https://openrouter.ai/api/v1">OpenRouter</button>
+        <button type="button" class="preset" data-base="http://127.0.0.1:11434/v1">Ollama on this Mac</button>
+        <button type="button" class="preset" data-base="http://127.0.0.1:1234/v1">LM Studio</button>
+        <button type="button" class="preset" data-base="other">Another server</button>
+      </div>
+    </div>
+    <div class="field" id="baseField">
+      <label for="setBase">Server address</label>
+      <input class="input mono" id="setBase" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="https://api.openai.com/v1">
+    </div>
+    <div class="two">
+      <div class="field">
+        <label for="setModel">Model</label>
+        <input class="input" id="setModel" list="modelList" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="The model's id, as the server names it">
+        <datalist id="modelList"></datalist>
+      </div>
+      <div class="field">
+        <span class="label" id="lblApi">API</span>
+        <div><div class="seg" role="radiogroup" aria-labelledby="lblApi" id="setApi">
+          <button type="button" role="radio" data-value="chat" title="Chat Completions, which most compatible servers offer">Chat Completions</button>
+          <button type="button" role="radio" data-value="responses" title="For a server that offers only the Responses API">Responses</button>
+        </div></div>
+      </div>
+    </div>
+    <div class="field">
+      <label for="setKey">API key</label>
+      <div class="row"><input class="input mono secret" id="setKey" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"><button type="button" class="btn" id="removeKey" hidden>Remove</button></div>
+      <span class="hint" id="keyHint"></span>
+    </div>
+    <div class="check-row"><button type="button" class="btn sm" id="checkModels">Check the connection</button><span id="checkResult" role="status"></span></div>
+    <details class="adv">
+      <summary>Fine tuning</summary>
+      <div class="two">
+        <div class="field"><label for="setTemperature">Temperature</label><input class="input" id="setTemperature" inputmode="decimal" autocomplete="off" placeholder="Not sent"><span class="hint">How much replies vary, 0 to 2. Some models refuse it.</span></div>
+        <div class="field"><label for="setEffort">Thinking effort</label><input class="input" id="setEffort" autocomplete="off" autocapitalize="off" placeholder="Not sent"><span class="hint">For example low. Some models refuse it.</span></div>
+        <div class="field"><label for="setContextLimit">Context window</label><input class="input" id="setContextLimit" inputmode="numeric" autocomplete="off" placeholder="Not set"><span class="hint">In tokens. With it, a run stops cleanly before the conversation outgrows the model.</span></div>
+        <div class="field"><label for="setContextShare">Share of it a run may use</label><input class="input" id="setContextShare" inputmode="decimal" autocomplete="off" placeholder="0.5"><span class="hint">More than 0, at most 1.</span></div>
+      </div>
+    </details>
+
+    <h3>The runs folder</h3>
+    <p class="about">Each run gets a folder of its own in it, named by the date and the goal.</p>
+    <div class="field">
+      <label class="sr" for="setRunsDir">Runs folder</label>
+      <input class="input mono" id="setRunsDir" spellcheck="false" autocomplete="off" autocapitalize="off">
+      <span class="hint" id="runsDirHint"></span>
+    </div>
+
+    <h3>Watch from a phone</h3>
+    <div class="switch-row">
+      <button type="button" class="sw" role="switch" id="viewOn" aria-labelledby="lblView"><span class="knob"></span></button>
+      <div><b id="lblView">Serve a page for a phone on the same Wi-Fi</b><span class="hint">It shows pictures of this Mac's screen while a run is going, and its steps. Its one control is Stop. Anyone on the network who has its address can see it, so use it on a home network only.</span></div>
+      <label class="sr" for="setViewPort">Port</label><input class="input num" id="setViewPort" inputmode="numeric" autocomplete="off" placeholder="8765" title="The port it is served on">
+    </div>
+    <div class="address" id="viewBox" hidden>
+      <canvas id="viewCode" width="148" height="148" role="img" aria-label="The address as a code to scan with the phone's camera"></canvas>
+      <div><span class="hint">Scan it with the phone's camera, or open:</span><code id="viewAddress"></code><button type="button" class="btn sm" id="copyView"><svg class="i"><use href="#i-copy"/></svg>Copy the address</button></div>
+    </div>
+    <p class="err" id="viewError" hidden></p>
+
+    <h3>Chrome</h3>
+    <div class="field">
+      <label for="setChrome">Where Chrome is</label>
+      <input class="input mono" id="setChrome" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="Found by itself">
+      <span class="hint">Only if it is installed somewhere unusual. The agent starts its own Chrome, with a profile of its own, tinted so you can tell its window apart.</span>
+    </div>
+  </div>
+  <div class="dlg-foot">
+    <span class="where" id="settingsWhere"></span><span class="grow"></span>
+    <button type="button" class="btn ghost" id="settingsCancel">Cancel</button>
+    <button type="button" class="btn primary" id="settingsSave">Save</button>
+  </div>
+</dialog>
+
+<dialog id="jobDialog" class="small" aria-labelledby="jobTitle">
+  <div class="dlg-head"><h2 id="jobTitle">Save as a job</h2></div>
+  <div class="dlg-body">
+    <p class="about">A job keeps this goal and its options under a name, to run again with one click.</p>
+    <div class="field"><label for="jobName">Name</label><input class="input" id="jobName" maxlength="80" autocomplete="off"></div>
+    <p class="err form-error" id="jobError" role="alert" hidden></p>
+  </div>
+  <div class="dlg-foot"><span class="grow"></span><button type="button" class="btn ghost" id="jobCancel">Cancel</button><button type="button" class="btn primary" id="jobSave">Save</button></div>
+</dialog>
+
+<dialog id="confirm" class="small" aria-labelledby="confirmTitle">
+  <div class="dlg-head"><h2 id="confirmTitle"></h2></div>
+  <div class="dlg-body"><p class="about" id="confirmText"></p></div>
+  <div class="dlg-foot"><span class="grow"></span><button type="button" class="btn ghost" id="confirmNo">Cancel</button><button type="button" class="btn danger" id="confirmYes"></button></div>
+</dialog>
+
+<dialog id="copyDialog" class="small" aria-labelledby="copyTitle">
+  <div class="dlg-head"><h2 id="copyTitle">Copy it from here</h2></div>
+  <div class="dlg-body">
+    <p class="about">This browser did not let the page copy it for you. It is selected: press ⌘C.</p>
+    <textarea class="copy-box" id="copyText" readonly spellcheck="false" aria-labelledby="copyTitle"></textarea>
+  </div>
+  <div class="dlg-foot"><span class="grow"></span><button type="button" class="btn" id="copyDone">Done</button></div>
+</dialog>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script nonce="{{nonce}}">
+(() => {
+  'use strict';
+
+  // ——— Small tools ————————————————————————————————————————————————
   const $ = (id) => document.getElementById(id);
   const token = new URLSearchParams(location.search).get('t');
-  const call = async (method, path, body) => {
+  const SVG = 'http://www.w3.org/2000/svg';
+
+  // An element with its attributes, listeners (on…) and children. Text is always text.
+  function h(tag, props, ...kids) {
+    const node = document.createElement(tag);
+    for (const [name, value] of Object.entries(props || {})) {
+      if (value == null || value === false) continue;
+      if (name === 'class') node.className = value;
+      else if (name === 'text') node.textContent = value;
+      else if (name.startsWith('on')) node.addEventListener(name.slice(2), value);
+      else node.setAttribute(name, value === true ? '' : value);
+    }
+    for (const kid of kids.flat()) if (kid != null && kid !== false) node.append(kid);
+    return node;
+  }
+  function icon(name) {
+    const svg = document.createElementNS(SVG, 'svg');
+    svg.setAttribute('class', 'i');
+    svg.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS(SVG, 'use');
+    use.setAttribute('href', `#i-${name}`);
+    svg.append(use);
+    return svg;
+  }
+  async function call(method, path, body) {
     const res = await fetch(path, { method, headers: { 'x-token': token, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || 'that did not work');
     return data;
-  };
+  }
+  function toast(text) {
+    const note = h('div', { class: 'toast', text });
+    $('toasts').append(note);
+    setTimeout(() => note.remove(), 3200);
+  }
+  const sentence = (text) => (text ? text[0].toUpperCase() + text.slice(1) : '');
+  const count = (n, word) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
+  const short = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+  const quoted = (text) => `“${short(String(text ?? ''), 80)}”`;
+  const place = (address) => short(String(address ?? '').replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''), 70);
+  const tokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}k` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n));
+  const dollars = (amount) => (amount >= 1 ? `$${amount.toFixed(2)}` : `$${amount.toFixed(4)}`);
+  const two = (n) => String(n).padStart(2, '0');
+  // How long something took: 42 s, 4 min 02 s, 1 h 03 min.
+  function lasted(ms) {
+    const s = Math.max(0, Math.round(ms / 1000));
+    if (s < 60) return `${s} s`;
+    if (s < 3600) return `${Math.floor(s / 60)} min ${two(s % 60)} s`;
+    return `${Math.floor(s / 3600)} h ${two(Math.floor(s % 3600 / 60))} min`;
+  }
+  // A running clock: 03:42, 1:03:42.
+  function ticking(ms) {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    return s < 3600 ? `${two(Math.floor(s / 60))}:${two(s % 60)}` : `${Math.floor(s / 3600)}:${two(Math.floor(s % 3600 / 60))}:${two(s % 60)}`;
+  }
+  const clock = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+  // When a run was: Today, 18:32 · Yesterday, 09:10 · Sat 19 Dec, 20:09.
+  function when(iso) {
+    if (!iso) return '';
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return '';
+    const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(date).setHours(0, 0, 0, 0)) / 86400000);
+    if (days === 0) return `Today, ${time}`;
+    if (days === 1) return `Yesterday, ${time}`;
+    const sameYear = date.getFullYear() === new Date().getFullYear();
+    return `${date.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) })}, ${time}`;
+  }
+  // A path the way a person writes it: ~/Documents/runs.
+  const tilde = (path) => (S?.where?.home && String(path).startsWith(S.where.home) ? `~${String(path).slice(S.where.home.length)}` : String(path));
 
-  let runId = null;      // which run the log on screen belongs to
-  let next = 0;          // how many of its log lines are shown
-  let filled = false;    // the options have been given their defaults
-  let folder = null;     // the finished run's folder
-  let asked = null;      // the question on screen
-  let jobsShown = null;  // the jobs list on screen, to redraw it only when it changed
-  let running = false;
+  // A row of choices, one of them chosen (role="radiogroup").
+  function choice(group, changed) {
+    const buttons = [...group.querySelectorAll('button')];
+    const api = {
+      get value() { return buttons.find(b => b.getAttribute('aria-checked') === 'true')?.dataset.value; },
+      set value(value) { for (const b of buttons) { const on = b.dataset.value === value; b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1; } },
+    };
+    group.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; api.value = b.dataset.value; changed?.(); });
+    group.addEventListener('keydown', (e) => {
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      const next = buttons[(buttons.findIndex(b => b.getAttribute('aria-checked') === 'true') + step + buttons.length) % buttons.length];
+      api.value = next.dataset.value;
+      next.focus();
+      changed?.();
+    });
+    return api;
+  }
+  // A switch (role="switch").
+  function flip(button, changed) {
+    const api = {
+      get value() { return button.getAttribute('aria-checked') === 'true'; },
+      set value(on) { button.setAttribute('aria-checked', Boolean(on)); },
+    };
+    button.addEventListener('click', () => { api.value = !api.value; changed?.(); });
+    return api;
+  }
+  // A question in a small dialog. Resolves to whether the person said yes.
+  function confirmed({ title, text, yes }) {
+    $('confirmTitle').textContent = title;
+    $('confirmText').textContent = text;
+    $('confirmYes').textContent = yes;
+    const dialog = $('confirm');
+    return new Promise(resolve => {
+      const done = (answer) => { dialog.close(); $('confirmYes').onclick = $('confirmNo').onclick = dialog.oncancel = null; resolve(answer); };
+      $('confirmYes').onclick = () => done(true);
+      $('confirmNo').onclick = () => done(false);
+      dialog.oncancel = (e) => { e.preventDefault(); done(false); };
+      dialog.showModal();
+      $('confirmNo').focus();
+    });
+  }
+  // A dialog closes when the dimmed page around it is clicked.
+  for (const dialog of document.querySelectorAll('dialog')) {
+    dialog.addEventListener('mousedown', (e) => { if (e.target === dialog && dialog.id !== 'confirm') dialog.close(); });
+  }
+
+  // ——— What the server says ————————————————————————————————————————
+  let S = null;            // the newest state
+  let next = 0;            // how many of the run's lines are on the page
+  let shown = null;        // which run they belong to
+  let skew = 0;            // this page's clock minus the server's
+  let filled = false;      // the form has been given what it starts from
+  let lost = false;
+  let timer = null;
+  let asking = false;      // a request for the state is on its way
+  let askAgain = false;    // and the state was wanted again before it came back
+
+  // One request for the state at a time: two that overlap would each bring the
+  // same new lines, and every step in them would be on the page twice.
+  async function poll() {
+    clearTimeout(timer);
+    if (asking) { askAgain = true; return; }
+    asking = true;
+    try {
+      const from = next;
+      const state = await call('GET', `/state?from=${from}`);
+      if (lost) { lost = false; $('lost').hidden = true; }
+      take(state, from);
+    } catch {
+      lost = true;
+      $('lost').hidden = false;
+    }
+    asking = false;
+    const wait = askAgain ? 0 : lost ? 2000 : S?.running ? (document.hidden ? 2000 : 600) : (document.hidden ? 6000 : 1500);
+    askAgain = false;
+    timer = setTimeout(poll, wait);
+  }
+  const soon = () => { clearTimeout(timer); timer = setTimeout(poll, 0); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) soon(); });
+  window.addEventListener('focus', soon);
+
+  // `from` is the line the state was asked from.
+  function take(state, from) {
+    S = state;
+    skew = Date.now() - state.now;
+    // Another run than the one on the page: its steps start from the top.
+    // (Told apart by when it started as well: a server that was started again counts its runs from 1 again.)
+    const which = `${state.id}:${state.startedAt ?? ''}`;
+    if (which !== shown) {
+      const first = shown === null;
+      shown = which;
+      next = 0;
+      resetRun();
+      // A run that starts takes the page to itself; so does one found going.
+      if (state.running && (!first || location.hash === '')) location.hash = 'run';
+      route();
+      // Its lines were asked for from where the last run had got to: ask again, from the top.
+      if (from > 0) { drawAll(); soon(); return; }
+    }
+    // Lines from another place than the page has got to are not the next ones.
+    if (from !== next) { drawAll(); soon(); return; }
+    for (const event of state.events) onEvent(event);
+    for (const line of state.lines) logLine(line);
+    next = state.next;
+    drawAll();
+  }
+
+  function drawAll() {
+    drawChrome();
+    drawHome();
+    drawRun();
+    if (!$('settings').open) fillView();
+  }
+
+  // ——— Which part of the page is showing ——————————————————————————
+  function where() {
+    const hash = location.hash.slice(1);
+    if (hash === 'run') return { view: 'run' };
+    if (hash.startsWith('run/')) { try { return { view: 'earlier', name: decodeURIComponent(hash.slice(4)) }; } catch { /* not a name */ } }
+    return { view: 'home' };
+  }
+  let earlierShown = null;
+  let earlierTitle = '';
+  function route() {
+    let at = where();
+    // Nothing to show of a run when none was started since the page's server was.
+    if (at.view === 'run' && S && S.id === 0) { history.replaceState(null, '', location.pathname + location.search); at = { view: 'home' }; }
+    for (const view of ['home', 'run', 'earlier']) $(view).hidden = view !== at.view;
+    if (at.view === 'earlier' && at.name !== earlierShown) loadEarlier(at.name);
+    if (at.view !== 'earlier') earlierShown = null;
+    drawTitle();
+    window.scrollTo(0, 0);
+  }
+  window.addEventListener('hashchange', route);
+  window.addEventListener('scroll', () => $('appHead').classList.toggle('scrolled', window.scrollY > 4), { passive: true });
+
+  function drawTitle() {
+    const at = where();
+    let title = 'Browser Agent';
+    if (S?.running) title = `${S.question ? 'A question' : 'Working'} · Browser Agent`;
+    else if (at.view === 'run' && S?.result) title = `${outcome(S.result).title} · Browser Agent`;
+    else if (at.view === 'earlier' && earlierTitle) title = `${earlierTitle} · Browser Agent`;
+    if (document.title !== title) document.title = title;
+  }
+
+  // ——— The top bar ————————————————————————————————————————————————
+  function server(settings) {
+    if (!settings.baseURL) return 'OpenAI';
+    try {
+      const host = new URL(settings.baseURL).host;
+      if (/openrouter\.ai$/.test(host)) return 'OpenRouter';
+      if (/^(127\.0\.0\.1|localhost|\[::1\])(:|$)/.test(host)) return 'this Mac';
+      return host;
+    } catch { return settings.baseURL; }
+  }
+  // Whether a run could start: a model, and a key unless the server is not OpenAI's (a local one needs none).
+  const ready = () => Boolean(S?.settings.model && (S.settings.keySet || S.settings.baseURL));
+  function drawChrome() {
+    const chip = $('modelChip');
+    chip.classList.toggle('unset', !ready());
+    $('modelName').textContent = !S.settings.model ? 'Choose a model' : !ready() ? `${S.settings.model} · no key yet` : `${S.settings.model} · ${server(S.settings)}`;
+    drawTitle();
+  }
+
+  // ——— Home: the form ——————————————————————————————————————————————
+  const form = {
+    windows: choice($('segWindows'), formChanged),
+    approval: choice($('segApproval'), formChanged),
+    images: flip($('images'), formChanged),
+    pause: flip($('pauseOnUserInput'), formChanged),
+    aside: flip($('stepAside'), formChanged),
+    icon: flip($('statusIcon'), formChanged),
+  };
+  let continuing = null;   // the earlier run's folder this one will continue
+  const FIELDS = ['model', 'folder', 'maxTurns', 'minutes', 'userIdleMs', 'frontmostTimeoutMs', 'stepAsideSeconds'];
+  for (const id of FIELDS) $(id).addEventListener('input', formChanged);
 
   // What the form says: a goal and the options it runs with.
-  const form = () => ({
-    goal: $('goal').value, model: $('model').value,
-    maxTurns: $('turns').value, minutes: $('minutes').value,
-    signedIn: $('signedIn').checked, autoApprove: $('autoApprove').checked, images: $('images').checked,
+  function readForm() {
+    return {
+      goal: $('goal').value,
+      model: $('model').value.trim(),
+      folder: continuing ? '' : $('folder').value.trim(),
+      continueFrom: continuing || '',
+      maxTurns: $('maxTurns').value, minutes: $('minutes').value,
+      signedIn: form.windows.value === 'signedIn', autoApprove: form.approval.value === 'auto', images: form.images.value,
+      statusIcon: form.icon.value, pauseOnUserInput: form.pause.value, userIdleMs: $('userIdleMs').value,
+      frontmostTimeoutMs: $('frontmostTimeoutMs').value, stepAside: form.aside.value, stepAsideSeconds: $('stepAsideSeconds').value,
+    };
+  }
+  // Put options into the form: the ones it starts from, or a job's. What an
+  // option set leaves out is what the page starts from.
+  function fillForm(options, { goal, model } = {}) {
+    const o = { ...S.factory, ...options };
+    form.windows.value = o.signedIn === false ? 'private' : 'signedIn';
+    form.approval.value = o.autoApprove === true ? 'auto' : 'ask';
+    form.images.value = o.images === true;
+    form.pause.value = o.pauseOnUserInput !== false;
+    form.aside.value = o.stepAside !== false;
+    form.icon.value = o.statusIcon !== false;
+    $('maxTurns').value = o.maxTurns ?? '';
+    $('minutes').value = o.minutes ?? '';
+    $('userIdleMs').value = o.userIdleMs ?? '';
+    $('frontmostTimeoutMs').value = o.frontmostTimeoutMs ?? '';
+    $('stepAsideSeconds').value = o.stepAsideSeconds ?? '';
+    $('model').value = model ?? '';
+    if (goal !== undefined) { $('goal').value = goal; grow(); }
+    formChanged();
+  }
+  function grow() {
+    const box = $('goal');
+    box.style.height = 'auto';
+    box.style.height = `${box.scrollHeight + 2}px`;
+  }
+  $('goal').addEventListener('input', () => { grow(); formChanged(); });
+  $('goal').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); start(); } });
+
+  // The form in a sentence, so that nothing it will do is hidden behind a switch.
+  function formChanged() {
+    if (!S) return;
+    const f = readForm();
+    const steps = Number(f.maxTurns) > 0 ? Math.ceil(Number(f.maxTurns)) : S.factory.maxTurns;
+    const minutes = Number(f.minutes) > 0 ? Number(f.minutes) : S.factory.minutes;
+    const plain = $('plain');
+    plain.textContent = '';
+    plain.append(
+      f.signedIn ? 'Works in your signed-in windows' : 'Works in a private window', ' · ',
+      f.autoApprove ? h('span', { class: 'caution', text: 'buys, sends and posts without asking' }) : 'asks before it buys, sends or posts', ' · ',
+      f.images ? 'sees its screenshots' : 'reads pages as text only', ' · ',
+      `stops after ${count(steps, 'step')} or ${count(minutes, 'minute')}`,
+      f.stepAside ? ' · steps aside when you use the Mac' : !f.pauseOnUserInput ? ' · does not wait for your mouse or keyboard' : ' · stays in front while you use the Mac',
+    );
+    // How many of the options under "More options" are not as the page starts with them.
+    const changed = [f.model, f.folder, f.userIdleMs, f.frontmostTimeoutMs, f.stepAside && f.stepAsideSeconds].filter(v => v !== '' && v !== false).length
+      + [steps !== S.factory.maxTurns, minutes !== S.factory.minutes, !f.pauseOnUserInput, !f.stepAside, !f.statusIcon].filter(Boolean).length;
+    $('optionsCount').hidden = !changed;
+    $('optionsCount').textContent = changed;
+    $('asideSecondsRow').hidden = !f.stepAside;
+    $('examples').hidden = Boolean($('goal').value.trim());
+    $('folder').disabled = Boolean(continuing);
+  }
+  $('optionsToggle').addEventListener('click', () => {
+    const open = $('options').hidden;
+    $('options').hidden = !open;
+    $('optionsToggle').setAttribute('aria-expanded', open);
+  });
+  $('resetOptions').addEventListener('click', () => { fillForm({}, {}); toast('The options are back to the defaults'); });
+  $('examples').addEventListener('click', (e) => {
+    const example = e.target.closest('.example');
+    if (!example) return;
+    $('goal').value = example.dataset.goal;
+    grow();
+    formChanged();
+    $('goal').focus();
   });
 
-  function showJobs(jobs, defaults) {
-    const key = JSON.stringify(jobs) + running;
-    if (key === jobsShown) return;
-    jobsShown = key;
-    $('jobsBox').hidden = !jobs.length;
-    const list = $('jobs');
-    list.textContent = '';
-    for (const job of jobs) {
-      const li = document.createElement('li');
-      const what = document.createElement('div');
-      what.className = 'what';
-      const name = document.createElement('b');
-      name.textContent = job.name;
-      const goal = document.createElement('span');
-      goal.textContent = job.goal;
-      goal.title = job.goal;
-      what.append(name, goal);
-      const button = (text, action, cls) => { const b = document.createElement('button'); b.textContent = text; if (cls) b.className = cls; b.onclick = action; return b; };
-      const run = button('Run', async () => {
-        try { await call('POST', '/run', { job: job.name }); } catch (err) { $('note').textContent = err.message; }
-      }, 'go');
-      run.disabled = running;
-      // Edit puts the job in the form: change it and save under the same name to replace it.
-      const edit = button('Edit', () => {
-        $('jobName').value = job.name;
-        $('goal').value = job.goal;
-        $('model').value = job.model ?? defaults.model;
-        $('turns').value = job.maxTurns ?? defaults.maxTurns;
-        $('minutes').value = job.minutes ?? defaults.minutes;
-        $('signedIn').checked = job.signedIn !== false;
-        $('autoApprove').checked = job.autoApprove === true;
-        $('images').checked = job.images === true;
-        $('goal').focus();
-        $('note').textContent = `Editing "${job.name}". Save as job to keep the changes.`;
-      });
-      const remove = button('Delete', async () => {
-        if (!confirm(`Delete the job "${job.name}"? Its earlier runs stay.`)) return;
-        try { await call('POST', '/jobs/delete', { name: job.name }); } catch (err) { $('note').textContent = err.message; }
-      });
-      li.append(what, run, edit, remove);
-      list.append(li);
+  function complain(text) {
+    $('formError').textContent = text ? sentence(text) : '';
+    $('formError').hidden = !text;
+  }
+  function setContinuing(name) {
+    continuing = name || null;
+    $('continuing').hidden = !continuing;
+    $('continuingText').textContent = continuing ? `Continuing in ${continuing}` : '';
+    $('continuingText').title = continuing ? 'The run carries on in that folder, from the files it holds.' : '';
+    $('folder').value = continuing || '';
+    formChanged();
+  }
+  $('continuingCancel').addEventListener('click', () => setContinuing(null));
+
+  async function start() {
+    complain('');
+    if (!$('goal').value.trim()) { complain('Type what the browser should do.'); $('goal').focus(); return; }
+    if (!ready()) { openSettings(); return; }
+    $('start').disabled = true;
+    try {
+      await call('POST', '/run', readForm());
+      $('goal').value = '';
+      grow();
+      setContinuing(null);
+      soon();
+    } catch (err) { complain(err.message); $('start').disabled = false; }
+  }
+  $('start').addEventListener('click', start);
+
+  // The same run as a command for the terminal.
+  function command(f) {
+    const q = (text) => `'${String(text).replace(/'/g, `'\\''`)}'`;
+    const parts = ['browser-agent'];
+    if (f.model) parts.push('--model', q(f.model));
+    if (f.continueFrom || f.folder) parts.push('--out', q(`${S.where.runsDir}/${f.continueFrom || f.folder}`));
+    if (!f.signedIn) parts.push('--private');
+    if (f.autoApprove) parts.push('--auto-approve');
+    if (f.images) parts.push('--images');
+    if (Number(f.maxTurns) > 0 && Math.ceil(Number(f.maxTurns)) !== S.factory.maxTurns) parts.push('--max-turns', Math.ceil(Number(f.maxTurns)));
+    if (Number(f.minutes) > 0 && Number(f.minutes) !== S.factory.minutes) parts.push('--minutes', Number(f.minutes));
+    if (!f.pauseOnUserInput) parts.push('--no-pause-on-user-input');
+    if (f.userIdleMs !== '') parts.push('--user-idle-ms', Number(f.userIdleMs));
+    if (f.frontmostTimeoutMs !== '') parts.push('--frontmost-timeout-ms', Number(f.frontmostTimeoutMs));
+    if (!f.stepAside) parts.push('--no-step-aside');
+    else if (f.stepAsideSeconds !== '') parts.push('--step-aside-seconds', Number(f.stepAsideSeconds));
+    if (!f.statusIcon) parts.push('--no-status-icon');
+    const goal = f.goal.trim() || 'your goal';
+    parts.push(goal.startsWith('-') ? `-- ${q(goal)}` : q(goal));
+    return parts.join(' ');
+  }
+  // Put text on the clipboard; true when it is there. Where the browser will
+  // not let a page do that, the text is shown, selected, to copy by hand.
+  async function copy(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch { /* shown instead */ }
+    $('copyText').value = text;
+    $('copyDialog').showModal();
+    $('copyText').focus();
+    $('copyText').select();
+    return false;
+  }
+  $('copyDone').addEventListener('click', () => $('copyDialog').close());
+  $('copyCommand').addEventListener('click', async () => { if (await copy(command(readForm()))) toast('Copied. Paste it in a terminal.'); });
+
+  // ——— Home: jobs ————————————————————————————————————————————————
+  let editing = null;      // the job the form was filled from
+  // What a run will do differently from the usual, as a few words each.
+  function tagsOf(o, withModel) {
+    const tags = [];
+    if (o.signedIn === false) tags.push(['A private window']);
+    if (o.autoApprove === true) tags.push(['Auto-approve', 'caution']);
+    if (withModel && o.model) tags.push([o.model]);
+    if (Number(o.maxTurns) > 0 && Number(o.maxTurns) !== S.factory.maxTurns) tags.push([count(Number(o.maxTurns), 'step')]);
+    if (Number(o.minutes) > 0 && Number(o.minutes) !== S.factory.minutes) tags.push([count(Number(o.minutes), 'minute')]);
+    if (o.stepAside === false) tags.push(['Stays in front']);
+    return tags.map(([text, cls]) => h('span', { class: `tag ${cls || ''}`, text }));
+  }
+  $('saveJob').addEventListener('click', () => {
+    complain('');
+    if (!$('goal').value.trim()) { complain('Type what the browser should do, then save it as a job.'); $('goal').focus(); return; }
+    $('jobName').value = editing || '';
+    $('jobError').hidden = true;
+    $('jobDialog').showModal();
+    $('jobName').select();
+  });
+  async function saveJob() {
+    const name = $('jobName').value.trim();
+    try {
+      const { continueFrom, folder, ...kept } = readForm();
+      await call('POST', '/jobs/save', { name, ...kept });
+      $('jobDialog').close();
+      editing = name;
+      toast(`Saved the job “${short(name, 40)}”`);
+      soon();
+    } catch (err) { $('jobError').textContent = sentence(err.message); $('jobError').hidden = false; }
+  }
+  $('jobSave').addEventListener('click', saveJob);
+  $('jobName').addEventListener('keydown', (e) => { if (e.key === 'Enter') saveJob(); });
+  $('jobCancel').addEventListener('click', () => $('jobDialog').close());
+
+  let jobsDrawn = null;
+  function drawJobs() {
+    const key = JSON.stringify(S.jobs) + S.running;
+    if (key === jobsDrawn) return;
+    jobsDrawn = key;
+    $('jobsSection').hidden = !S.jobs.length;
+    $('jobsCount').textContent = S.jobs.length;
+    const grid = $('jobs');
+    grid.textContent = '';
+    for (const job of S.jobs) {
+      const tags = tagsOf(job, true);
+      grid.append(h('article', { class: 'job card' },
+        h('h3', { text: job.name }),
+        h('p', { text: job.goal, title: job.goal }),
+        tags.length ? h('div', { class: 'chips' }, tags) : null,
+        h('div', { class: 'actions' },
+          h('button', { type: 'button', class: 'btn sm', disabled: S.running, onclick: () => call('POST', '/run', { job: job.name }).then(soon, err => toast(sentence(err.message))) }, icon('play'), 'Run'),
+          h('span', { class: 'grow' }),
+          // Edit puts the job in the form: change it and save under the same name to replace it.
+          h('button', { type: 'button', class: 'btn ghost sm', onclick: () => {
+            editing = job.name;
+            setContinuing(null);
+            // As the job runs: what it leaves out is the runner's own default, which for screenshots is off.
+            fillForm({ images: false, ...job }, { goal: job.goal, model: job.model });
+            $('options').hidden = false;
+            $('optionsToggle').setAttribute('aria-expanded', true);
+            $('composer').scrollIntoView({ behavior: 'smooth', block: 'center' });
+            $('goal').focus({ preventScroll: true });
+            toast(`Editing “${short(job.name, 40)}”. Save it as a job again to keep the changes.`);
+          } }, 'Edit'),
+          h('button', { type: 'button', class: 'btn ghost sm', onclick: async () => {
+            if (!await confirmed({ title: 'Delete this job?', text: `“${job.name}” will be gone. The runs it made stay in the runs folder.`, yes: 'Delete it' })) return;
+            call('POST', '/jobs/delete', { name: job.name }).then(soon, err => toast(sentence(err.message)));
+          } }, 'Delete'),
+        ),
+      ));
     }
   }
 
-  function show(state) {
-    // Another run than the one on screen: start its log from the top.
-    if (state.id !== runId) { runId = state.id; next = 0; $('log').textContent = ''; return; }
+  // ——— Home: earlier runs ————————————————————————————————————————
+  // How a run ended, as a mark and a few words.
+  function outcome(run) {
+    if (run.tripwire) return { cls: 'bad', icon: 'shield', title: 'Emergency stop' };
+    if (run.status === 'done') return run.success === false ? { cls: 'warn', icon: 'alert', title: 'Finished, but the goal was not met' } : { cls: 'ok', icon: 'check', title: 'Done' };
+    if (run.status === 'stopped') return { cls: '', icon: 'stop', title: 'Stopped' };
+    if (run.status === 'failed') return { cls: 'bad', icon: 'x', title: 'Failed' };
+    return { cls: '', icon: 'clock', title: 'Did not finish' };
+  }
+  const mark = (how) => h('span', { class: `mark ${how.cls}`, title: how.title }, icon(how.icon));
+  const reveal = (body) => call('POST', '/open', body).catch(err => toast(sentence(err.message)));
+  // Put an earlier goal back in the form: to continue in its folder, or to run it again.
+  function again(goal, { folder, options, model } = {}) {
+    editing = null;
+    if (options) fillForm(options, { goal, model }); else { $('goal').value = goal; grow(); }
+    setContinuing(folder || null);
+    location.hash = '';
+    route();
+    $('goal').focus();
+  }
+  $('openRuns').addEventListener('click', () => reveal({ runs: true }));
+
+  let runsDrawn = null;
+  let allRuns = false;
+  const RUNS_FIRST = 6;
+  function drawRuns() {
+    const key = JSON.stringify(S.runs) + S.running + S.folder + allRuns;
+    if (key === runsDrawn) return;
+    runsDrawn = key;
+    $('runsSection').hidden = !S.runs.length;
+    $('runsCount').textContent = S.runs.length;
+    const list = $('runs');
+    list.textContent = '';
+    for (const run of allRuns ? S.runs : S.runs.slice(0, RUNS_FIRST)) {
+      // The run on this page is shown with its steps; any other, from its folder.
+      const here = run.name === S.folder && S.id > 0;
+      const live = here && S.running;
+      const how = outcome(run);
+      const facts = [live ? 'Going now' : when(run.started || run.ended) || run.name,
+        run.turns != null ? count(run.turns, 'step') : null,
+        run.files != null ? count(run.files, 'file') : null,
+        run.cost != null ? dollars(run.cost) : null,
+        run.status ? null : live ? null : 'did not finish'].filter(Boolean);
+      list.append(h('li', { class: 'run-row' },
+        live ? h('span', { class: 'mark live', title: 'Going now' }, h('span', { class: 'spin' })) : mark(how),
+        h('a', { class: 'what', href: here ? '#run' : `#run/${encodeURIComponent(run.name)}` },
+          h('span', { class: 'g', text: run.goal || run.name }),
+          h('span', { class: 'm', text: facts.join(' · ') })),
+        h('span', { class: 'acts' },
+          live ? null : h('button', { type: 'button', class: 'btn ghost sm', title: 'Carry on in the same folder, from the files it holds', onclick: () => again(run.goal, { folder: run.name }) }, 'Continue'),
+          h('button', { type: 'button', class: 'btn ghost sm', title: 'Show its folder in the Finder', 'aria-label': 'Show its folder in the Finder', onclick: () => reveal({ folder: run.name }) }, icon('folder'))),
+      ));
+    }
+    $('moreRuns').hidden = S.runs.length <= RUNS_FIRST;
+    $('moreRuns').textContent = allRuns ? 'Show fewer' : `Show all ${S.runs.length}`;
+  }
+  $('moreRuns').addEventListener('click', () => { allRuns = !allRuns; drawRuns(); });
+
+  function drawHome() {
     if (!filled) {
-      $('model').value = state.defaults.model;
-      $('turns').value = state.defaults.maxTurns;
-      $('minutes').value = state.defaults.minutes;
       filled = true;
+      fillForm(S.defaults, {});
+      if ($('goal').value) grow();
     }
-    // Earlier runs, unless the list is open or one is chosen.
-    const list = $('continue');
-    if (document.activeElement !== list && !list.value) {
-      list.length = 1;
-      for (const run of state.runs) {
-        const option = new Option(run.goal ? `${run.name.slice(0, 17)} · ${run.goal.slice(0, 60)}` : run.name, run.name);
-        option.dataset.goal = run.goal;
-        list.add(option);
+    $('model').placeholder = S.settings.model ? `${S.settings.model} (from Settings)` : 'The model in Settings';
+    $('setup').hidden = ready();
+    $('setupSub').textContent = S.settings.model ? 'The model is set. It still needs a key.' : 'It takes a model id and, for most servers, a key.';
+    $('going').hidden = !S.running;
+    $('goingGoal').textContent = S.running ? S.goal : '';
+    $('start').disabled = S.running;
+    $('start').title = S.running ? 'A run is going. One run works at a time.' : '';
+    drawJobs();
+    drawRuns();
+    const foot = $('foot');
+    if (foot.dataset.for !== S.where.runsDir) {
+      foot.dataset.for = S.where.runsDir;
+      foot.textContent = '';
+      foot.append('The agent works in a Chrome of its own, tinted ', h('span', { class: 'swatch' }), 'so you can tell its window apart. Runs are saved in ', h('span', { class: 'mono', text: tilde(S.where.runsDir) }), '.');
+    }
+  }
+
+  // ——— A run: its steps ————————————————————————————————————————————
+  // What each tool is called here: an icon, a name for when it fails, and
+  // what it is doing while it is at it.
+  const TOOLS = {
+    navigate: ['compass', 'Opening a page', a => `Opening ${place(a.url)}`],
+    click: ['cursor', 'A click', () => 'Clicking'],
+    hover: ['cursor', 'Moving the mouse', () => 'Moving the mouse'],
+    type: ['keyboard', 'Typing', a => (/\{\{password:/i.test(a.text || '') ? 'Typing the password' : `Typing ${quoted(a.text)}`)],
+    press: ['keyboard', 'A key press', a => `Pressing ${[...(Array.isArray(a.modifiers) ? a.modifiers : []), a.key].filter(Boolean).join('+')}`],
+    scroll: ['scroll', 'Scrolling', a => `Scrolling ${a.direction || ''}`.trim()],
+    read_page: ['eye', 'Reading the page', a => (a.whole ? 'Reading the whole page' : 'Reading the page')],
+    read_text: ['eye', 'Reading text', () => 'Reading text on the page', 'Read text on the page'],
+    take_screenshot: ['camera', 'A screenshot', () => 'Taking a screenshot'],
+    capture_burst: ['camera', 'Taking pictures', () => 'Taking pictures for 5 seconds'],
+    keep_frame: ['camera', 'Keeping a picture', () => 'Keeping a picture'],
+    get_files: ['download', 'Listing the page’s files', () => 'Listing the files on the page', 'Listed the files on the page'],
+    save_file: ['download', 'Saving a file', () => 'Saving a file'],
+    upload_file: ['upload', 'Giving the page a file', a => `Giving the page ${a.file || 'a file'}`],
+    back: ['back', 'Going back', () => 'Going back'],
+    wait: ['clock', 'Waiting', a => (a.ms ? `Waiting ${a.ms} ms` : 'Waiting')],
+    list_tabs: ['tabs', 'Looking at the tabs', () => 'Looking at the open tabs'],
+    switch_tab: ['tabs', 'Switching tabs', () => 'Switching to another tab'],
+    close_tab: ['tabs', 'Closing a tab', () => 'Closing a tab'],
+    answer_dialog: ['message', 'Answering a dialog', () => 'Answering the page’s dialog'],
+    write_file: ['file', 'Writing a file', a => `Writing ${a.name || 'a file'}`],
+    append_file: ['file', 'Adding to a file', a => `Adding to ${a.name || 'a file'}`],
+    read_file: ['file', 'Reading a file', a => `Reading ${a.name || 'a file'}`],
+    list_files: ['folder', 'Counting the files', () => 'Counting the files in the folder'],
+    set_finish_line: ['flag', 'Setting the finish line', () => 'Setting the finish line'],
+    ask_user: ['question', 'A question for you', () => 'Asking you a question'],
+    new_password: ['key', 'Making a password', a => `Making a password for ${a.site || 'the new account'}`],
+    done: ['check', 'Finishing', () => 'Finishing'],
+  };
+  const toolOf = (name) => TOOLS[name] || ['spark', name, () => name];
+
+  const FEED_MOST = 800;   // steps kept on the page; the log has every one
+  let run = null;          // what the steps on the page add up to
+  function resetRun() {
+    run = { turn: 0, in: 0, out: 0, cached: 0, cost: null, pending: null, rows: 0, promptFor: null };
+    $('feed').textContent = '';
+    $('log').textContent = '';
+    $('feedEmpty').hidden = false;
+    $('tellNote').textContent = '';
+    asked = null;
+    resultFor = null;
+  }
+  // One row of the list of steps.
+  function row({ icon: name, cls, title, detail, at }) {
+    const body = h('div', { class: 'body' }, h('p', { class: 'title', text: title }), detail ? h('p', { class: 'detail', text: detail }) : null);
+    const ico = h('span', { class: 'ico' }, icon(name));
+    const li = h('li', { class: `step ${cls || ''}` }, ico, body, h('span', { class: 'meta', text: at ? clock(at) : '', title: run.turn ? `Reply ${run.turn} from the model` : '' }));
+    const feed = $('feed');
+    feed.append(li);
+    if (++run.rows > FEED_MOST) { feed.firstElementChild.remove(); run.rows--; }
+    $('feedEmpty').hidden = true;
+    return { li, body, ico };
+  }
+  // A long answer is folded away under its first line.
+  function folded(body, rest, label) {
+    if (rest) body.append(h('details', { class: 'more' }, h('summary', { text: label }), h('pre', { class: 'block', text: rest, tabindex: '0' })));
+  }
+  function onEvent(e) {
+    switch (e.type) {
+      case 'turn':
+        run.turn = e.turn; run.in += e.in; run.out += e.out; run.cached += e.cached;
+        if (e.cost != null) run.cost = (run.cost ?? 0) + e.cost;
+        break;
+      case 'call': {
+        const [name, noun, doing] = toolOf(e.tool);
+        const a = e.args || {};
+        if (e.skipped) {
+          row({ icon: name, cls: 'skipped', title: `${noun}: not carried out`, detail: `The ${e.skipped} step before it did not work, so this one was left.`, at: e.at });
+        } else if (e.tool === 'done') {
+          row({ icon: 'check', cls: 'finished', title: 'Called it finished', at: e.at });
+        } else {
+          const made = row({ icon: name, cls: 'pending', title: `${doing(a)}…`, at: e.at });
+          if (a.memo) made.body.append(h('p', { class: 'memo', text: a.memo, title: 'The model’s note to itself on this step' }));
+          run.pending = { ...made, tool: e.tool, args: a, doing: doing(a) };
+        }
+        break;
       }
+      case 'answer': {
+        const said = e.text.replace(/^(ok|error): /, '');
+        const [first, ...more] = said.split('\n');
+        const rest = more.join('\n').trim();
+        if (!run.pending) {
+          // No step before it: the model's own words, or the runner's about the reply.
+          const made = row({ icon: e.ok ? 'message' : 'shield', cls: e.ok ? 'said' : 'failed', title: e.ok ? 'The model said' : 'Stopped', detail: short(first, 600), at: e.at });
+          folded(made.body, rest, 'The rest of it');
+          break;
+        }
+        const { li, body, tool, args } = run.pending;
+        run.pending = null;
+        li.classList.remove('pending');
+        const title = body.querySelector('.title');
+        const memo = body.querySelector('.memo');
+        const under = (text) => { const p = h('p', { class: 'detail', text }); if (memo) memo.before(p); else body.append(p); };
+        const [, noun, , past] = toolOf(tool);
+        if (!e.ok) {
+          li.classList.add('failed');
+          title.textContent = `${noun} did not work`;
+          under(short(said.replace(/\n+/g, ' '), 700));
+        } else if (tool === 'set_finish_line') {
+          li.classList.add('flagged');
+          title.textContent = /is now:/.test(first) ? 'Changed the finish line' : 'Set the finish line';
+          under(first.replace(/^the finish line is (set|now|unchanged): /, ''));
+        } else if (tool === 'ask_user') {
+          title.textContent = `Asked you: ${args.question || ''}`;
+          under(`You answered: ${first.replace(/^the user answered: /, '')}`);
+        } else if (past && rest) {
+          title.textContent = past;
+          folded(body, rest, 'What it got');
+        } else {
+          title.textContent = sentence(short(first, 300));
+          folded(body, rest, 'The rest of it');
+        }
+        break;
+      }
+      case 'finishLine': row({ icon: 'flag', cls: 'flagged', title: 'The finish line was given with the goal', detail: e.text, at: e.at }); break;
+      case 'told': row({ icon: 'message', cls: 'told', title: 'You told it', detail: e.text, at: e.at }); break;
+      case 'note': if (e.text) row({ icon: 'info', cls: 'info', title: sentence(e.text), at: e.at }); break;
+      default: break;
+    }
+  }
+  function logLine(line) {
+    const log = $('log');
+    const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
+    log.append(`${line}\n`);
+    if (atEnd) log.scrollTop = log.scrollHeight;
+  }
+
+  // ——— A run: the top of it ————————————————————————————————————————
+  let asked = null;        // the question on the page
+  let resultFor = null;    // the run whose result is drawn
+  const HELD = {
+    'not-frontmost': 'Its Chrome window is not in front, so it waits. It uses the real mouse and keyboard, and only in its own window.',
+    'user-active': 'Waiting while you use the mouse or keyboard. It carries on when you stop.',
+  };
+  function drawRun() {
+    const going = S.running;
+    const done = !going && S.result;
+    $('runBack').textContent = going ? 'Start' : 'A new goal';
+    $('runProgress').hidden = !going || Boolean(S.question) || Boolean(S.hold);
+    $('live').hidden = Boolean(done);
+    $('result').hidden = !done;
+    $('tellBox').hidden = !going;
+
+    if (going) {
+      const pill = $('statePill');
+      const state = S.stopping ? ['waiting', 'Stopping'] : S.question ? ['needs', 'Needs your answer'] : S.hold ? ['waiting', 'Waiting'] : ['working', 'Working'];
+      pill.className = `pill ${state[0]}`;
+      if ($('stateText').textContent !== state[1]) $('stateText').textContent = state[1];
+      $('stop').disabled = S.stopping;
+      $('runGoal').textContent = S.goal;
+      const chips = $('runChips');
+      const o = S.options || {};
+      const key = JSON.stringify(o);
+      if (chips.dataset.for !== key) {
+        chips.dataset.for = key;
+        chips.replaceChildren(...[
+          o.job ? h('span', { class: 'tag', text: `Job: ${o.job}` }) : null,
+          o.continued ? h('span', { class: 'tag', text: 'Continues an earlier run' }) : null,
+          h('span', { class: 'tag', text: o.signedIn ? 'Your signed-in windows' : 'A private window' }),
+          h('span', { class: `tag ${o.autoApprove ? 'caution' : ''}`, text: o.autoApprove ? 'Auto-approve' : 'Asks first' }),
+          h('span', { class: 'tag', text: o.images ? 'Sees screenshots' : 'Text only' }),
+          o.form?.stepAside ? h('span', { class: 'tag', title: 'The browser is minimized while you use the Mac, and comes back once you have been quiet', text: 'Steps aside' }) : null,
+          o.form?.pauseOnUserInput === false ? h('span', { class: 'tag caution', title: 'It uses the mouse and keyboard even while you do', text: 'Does not wait for you' }) : null,
+          o.model ? h('span', { class: 'tag', text: o.model }) : null,
+        ].filter(Boolean));
+      }
+      $('runFinish').textContent = S.finishLine || 'Not set yet. The model says what “finished” will mean before it starts.';
+      // What it is doing right now.
+      const hold = S.hold;
+      const held = !S.stopping && !S.question && hold;
+      // The question has a card of its own, just below.
+      $('now').hidden = Boolean(S.question) && !S.stopping;
+      $('now').classList.toggle('held', Boolean(held));
+      $('front').hidden = !(held && hold.reason === 'not-frontmost');
+      $('nowText').textContent = S.stopping ? 'Stopping after the step in hand…'
+        : S.question ? 'Waiting for your answer.'
+        : held ? (hold.reason === 'away' ? `Put away while you use the Mac. It comes back ${hold.secondsLeft} s after you stop.` : HELD[hold.reason] || 'Waiting.')
+        : run.pending ? `${run.pending.doing}…`
+        : run.turn ? 'Thinking about the next step…' : 'Getting the browser ready…';
+      tick();
     }
 
-    for (const line of state.lines) $('log').append(line + '\n');
-    if (state.lines.length) $('log').scrollTop = $('log').scrollHeight;
-    next = state.next;
-
-    running = state.running;
-    showJobs(state.jobs, state.defaults);
-    $('go').disabled = state.running;
-    $('stop').hidden = !state.running;
-    $('tellBox').hidden = !state.running;
-    if (!state.running) $('tellNote').textContent = '';
-    $('logBox').hidden = next === 0;
-    $('note').textContent = state.running ? 'Working in the browser. Leave the mouse and keyboard alone; this page comes back when it is done or has a question.' : '';
-
-    if (state.question !== asked) {
-      asked = state.question;
+    // The question, when there is one.
+    if (S.question !== asked) {
+      asked = S.question;
       $('askBox').hidden = !asked;
       $('question').textContent = asked || '';
-      if (asked) { $('answer').value = ''; $('answer').focus(); }
+      if (asked) { $('answer').value = ''; if (where().view === 'run') $('answer').focus(); }
     }
 
-    const result = state.running ? null : state.result;
-    $('resultBox').hidden = !result;
-    if (result) {
-      folder = result.folder || null;
-      const outcome = result.status === 'done' ? (result.success ? 'Done' : 'Done, but the goal was not met') : result.status === 'stopped' ? 'Stopped' : 'Failed';
-      // The count sits next to the outcome, to hold against what was asked for.
-      $('status').textContent = `${outcome} · ${result.files.length} ${result.files.length === 1 ? 'file' : 'files'} in the folder`;
-      // A line that was changed shows where it started, and why it moved.
-      const versions = result.finishLines || [];
-      const moved = versions.length > 1 ? ` (it was first: ${versions[0].line}; changed because: ${versions.at(-1).why || 'no reason was given'})` : '';
-      $('finishLine').textContent = result.finishLine ? `The model's finish line: ${result.finishLine}${moved}` : '';
-      $('summary').textContent = result.summary;
-      $('files').textContent = [result.files.length ? `Saved: ${result.files.slice(0, 20).join(', ')}${result.files.length > 20 ? `, … and ${result.files.length - 20} more` : ''}` : 'No files were saved.', `${result.turns} steps · ${result.tokens.in + result.tokens.out} tokens${result.cost != null ? ` · $${result.cost.toFixed(4)}` : ''}`].join('  ·  ');
-      $('open').hidden = !folder;
+    if (done && resultFor !== S.id) {
+      resultFor = S.id;
+      // A step that was in hand when the run ended is not going any more.
+      for (const li of document.querySelectorAll('#feed .pending')) li.classList.remove('pending');
+      run.pending = null;
+      $('feedEmpty').hidden = run.rows > 0;
+      $('feedEmpty').textContent = 'It ended before its first step.';
+      const r = S.result;
+      const view = resultView({
+        ...r, goal: S.goal, folder: r.folder || null, took: S.endedAt - S.startedAt,
+        files: (r.files || []).map(name => ({ name })), fileCount: (r.files || []).length,
+        options: S.options,
+      });
+      $('result').replaceChildren(...view);
     }
+    if (going) $('feedEmpty').textContent = 'Getting the browser ready…';
   }
-
-  async function poll() {
-    try { show(await call('GET', `/state?from=${next}`)); }
-    catch { $('note').textContent = 'Lost touch with browser-agent. Is it still running in the terminal?'; }
-    setTimeout(poll, next === 0 ? 100 : 1000);
+  // The clock, the count of replies and what it has cost so far.
+  function tick() {
+    if (!S?.running) return;
+    const o = S.options || {};
+    const facts = [ticking(Date.now() - skew - S.startedAt)];
+    if (run.turn) facts.push(`step ${run.turn}${o.maxTurns ? ` of ${o.maxTurns.toLocaleString('en-US')}` : ''}`);
+    if (run.in + run.out) facts.push(`${tokens(run.in + run.out)} tokens`);
+    if (run.cost != null) facts.push(dollars(run.cost));
+    $('liveStats').textContent = facts.join(' · ');
   }
+  setInterval(tick, 1000);
 
-  $('go').onclick = async () => {
-    try {
-      await call('POST', '/run', { ...form(), continueFrom: $('continue').value });
-      $('continue').value = '';
-    } catch (err) { $('note').textContent = err.message; }
-  };
-  $('save').onclick = async () => {
-    try {
-      const name = $('jobName').value.trim();
-      await call('POST', '/jobs/save', { name, ...form() });
-      $('note').textContent = `Saved the job "${name}".`;
-    } catch (err) { $('note').textContent = err.message; }
-  };
-  $('jobName').onkeydown = (e) => { if (e.key === 'Enter') $('save').click(); };
-  $('stop').onclick = () => call('POST', '/stop');
-  $('send').onclick = () => call('POST', '/answer', { text: $('answer').value });
-  $('tellSend').onclick = async () => {
+  $('stop').addEventListener('click', () => call('POST', '/stop').then(soon));
+  $('liveFolder').addEventListener('click', () => reveal({ folder: S.folder }));
+  $('front').addEventListener('click', () => call('POST', '/front').then(soon, err => toast(sentence(err.message))));
+  const answerIt = () => call('POST', '/answer', { text: $('answer').value }).then(soon);
+  $('send').addEventListener('click', answerIt);
+  $('answer').addEventListener('keydown', (e) => { if (e.key === 'Enter') answerIt(); });
+  async function tellIt() {
     try {
       await call('POST', '/tell', { text: $('tell').value });
       $('tell').value = '';
-      $('tellNote').textContent = 'Passed on. It will see it before its next step.';
-    } catch (err) { $('tellNote').textContent = err.message; }
-  };
-  $('tell').onkeydown = (e) => { if (e.key === 'Enter') $('tellSend').click(); };
-  $('answer').onkeydown = (e) => { if (e.key === 'Enter') $('send').click(); };
-  $('open').onclick = () => call('POST', '/open', { folder }).catch(err => { $('note').textContent = err.message; });
-  // Choosing an earlier run brings its goal back, to continue toward it.
-  $('continue').onchange = (e) => { const goal = e.target.selectedOptions[0].dataset.goal; if (goal) $('goal').value = goal; };
-  $('goal').onkeydown = (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) $('go').click(); };
+      $('tellNote').textContent = 'Passed on. It reads it before its next step.';
+    } catch (err) { $('tellNote').textContent = sentence(err.message); }
+  }
+  $('tellSend').addEventListener('click', tellIt);
+  $('tell').addEventListener('keydown', (e) => { if (e.key === 'Enter') tellIt(); });
+
+  // The three views of what the run did.
+  const TABS = { tabSteps: 'paneSteps', tabLog: 'paneLog', tabPrompt: 'panePrompt' };
+  for (const [tab, pane] of Object.entries(TABS)) {
+    $(tab).addEventListener('click', () => {
+      for (const [t, p] of Object.entries(TABS)) { $(t).setAttribute('aria-selected', t === tab); $(p).hidden = p !== pane; }
+      $('order').hidden = tab !== 'tabSteps';
+      if (tab === 'tabLog') $('log').scrollTop = $('log').scrollHeight;
+      if (tab === 'tabPrompt') loadPrompt();
+    });
+  }
+  $('order').addEventListener('click', () => {
+    const oldest = $('feed').classList.toggle('oldest-first');
+    $('orderText').textContent = oldest ? 'Oldest first' : 'Newest first';
+  });
+  async function loadPrompt() {
+    if (run.promptFor === S.id) return;
+    try {
+      const { id, prompt } = await call('GET', '/prompt');
+      if (prompt) run.promptFor = id;
+      $('promptNote').textContent = prompt ? 'What the model was given when the run started. The canary secret is not shown.' : 'The run has not got as far as the model yet.';
+      $('promptOpening').textContent = prompt?.opening || '';
+      $('promptInstructions').textContent = prompt?.instructions || '';
+    } catch { /* asked again the next time the tab is opened */ }
+  }
+
+  // ——— How a run ended: the run on this page, or an earlier one ————————
+  // What the model wrote, laid out: its paragraphs, and its lists (lines that
+  // start with a dash or a dot) as lists. The words go on the page as text.
+  function prose(text) {
+    const out = [];
+    for (const block of String(text).trim().split(/\n\s*\n/)) {
+      let list = null;
+      let para = [];
+      const close = () => { if (para.length) out.push(h('p', { text: para.join('\n') })); para = []; };
+      for (const line of block.split('\n')) {
+        const item = /^\s*[-*•]\s+(.*)$/.exec(line);
+        if (item) {
+          close();
+          if (!list) out.push(list = h('ul'));
+          list.append(h('li', { text: item[1] }));
+        } else if (list && /^\s+\S/.test(line)) {
+          // A line set in under an item goes on with it.
+          list.lastChild.append(`\n${line.trim()}`);
+        } else {
+          list = null;
+          para.push(line);
+        }
+      }
+      close();
+    }
+    return out;
+  }
+  function resultView(r) {
+    const how = outcome(r);
+    const facts = [];
+    if (r.turns != null) facts.push(count(r.turns, 'step'));
+    if (r.took > 0) facts.push(lasted(r.took));
+    if (r.tokens) facts.push(`${(r.tokens.in + r.tokens.out).toLocaleString('en-US')} tokens${r.tokens.cached ? ` (${tokens(r.tokens.cached)} from the cache)` : ''}`);
+    if (r.cost != null) facts.push(dollars(r.cost));
+    if (r.when) facts.unshift(r.when);
+    const versions = r.finishLines || [];
+    const files = r.files || [];
+    const FILES_SHOWN = 14;
+    const rows = [
+      r.goal ? [h('dt', { text: 'Goal' }), h('dd', { text: r.goal })] : null,
+      r.finishLine ? [h('dt', { text: 'Finish line' }), h('dd', { text: r.finishLine },
+        // A line that was changed shows where it started, and why it moved.
+        versions.length > 1 ? h('small', { text: `It was first: ${versions[0].line} Changed because: ${versions.at(-1).why || 'no reason was given'}` }) : null)] : null,
+      [h('dt', { text: 'Files' }), h('dd', {}, files.length
+        ? h('div', { class: 'files' },
+          files.slice(0, FILES_SHOWN).map(file => h('button', { type: 'button', class: 'file', title: `Show ${file.name} in the Finder`, disabled: !r.folder, onclick: () => reveal({ folder: r.folder, file: file.name }) }, icon('file'), h('span', { text: file.name }))),
+          r.fileCount > FILES_SHOWN ? h('span', { class: 'tag', text: `and ${(r.fileCount - FILES_SHOWN).toLocaleString('en-US')} more` }) : null)
+        : 'None were saved.')],
+      r.dir ? [h('dt', { text: 'Folder' }), h('dd', { class: 'mono', text: tilde(r.dir) })] : null,
+    ];
+    return [
+      h('div', { class: 'outcome' }, mark(how), h('div', {}, h('h2', { text: how.title }), h('span', { class: 'stats', text: facts.join(' · ') }))),
+      r.summary ? h('div', { class: 'summary' }, prose(sentence(r.summary))) : null,
+      h('dl', { class: 'kv' }, rows.flat()),
+      h('div', { class: 'actions' },
+        r.folder ? h('button', { type: 'button', class: 'btn primary', onclick: () => reveal({ folder: r.folder }) }, icon('folder'), 'Open the folder') : null,
+        r.folder && r.goal ? h('button', { type: 'button', class: 'btn', title: 'Carry on in the same folder, from the files it holds', onclick: () => again(r.goal, { folder: r.folder, options: r.options?.form, model: r.options?.form?.model }) }, icon('again'), 'Continue it') : null,
+        r.goal ? h('button', { type: 'button', class: 'btn', title: 'Put the goal back in the form, for a new run', onclick: () => again(r.goal, { options: r.options?.form, model: r.options?.form?.model }) }, 'Run it again') : null,
+        h('a', { class: 'btn ghost', href: '#' }, 'A new goal')),
+    ].filter(Boolean);
+  }
+
+  async function loadEarlier(name) {
+    earlierShown = name;
+    earlierTitle = '';
+    const head = $('earlierHead');
+    head.replaceChildren(h('p', { class: 'empty', text: 'Reading the run’s folder…' }));
+    $('earlierLogPane').hidden = true;
+    try {
+      const r = await call('GET', `/earlier?name=${encodeURIComponent(name)}`);
+      if (earlierShown !== name) return;
+      const took = r.started && r.ended ? new Date(r.ended) - new Date(r.started) : 0;
+      head.replaceChildren(...resultView({ ...r, folder: r.name, took, when: when(r.started || r.ended), tokens: r.tokens ? { ...r.tokens, cached: 0 } : null }));
+      $('earlierLogPane').hidden = !r.log;
+      $('earlierLogNote').hidden = !r.logCut;
+      $('earlierLog').textContent = r.log;
+      $('earlierLog').scrollTop = $('earlierLog').scrollHeight;
+      earlierTitle = short(r.goal || name, 60);
+      drawTitle();
+    } catch (err) {
+      head.replaceChildren(h('p', { class: 'empty', text: sentence(err.message) }), h('div', { class: 'actions' }, h('a', { class: 'btn', href: '#' }, 'Back to the start')));
+    }
+  }
+
+  // ——— Settings ————————————————————————————————————————————————————
+  const settings = { api: choice($('setApi')), view: flip($('viewOn'), drawViewFields) };
+  let dropKey = false;
+  function presetOf(base) {
+    const known = [...$('presets').querySelectorAll('.preset')].map(b => b.dataset.base);
+    return known.includes(base) ? base : 'other';
+  }
+  let otherChosen = false;
+  function drawPresets() {
+    const base = $('setBase').value.trim();
+    const at = otherChosen ? 'other' : presetOf(base);
+    for (const b of $('presets').querySelectorAll('.preset')) b.setAttribute('aria-pressed', b.dataset.base === at);
+    $('baseField').hidden = at === '';
+  }
+  $('presets').addEventListener('click', (e) => {
+    const b = e.target.closest('.preset');
+    if (!b) return;
+    otherChosen = b.dataset.base === 'other';
+    if (!otherChosen) $('setBase').value = b.dataset.base;
+    drawPresets();
+    drawKey();
+    if (otherChosen) $('setBase').focus();
+    $('checkResult').textContent = '';
+  });
+  $('setBase').addEventListener('input', () => { otherChosen = presetOf($('setBase').value.trim()) === 'other'; drawPresets(); drawKey(); });
+  // A key is one server's: the saved one is not kept for another address.
+  const serverOf = (address) => String(address).trim().replace(/\/+$/, '') || 'https://api.openai.com/v1';
+  function drawKey() {
+    const moved = serverOf($('setBase').value) !== serverOf(S.settings.baseURL);
+    const set = S.settings.keySet && !dropKey && !moved;
+    $('setKey').placeholder = set ? 'A key is saved. Type another to replace it.' : 'Paste the key';
+    $('removeKey').hidden = !set;
+    $('keyHint').textContent = dropKey ? 'The saved key will be taken out when you save.'
+      : moved && S.settings.keySet ? 'The saved key is for the server that was set before, so it is taken out when you save. Paste this server’s key, or leave this empty if it needs none.'
+      : `Kept in ${tilde(S.where.envFile)}, which only your account can read. It is never shown here again. A server on this Mac needs none.`;
+  }
+  $('removeKey').addEventListener('click', () => { dropKey = true; $('setKey').value = ''; drawKey(); });
+  $('setKey').addEventListener('input', () => { if ($('setKey').value && dropKey) { dropKey = false; drawKey(); } });
+  function drawViewFields() { $('setViewPort').disabled = !settings.view.value; }
+  // The phone page's address, once it is served.
+  function fillView() {
+    const view = S.view;
+    $('viewBox').hidden = !view;
+    $('viewError').hidden = !S.viewError;
+    $('viewError').textContent = S.viewError ? sentence(S.viewError) : '';
+    if (view && $('viewAddress').textContent !== view.address) {
+      $('viewAddress').textContent = view.address;
+      drawCode($('viewCode'), view.code);
+    }
+  }
+  $('copyView').addEventListener('click', async () => {
+    if (!await copy(S.view.address)) return;
+    $('copyView').lastChild.textContent = 'Copied';
+    setTimeout(() => { $('copyView').lastChild.textContent = 'Copy the address'; }, 1600);
+  });
+
+  function openSettings() {
+    const s = S.settings;
+    $('setBase').value = s.baseURL;
+    otherChosen = false;
+    drawPresets();
+    $('setModel').value = s.model;
+    settings.api.value = s.api;
+    $('setKey').value = '';
+    dropKey = false;
+    drawKey();
+    $('setTemperature').value = s.temperature;
+    $('setEffort').value = s.effort;
+    $('setContextLimit').value = s.contextLimit;
+    $('setContextShare').value = s.contextShare;
+    $('setRunsDir').value = s.runsDir;
+    $('setRunsDir').placeholder = 'runs';
+    $('runsDirHint').textContent = `Now: ${tilde(S.where.runsDir)}. A name alone is a folder in ${tilde(S.where.folder)}, where browser-agent was started; ~ is your home folder.`;
+    settings.view.value = Boolean(s.viewPort);
+    $('setViewPort').value = s.viewPort;
+    drawViewFields();
+    fillView();
+    $('setChrome').value = s.chromePath;
+    $('checkResult').textContent = '';
+    $('settingsWhere').textContent = `Saved in ${tilde(S.where.envFile)}`;
+    $('settingsWhere').className = 'where';
+    $('settingsCancel').textContent = 'Cancel';
+    $('settings').showModal();
+    (ready() ? $('settingsClose') : s.model ? $('setKey') : $('setModel')).focus();
+  }
+  function complainSettings(text) {
+    $('settingsWhere').textContent = sentence(text);
+    $('settingsWhere').className = 'where err';
+  }
+  async function saveSettings() {
+    const body = {
+      model: $('setModel').value, baseURL: $('setBase').value, api: settings.api.value,
+      temperature: $('setTemperature').value, effort: $('setEffort').value, contextLimit: $('setContextLimit').value, contextShare: $('setContextShare').value,
+      runsDir: $('setRunsDir').value, chromePath: $('setChrome').value,
+      viewPort: settings.view.value ? ($('setViewPort').value.trim() || '8765') : '',
+    };
+    if ($('setKey').value.trim()) body.apiKey = $('setKey').value.trim(); else if (dropKey) body.removeKey = true;
+    $('settingsSave').disabled = true;
+    try {
+      const saved = await call('POST', '/settings', body);
+      Object.assign(S, saved);
+      // The phone page was just switched on: its address is shown before the dialog goes.
+      const showAddress = saved.view && $('viewBox').hidden;
+      fillView();
+      if (saved.viewError) { complainSettings(saved.viewError); return; }
+      if (showAddress) {
+        $('settingsWhere').textContent = 'Saved. The address for the phone is above.';
+        $('settingsCancel').textContent = 'Close';
+        $('viewBox').scrollIntoView({ block: 'nearest' });
+      } else {
+        $('settings').close();
+        toast('Settings saved');
+      }
+      $('setKey').value = '';
+      dropKey = false;
+      drawKey();
+      soon();
+    } catch (err) { complainSettings(err.message); } finally { $('settingsSave').disabled = false; }
+  }
+  $('openSettings').addEventListener('click', openSettings);
+  $('modelChip').addEventListener('click', openSettings);
+  $('setupOpen').addEventListener('click', openSettings);
+  $('settingsSave').addEventListener('click', saveSettings);
+  $('settingsCancel').addEventListener('click', () => $('settings').close());
+  $('settingsClose').addEventListener('click', () => $('settings').close());
+  $('settings').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('input')) saveSettings(); });
+
+  // Ask the server which models it has: a check of the address and the key, and a list to choose from.
+  $('checkModels').addEventListener('click', async () => {
+    const out = $('checkResult');
+    out.className = '';
+    out.textContent = 'Asking the server…';
+    $('checkModels').disabled = true;
+    try {
+      const { models } = await call('POST', '/models', { baseURL: $('setBase').value, apiKey: $('setKey').value, removeKey: dropKey });
+      $('modelList').replaceChildren(...models.map(id => h('option', { value: id })));
+      const typed = $('setModel').value.trim();
+      out.className = 'good';
+      out.textContent = !models.length ? 'It answers.'
+        : typed && !models.includes(typed) ? `It answers, but has no model called ${typed}. It has ${models.length}: start typing to pick one.`
+        : `It answers, and has ${count(models.length, 'model')}${typed ? `, ${typed} among them` : ': start typing to pick one'}.`;
+      if (typed && models.length && !models.includes(typed)) out.className = 'err';
+      if (!typed && models.length) $('setModel').focus();
+    } catch (err) {
+      out.className = 'err';
+      out.textContent = sentence(err.message);
+    } finally { $('checkModels').disabled = false; }
+  });
+
+  // ——— The address as a code for the phone's camera ————————————————————
+  // `rows` are the code's rows of 1 (dark) and 0, as the server worked them
+  // out (see ./qr.js). Always dark on white, with the blank margin a reader
+  // needs, whatever the page's colours are.
+  function drawCode(canvas, rows) {
+    canvas.hidden = !rows;
+    if (!rows) return;
+    const margin = 4;
+    const across = rows.length + margin * 2;
+    const square = Math.ceil(300 / across);
+    canvas.width = canvas.height = across * square;
+    const pen = canvas.getContext('2d');
+    pen.fillStyle = '#fff';
+    pen.fillRect(0, 0, canvas.width, canvas.height);
+    pen.fillStyle = '#000';
+    rows.forEach((row, y) => { for (let x = 0; x < row.length; x++) if (row[x] === '1') pen.fillRect((x + margin) * square, (y + margin) * square, square, square); });
+  }
 
   poll();
+})();
 </script>
+</html>

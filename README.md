@@ -142,23 +142,25 @@ Prerequisites:
 git clone https://github.com/Taylor-Bayouth/browser-agent.git
 cd browser-agent
 npm install
-cp .env.example .env   # then fill in OPENAI_MODEL and OPENAI_API_KEY
+npm start
 ```
 
-You need a model that supports tool (function) calling and a key for it: for
-example `gpt-5` with an OpenAI API key, or a local model through Ollama (see
-`OPENAI_BASE_URL` under [Give it a goal](#give-it-a-goal); no key needed). The
-command asks for whatever `.env` leaves out; the start page (`npm start`) does
-not, so it needs both in `.env`.
+That opens the [start page](#the-start-page) in Safari. The first time, it
+asks you to choose a model: one that supports tool (function) calling, and its
+key. For example `gpt-5` with an OpenAI API key, or a local model through
+Ollama, which needs no key. Settings on the page has both as one-click choices,
+checks that the server answers, and keeps what you choose in `.env`. Then type
+a goal and press Start.
 
-Give it a goal:
+Or give it a goal from the terminal, which asks for whatever `.env` leaves out:
 
 ```bash
 node runner/cli.js "Go to github.com/trending/javascript and tell me the top \
 three repositories."
 ```
 
-You see each step as it happens. See [Give it a goal](#give-it-a-goal) below.
+Either way you see each step as it happens. See
+[Give it a goal](#give-it-a-goal) below.
 
 The first run sets the machine up. **It pauses once for a permission:** macOS
 must allow your terminal to use Accessibility. Turn it on in the System Settings
@@ -210,63 +212,100 @@ goal, and whatever the goal produces is saved as files in a folder for the run:
 | "What year was Ada Lovelace born?" | nothing: the answer is the summary |
 
 ```bash
-node runner/cli.js [options] "<goal>"
+node runner/cli.js                      # the start page, in your browser
+node runner/cli.js [options] "<goal>"   # a run, here in the terminal
 ```
 
 It is not published on npm. To have it as a command named `browser-agent`
 anywhere, run `npm link` (or `npm install -g .`) once in the cloned folder.
+Then `browser-agent` alone opens the start page, and `browser-agent "<goal>"`
+runs in the terminal.
 
-Or start it with a page to type into:
+### The start page
 
-```bash
-npm start
-```
+`browser-agent` with no goal (or `npm start`) opens a page in Safari: a box for
+the goal and a Start button, with everything the command can do within reach.
 
-That opens a page in Safari with a box for the goal and a Go button. Under
-Options are the model, the two limits, the signed-in and screenshot switches,
-and a list of earlier runs to continue. While a run is going the page shows each
-step, and a box to **tell it something while it works**: a fact, a correction,
-a place to look. The run reads it before its next step and carries on, so
-nothing has to be stopped and started again to add to a goal. When the run
-ends, or the model has a question, the page comes back to the front with the
-summary, the files that were saved and a button that opens the run's folder.
+- **Every option is on the page.** The three you choose most often sit under
+  the goal: your signed-in windows or a private one, ask first or auto-approve,
+  and whether the model sees its screenshots. **More options** has the rest,
+  each with the flag it stands for: the model for this run, the run's folder,
+  the two limits, and how it shares the mouse and keyboard with you. One line
+  under the form says in plain words what the run will do, and **Copy as a
+  command** gives the same run as a line for the terminal. Options given with
+  the command (`browser-agent --private --max-turns 50`) are what the form
+  starts from; otherwise it opens as you last used it, except auto-approve,
+  which is chosen each time.
+- **While a run goes** the page shows each step as the model takes it, in
+  plain words with the model's own note, plus the time, the steps, the tokens
+  and the cost so far. When the run is waiting because its Chrome is behind
+  another window, the page says so and has a button that brings it to the
+  front. A question from the model appears as a card to answer. A box lets you
+  **tell it something while it works**: a fact, a correction, a place to look.
+  The run reads it before its next step and carries on, so nothing has to be
+  stopped and started again to add to a goal. Stop ends the run. The full log,
+  and exactly what the model was told at the start, are a tab away.
+- **When it ends**, or the model has a question, the page comes back to the
+  front: how it ended, the summary, the files that were saved (a click shows
+  one in the Finder), and buttons to open the folder, continue in it, or run it
+  again with the same options.
+- **Saved jobs.** A goal you run again and again can be saved with its options
+  under a name. Each job has Run (starts it as saved, one click), Edit (puts it
+  back in the form; save under the same name to replace it) and Delete. They
+  are kept in `jobs.json` in the folder the page is started in, readable only
+  by your account and left out of git.
+- **Earlier runs** are listed with how each ended, read from the runs folder.
+  Click one for its summary, files and log, or Continue to carry on in its
+  folder.
+- **Settings** has what `.env` holds, so nothing has to be edited by hand: the
+  model and where it runs (OpenAI, OpenRouter, Ollama or LM Studio on this Mac,
+  or any other server's address), the API key, a button that checks the
+  connection and lists the server's models, the fine tuning, the runs folder,
+  the page for a phone (with a QR code to scan), and where Chrome is if it is
+  somewhere unusual. Saving writes those lines of `.env` in the folder
+  the page was started in and leaves every other line as it was; the next run
+  uses them, with no restart. The key is never sent back to the page once
+  saved, and a key saved for one server is not kept for, or sent to, another.
 
-A goal you run again and again can be saved as a **job**: give it a name and
-press Save as job, and the goal and its options are kept under that name. The
-jobs are listed at the top of the page, each with Run (starts it as saved, one
-click), Edit (puts it back in the form; save under the same name to replace it)
-and Delete. They are kept in `jobs.json` in the folder `npm start` runs in,
-readable only by your account and left out of git.
+The page is a single file with no framework and nothing loaded from the
+network. It is served to this computer only, and only the page that the
+command opened can start a run. `--no-open` prints the address without opening
+it, for the browser you choose (not the agent's own Chrome).
 
-It uses the settings in `.env`. The page is served to this
-computer only, and only the page that `npm start` opened can start a run.
+To work on the page itself, `node tools/demo-page.js` serves it with a pretend
+model and a pretend browser, so every state can be looked at without a key or
+a Chrome.
+
+### Settings and flags
 
 | Setting | Flag | What it is |
 |---|---|---|
 | `OPENAI_MODEL` | `--model <id>` | The model to use. It must support tool (function) calling. |
-| `OPENAI_API_KEY` | | The key for it. The command asks for it if it is not set; the start page does not ask, so put it in `.env`. |
+| `OPENAI_API_KEY` | | The key for it. The command asks for it if it is not set; on the start page, paste it under Settings. |
 | `OPENAI_BASE_URL` | `--base-url <url>` | Optional: another server that speaks the OpenAI Chat Completions API, such as a local Ollama at `http://127.0.0.1:11434/v1` (no key needed). |
 | `OPENAI_API` | `--api <chat\|responses>` | Which OpenAI API that server speaks. Default `chat` (Chat Completions, which most compatible servers offer); `responses` for a server that offers only the Responses API. |
 | `OPENAI_TEMPERATURE` | | Optional: how much the model's replies vary, 0 to 2. Sent only when set; some models refuse it. |
 | `OPENAI_REASONING_EFFORT` | | Optional: how hard the model thinks before each step, for example `low`. Sent only when set; some models refuse it. |
 | `OPENAI_CONTEXT_LIMIT` | | Optional: the model's context window, in tokens (for example `1048576`). With it, a run stops cleanly once the conversation reaches half of it, and the model is warned from 80% of that on so it can save and finish. The folder keeps what was saved, and continuing from it starts a fresh conversation. Without it there is no such stop, and a conversation that grows past what the model takes ends the run with the provider's error. |
 | `OPENAI_CONTEXT_SHARE` | | Optional: the share of the context window a run may use, more than 0 and at most 1. Default `0.5`. |
-| `VIEW_PORT` | | Optional, for `npm start`: also serve a page on this port for watching a run from a phone on the same Wi-Fi (three tabs: Watch, with pictures of the screen while a run is going and its latest steps; Prompt, with the goal, the opening message and the standing instructions the model was given, the canary hidden; Notes, with the finish line and the model's note on every step, newest first. Its one control is an emergency Stop, so it cannot start a run, answer a question or make the browser act). The address, with its key, is printed at start; the key is kept in `~/.browser-agent/view-key`. Plain HTTP, so for a home network only. The Mac's firewall asks once whether `node` may accept incoming connections, and the terminal it is started from needs Screen Recording permission (System Settings › Privacy & Security) or the Watch tab gets no pictures. |
-| | `--out <folder>` | The run's folder. Default: a new one under `runs/`. Name the folder of an earlier run to continue it. |
+| `VIEW_PORT` | | Optional, for the start page (a switch under Settings): also serve a page on this port for watching a run from a phone on the same Wi-Fi (three tabs: Watch, with pictures of the screen while a run is going and its latest steps; Prompt, with the goal, the opening message and the standing instructions the model was given, the canary hidden; Notes, with the finish line and the model's note on every step, newest first. Its one control is an emergency Stop, so it cannot start a run, answer a question or make the browser act). The address, with its key, is shown under Settings as a QR code to scan, and printed at start; the key is kept in `~/.browser-agent/view-key`. Plain HTTP, so for a home network only. The Mac's firewall asks once whether `node` may accept incoming connections, and the terminal it is started from needs Screen Recording permission (System Settings › Privacy & Security) or the Watch tab gets no pictures. |
+| `BROWSER_AGENT_RUNS_DIR` | `--runs-dir <folder>` | Where new run folders go. Default: `runs/` in the folder you run from. A leading `~` is your home folder. The start page uses it too. Each run's folder is named by when it started and the goal, for example `2026-12-21 14.30 Book a table at Nopa`. |
+| | `--out <folder>` | The run's folder. Default: a new one in the runs folder. Name the folder of an earlier run to continue it. |
 | | `--private` | Work in a private window with no sign-ins, cookies or history, removed when the run ends. By default the runner uses the agent Chrome’s signed-in windows. On success it closes only tabs Chrome and the input driver trace to this run’s clicks or keystrokes. Other tabs stay open. A failed or stopped run, or `done` with `leave_open`, keeps all tabs open. |
-| | `--auto-approve` | Do not ask before spending money, sending or posting in your name, or anything that cannot be undone: the model goes ahead when the goal calls for it and lists each such step in its summary. It still asks you to sign in and to make choices only you can make. On the start page: the Auto-approve box, off by default. |
+| | `--auto-approve` | Do not ask before spending money, sending or posting in your name, or anything that cannot be undone: the model goes ahead when the goal calls for it and lists each such step in its summary. It still asks you to sign in and to make choices only you can make. On the start page: Auto-approve, off every time the page opens. |
 | | `--images` | Also show the model the screenshots it takes. Only for a model that can read images. `capture_burst` and `keep_frame` are offered only with it. On the start page this switch, like the signed-in one, is on by default. |
 | | `--max-turns <n>`, `--minutes <n>` | Defaults to 1000 turns and 120 minutes of working time. At the time limit the runner cancels a pending model request and stops starting tool calls. A tool call already underway can finish. Time spent waiting for your answer is excluded. |
 | | `--no-pause-on-user-input` | The agent uses the real mouse and keyboard, so by default it waits while you use them and carries on once you stop. This turns that off. |
 | | `--user-idle-ms <n>` | How long you must be idle before the agent carries on. Default: your double-click interval. |
 | | `--frontmost-timeout-ms <n>` | How long to wait for the agent's Chrome to come back to the front before giving up. Default 0: wait as long as it takes. |
 | | `--no-step-aside`, `--step-aside-seconds <n>` | For working on the same Mac while a run goes, on by default: as soon as you touch the mouse or keyboard, the browser is minimized and the run holds. Once you have been quiet for `--step-aside-seconds` (default 10), it comes back full screen and carries on. `--no-step-aside` keeps the browser in front instead (the agent still waits while you use the mouse or keyboard). The time it is put away counts toward `--minutes`. |
+| | `--no-open` | With no goal: do not open the start page, only print its address. |
 | | `--no-status-icon` | Leave out the menu bar icon. By default one shows while a run goes: what it is doing (working, waiting for you, put away with a countdown, asking a question), with a Stop item that ends the run like Ctrl-C. The input driver draws it, so a driver built before it existed shows none until rebuilt (`bash native/macos/browser-input/build.sh`). |
 
-All of these can go in a `.env` file in the folder you run from (see
-`.env.example`). To keep settings for a second server, put them in a file of
-their own and start with `node --env-file=<that file> runner/cli.js …`: what it
-sets wins over `.env`. The summary goes to standard output, everything else to
+All of these settings can go in a `.env` file in the folder you run from (see
+`.env.example`); Settings on the start page writes the same file. To keep
+settings for a second server, put them in a file of their own and start with
+`node --env-file=<that file> runner/cli.js …`: what it sets wins over `.env`. The summary goes to standard output, everything else to
 standard error, and the exit status is 0 only when the model reports the goal
 met. Each turn's line in the log gives the tokens in and out, and, when the
 model's server reports them, how many of the tokens in it had cached and what
@@ -620,8 +659,9 @@ screen is missing.
 `tools/` holds a few debugging scripts, not part of the package:
 `debug-overlay.js` draws a box over every element the model is shown,
 `probe-pos.js` prints the mouse position the driver sees,
-`check-dpr.js` prints the screen scale, and `pull-visual-images.mjs <url>`
-lists the images a page reader finds. Each says how to run it at its top.
+`check-dpr.js` prints the screen scale, `pull-visual-images.mjs <url>`
+lists the images a page reader finds, and `demo-page.js` serves the start page
+with a pretend model and browser. Each says how to run it at its top.
 
 ## Contributing
 

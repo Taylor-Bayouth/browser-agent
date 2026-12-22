@@ -1,20 +1,26 @@
 #!/usr/bin/env node
 'use strict';
 
+// browser-agent: with no goal, the start page (./ui.js), opened in the browser.
 // browser-agent "<goal>": the runner (./index.js) from a terminal.
 //
-// It supplies what a terminal has and the loop does not: flags, the model id
-// and key (asked for when they are not set), the user's answers to ask_user,
-// and Ctrl-C.
+// For a run in the terminal it supplies what a terminal has and the loop does
+// not: flags, the model id and key (asked for when they are not set), the
+// user's answers to ask_user, and Ctrl-C.
 
 const readline = require('readline');
 const { Writable } = require('stream');
-const { run, DEFAULTS, modelSettings } = require('./index');
+const { run, DEFAULTS, modelSettings, runsFolder } = require('./index');
 
-const USAGE = `Usage: browser-agent [options] <goal>
+const USAGE = `Usage: browser-agent [options] [goal]
 
 Gives the browser a goal. A model works toward it in a real Chrome, and what it
 produces (data, notes, downloads) is saved in a folder for the run.
+
+With no goal it opens the start page in your browser: a box for the goal, every
+option below as a switch or a field, the settings, your saved jobs and your
+earlier runs. Options given with it are what the page starts from.
+With a goal it runs here in the terminal.
 
   --model <id>        model id (or OPENAI_MODEL)
   --base-url <url>    a server that speaks the OpenAI Chat Completions API
@@ -24,8 +30,10 @@ produces (data, notes, downloads) is saved in a folder for the run.
                       which OpenAI API that server speaks (or OPENAI_API).
                       Default chat (Chat Completions); responses for a server
                       that offers only the Responses API
-  --out <folder>      the run's folder (default: a new one under runs/). Name
-                      the folder of an earlier run to continue it
+  --runs-dir <folder> where new run folders go (or BROWSER_AGENT_RUNS_DIR).
+                      Default: runs/ in the folder you run from
+  --out <folder>      the run's folder (default: a new one in the runs
+                      folder). Name the folder of an earlier run to continue it
   --private           work in a private window with no sign-ins, cookies or
                       history, removed when the run ends. Without it the run
                       works in the agent Chrome's ordinary windows, with
@@ -58,6 +66,9 @@ Input (the agent uses the real mouse and keyboard, so it waits for you):
   --no-status-icon    do not show the menu bar icon (by default one shows
                       while the run goes: what it is doing, and a Stop item)
 
+  --no-open           with no goal: do not open the start page; its address is
+                      printed, to open in the browser you choose
+
   --help, -h          show this help
 
 Put "--" before a goal that starts with a dash.
@@ -75,7 +86,7 @@ function usage(message) {
 }
 
 function parseArgs(argv) {
-  const args = { goal: null, model: null, baseUrl: null, api: null, dir: null, signedIn: true, autoApprove: false, images: false, statusIcon: true, maxTurns: undefined, minutes: undefined, executor: {} };
+  const args = { goal: null, model: null, baseUrl: null, api: null, dir: null, runsDir: null, signedIn: true, autoApprove: false, images: false, statusIcon: true, maxTurns: undefined, minutes: undefined, executor: {} };
   const words = [];
   const value = (i, flag) => {
     if (argv[i + 1] === undefined || argv[i + 1].startsWith('--')) usage(`${flag} requires a value`);
@@ -99,6 +110,7 @@ function parseArgs(argv) {
     else if (a === '--base-url') args.baseUrl = value(i++, a);
     else if (a === '--api') args.api = value(i++, a);
     else if (a === '--out') args.dir = value(i++, a);
+    else if (a === '--runs-dir') args.runsDir = value(i++, a);
     else if (a === '--signed-in') args.signedIn = true;   // the default; kept so older commands still work
     else if (a === '--private') args.signedIn = false;
     else if (a === '--auto-approve') args.autoApprove = true;
@@ -111,6 +123,7 @@ function parseArgs(argv) {
     else if (a === '--step-aside') args.executor.stepAsideOnUserInput = true;   // the default; kept so older commands still work
     else if (a === '--no-step-aside') args.executor.stepAsideOnUserInput = false;
     else if (a === '--no-status-icon') args.statusIcon = false;
+    else if (a === '--no-open') args.open = false;
     else if (a === '--step-aside-seconds') {
       const n = Number(value(i++, a));
       if (!Number.isFinite(n) || n < 0) usage(`${a} must be a number of seconds, 0 or more`);
@@ -161,14 +174,16 @@ async function main() {
   try { process.loadEnvFile(); } catch { /* none */ }
 
   const args = parseArgs(process.argv.slice(2));
+  if (args.api && args.api !== 'chat' && args.api !== 'responses') usage('--api must be chat or responses');
+  // No goal: the start page, which has a box for it and for everything else.
+  if (!args.goal) { require('./ui').openStartPage(args); return; }
   const attended = Boolean(process.stdin.isTTY);
   const need = (what, question, options) => {
     if (!attended) usage(`no ${what} given, and this is not a terminal to ask on. Set it in the environment or in .env`);
     return ask(question, options);
   };
 
-  const goal = args.goal || await need('goal', 'What should the browser do? ');
-  if (!goal) usage('no goal given');
+  const goal = args.goal;
   const baseURL = args.baseUrl || process.env.OPENAI_BASE_URL || undefined;
   const api = args.api || process.env.OPENAI_API || 'chat';
   if (api !== 'chat' && api !== 'responses') usage('--api must be chat or responses');
@@ -196,6 +211,7 @@ async function main() {
   const result = await run(goal, {
     model, apiKey, baseURL, api, ...modelSettings(),
     dir: args.dir || undefined,
+    runsDir: runsFolder(args.runsDir ? { BROWSER_AGENT_RUNS_DIR: args.runsDir } : process.env),
     signedIn: args.signedIn,
     autoApprove: args.autoApprove,
     images: args.images,

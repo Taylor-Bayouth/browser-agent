@@ -694,6 +694,12 @@ export declare class Browser {
    */
   stepBack(): Promise<boolean>;
   /**
+   * Why input is being held back right now, or null when it is not: the
+   * browser is not in front, the person is using the Mac, or (with
+   * stepAsideOnUserInput) it is put away and comes back in `secondsLeft`.
+   */
+  holdState(): { reason: 'not-frontmost' | 'user-active' } | { reason: 'away'; secondsLeft: number } | null;
+  /**
    * Stop the input driver, and close the CDP session if this controller opened
    * it. Waits for a call already in flight. Before anything is shut down, the
    * front goes back to the app the browser took it from when the controller

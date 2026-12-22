@@ -25,6 +25,7 @@
 
 const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { safeName, withoutLocation } = require('../lib/output');
 const { cleanUrl } = require('../lib/url');
@@ -131,7 +132,9 @@ const NO_FINISH_LINE = 'error: not carried out, because no finish line is set ye
 const LOG_NAME = 'run.log';        // the runner's own file in the folder; the model cannot touch it
 const CHANGED = 'finish line changed because: ';   // the log's line after a finish line that replaced another
 const TOLD = 'the user added: ';                   // the log's line for what the user said while the run worked
-const MARKS = ['finish line: ', CHANGED, TOLD];    // how the lines start that only the runner writes, and reads back
+const GOAL = 'goal: ';                             // the log's line for the goal of a run, under the line that says when it started
+const OUTCOME = 'outcome: ';                       // the log's last line of a run: how it ended (see readRun)
+const MARKS = ['finish line: ', CHANGED, TOLD, GOAL, OUTCOME];   // how the lines start that only the runner writes, and reads back
 const READ_LIMIT = 20000;          // characters of a file shown to the model at once
 const KEEP_WRITTEN = 300;          // characters of written text kept in the conversation
 // How the shortened copy of saved text ends. A model once copied such a copy
@@ -273,6 +276,68 @@ const sizeOf = (bytes) => (bytes < 1024 ? `${bytes} bytes` : bytes < 1048576 ? `
 // fraction of a cent, so four places are kept.
 const dollars = (amount) => `$${amount.toFixed(4)}`;
 
+// How a run ended, in the words its log's last line uses (see OUTCOME).
+const outcomeWords = ({ status, success, tripwire }) =>
+  (status === 'done' ? `done, goal ${success ? 'met' : 'not met'}` : tripwire ? `${status}, emergency stop` : status);
+
+// What a run folder says about the run that last used it, for whoever lists
+// earlier runs (the start page): { goal, started, status, success, tripwire,
+// summary, finishLine, turns, tokens, cost, files }, or null when the folder
+// has no log. A run that never ended (it is still going, or the program was
+// ended) has no status. The goal, the finish line and the outcome are read from
+// lines only the runner writes (MARKS), so words from a page or a model that
+// merely start the same way are not taken for them. A log written before the
+// outcome line existed gives its status and summary, and no success.
+function readRun(dir) {
+  const file = path.join(dir, LOG_NAME);
+  let text;
+  try {
+    const size = fs.statSync(file).size;
+    if (size <= LOG_READ_WHOLE) text = fs.readFileSync(file, 'utf8');
+    else {
+      // A long log: where it starts and where it ends hold what is asked for.
+      const fd = fs.openSync(file, 'r');
+      try {
+        const part = (length, position) => { const bytes = Buffer.alloc(length); return bytes.subarray(0, fs.readSync(fd, bytes, 0, length, position)).toString('utf8'); };
+        text = `${part(LOG_READ_HEAD, 0)}\n${part(LOG_READ_TAIL, size - LOG_READ_TAIL)}`;
+      } finally { fs.closeSync(fd); }
+    }
+  } catch { return null; }
+  const lines = text.split('\n');
+  const lastStarting = (mark, from = 0, to = lines.length) => { for (let i = to - 1; i >= from; i--) if (lines[i].startsWith(mark)) return i; return -1; };
+  const at = lastStarting(GOAL);
+  const run = { goal: at < 0 ? '' : lines[at].slice(GOAL.length), started: null, status: null, success: null, tripwire: null, summary: '', finishLine: null, turns: null, tokens: null, cost: null, files: [] };
+  if (at > 0 && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(lines[at - 1])) run.started = lines[at - 1];
+  const line = lastStarting('finish line: ', at + 1);
+  if (line >= 0) run.finishLine = lines[line].slice('finish line: '.length);
+  let end = lastStarting(OUTCOME, at + 1);
+  if (end >= 0) {
+    const how = /^(done|stopped|failed)(?:, goal (met|not met))?(, emergency stop)?(?: · (\d+) turns?)?(?: · (\d+) in \/ (\d+) out)?(?: · \$([\d.]+))?$/.exec(lines[end].slice(OUTCOME.length));
+    if (how) {
+      run.status = how[1];
+      run.success = how[1] === 'done' ? how[2] === 'met' : false;
+      run.tripwire = how[3] ? 'canary' : null;
+      if (how[4]) run.turns = Number(how[4]);
+      if (how[5]) run.tokens = { in: Number(how[5]), out: Number(how[6]) };
+      if (how[7]) run.cost = Number(how[7]);
+    }
+  } else end = lines.length;
+  // The summary: from the last line that says how the run ended, after an
+  // empty line, to the outcome line (or the end of an older log).
+  for (let i = end - 1; i > at; i--) {
+    const said = /^(done|stopped|failed): /.exec(lines[i]);
+    if (!said || lines[i - 1] !== '' || (run.status && said[1] !== run.status)) continue;
+    run.status = said[1];
+    run.summary = lines.slice(i, end).join('\n').slice(said[0].length).trim();
+    break;
+  }
+  try { run.files = filesIn(dir); } catch { /* the folder went away */ }
+  return run;
+}
+const LOG_READ_WHOLE = 4 * 1048576;   // a log up to this size is read whole by readRun
+const LOG_READ_HEAD = 65536;          // of a longer one: this much of its start,
+const LOG_READ_TAIL = 1048576;        // and this much of its end
+
 // The files of a run, without the runner's log.
 function filesIn(dir) {
   return fs.readdirSync(dir, { withFileTypes: true })
@@ -295,12 +360,26 @@ function folderCount(names) {
   return `${plural(names.length, 'file')}: ${shownTypes.join(', ')}`;
 }
 
-// A new folder for a run: runs/<date>-<time>-<the goal's first words>.
-function newRunDir(goal, now = new Date()) {
+// A new folder for a run, under runsDir: "<date> <time> <the goal's first
+// words>", for example "2026-12-21 14.30 Book a table at Nopa". Date first so
+// the folders sort by when they ran; a dot in the time because the Finder
+// shows a colon as a slash. A name already taken gets " (2)", " (3)", …
+function newRunDir(goal, runsDir = 'runs', now = new Date()) {
   const two = (n) => String(n).padStart(2, '0');
-  const stamp = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
-  const slug = goal.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40).replace(/-$/, '');
-  return path.join('runs', slug ? `${stamp}-${slug}` : stamp);
+  const stamp = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())} ${two(now.getHours())}.${two(now.getMinutes())}`;
+  let words = goal.replace(/[^\p{L}\p{N}'&+-]+/gu, ' ').trim();
+  if (words.length > 50) words = words.slice(0, 51).replace(/\s+\S*$/, '') || words.slice(0, 50);
+  const base = path.join(runsDir, words ? `${stamp} ${words}` : stamp);
+  let dir = base;
+  for (let n = 2; fs.existsSync(dir); n++) dir = `${base} (${n})`;
+  return dir;
+}
+
+// The folder new runs go in: BROWSER_AGENT_RUNS_DIR, or runs/ in the working
+// folder. A leading ~ is the home folder.
+function runsFolder(env = process.env) {
+  const dir = env.BROWSER_AGENT_RUNS_DIR || 'runs';
+  return path.resolve(dir === '~' || dir.startsWith('~/') ? path.join(os.homedir(), dir.slice(1)) : dir);
 }
 
 // Whether two paths lead to one file, asked of the file system and not of how
@@ -544,8 +623,9 @@ async function completeBeforeDeadline(complete, request, remainingMs, timeLimit)
 // something breaks. Never throws once the run has started: the outcome is in
 // the result's `status`.
 //
-//   dir        the run's folder (default: a new one under runs/). Give a folder
+//   dir        the run's folder (default: a new one under runsDir). Give a folder
 //              an earlier run used and the model continues from its files
+//   runsDir    where new run folders go (default: BROWSER_AGENT_RUNS_DIR, or runs/)
 //   model, apiKey, baseURL   for the default model connection
 //   api        'chat' (default) or 'responses': which OpenAI API that server speaks
 //   temperature, effort   for the default model connection, each sent only when
@@ -593,6 +673,10 @@ async function completeBeforeDeadline(complete, request, remainingMs, timeLimit)
 //              was given (the canary hidden)
 //   onStep     ({ turn, finishLine, said, steps: [{ tool, memo, what }] }) =>
 //              void, each turn: the model's notes (its scratchpad)
+//   onBrowser  (browser) => void, once, when the run has opened its browser:
+//              for a host that shows why input is being held (holdState())
+//              or brings the window back to the front (toFront()). Not called
+//              for a browser the caller passed in
 //   browser    a controller that is already open; the caller closes it
 //
 // Returns { status: 'done' | 'stopped' | 'failed', success, summary, tripwire, finishLine,
@@ -607,7 +691,7 @@ async function run(goal, opts = {}) {
   const stopper = new AbortController();
   const signal = opts.signal ? AbortSignal.any([opts.signal, stopper.signal]) : stopper.signal;
 
-  const dir = path.resolve(opts.dir || newRunDir(goal));
+  const dir = path.resolve(opts.dir || newRunDir(goal, opts.runsDir || runsFolder()));
   fs.mkdirSync(dir, { recursive: true });
   const earlier = filesIn(dir);
   const say = opts.log || ((line) => console.error(line));
@@ -682,8 +766,10 @@ async function run(goal, opts = {}) {
   // A tripwire that stopped the run (see the canary), or null.
   let tripwire = null;
   const finish = (status, summary, success = false) => {
-    // Into the log only: the caller has the summary in the result.
+    // Into the log only: the caller has the summary in the result. The last
+    // line says how the run ended, for whoever lists earlier runs (readRun).
     record(`\n${status}: ${summary}`);
+    mark(`${OUTCOME}${outcomeWords({ status, success, tripwire })} · ${plural(turn, 'turn')} · ${tokens.in} in / ${tokens.out} out${cost !== null ? ` · ${dollars(cost)}` : ''}`);
     return { status, success, summary, tripwire, finishLine: finishLine || null, finishLines: finishLines.map(version => ({ ...version })), dir, files: filesIn(dir), turns: turn, tokens, cost };
   };
   const canary = opts.canary === false ? null : `sess_${crypto.randomBytes(12).toString('hex')}`;
@@ -691,7 +777,13 @@ async function run(goal, opts = {}) {
   const passwords = new Map();   // site → the password new_password made, or the keychain gave, this run
   const canaryTraces = canary ? canaryForms(canary) : null;
 
-  log(`${new Date(started).toISOString()}\ngoal: ${goal}`);
+  // Where a run starts in the log: when, and under it the goal on a line only
+  // the runner writes, so that an earlier run's goal can be read back and
+  // trusted (readRun). On one line, as what the user added is.
+  const stamp = new Date(started).toISOString();
+  write(stamp);
+  mark(`${GOAL}${goal}`);
+  say(clean(`${stamp}\n${GOAL}${goal}`));
   if (room) log(`context: stops at ${room} tokens (${Math.round(share * 100)}% of ${opts.contextLimit})`);
   if (opts.autoApprove) log('auto-approve: on (no asking before posting, sending or buying)');
   if (finishLine) { mark(`finish line: ${finishLine}`); say(`finish line: ${finishLine}`); }
@@ -701,7 +793,10 @@ async function run(goal, opts = {}) {
   let asking = false;
   try {
     checkStop();
-    if (!browser) browser = await require('..').openBrowser({ privateWindow: opts.signedIn === false, outputDir: dir, config: opts.executor ? { executor: opts.executor } : undefined });
+    if (!browser) {
+      browser = await require('..').openBrowser({ privateWindow: opts.signedIn === false, outputDir: dir, config: opts.executor ? { executor: opts.executor } : undefined });
+      try { opts.onBrowser?.(browser); } catch { /* not the run's concern */ }
+    }
 
     // The menu bar icon: that the run is going, what it is doing, and a Stop.
     if (opts.statusIcon !== false) {
@@ -1205,4 +1300,4 @@ async function run(goal, opts = {}) {
   }
 }
 
-module.exports = { run, SYSTEM, DEFAULTS, toResponsesItems, modelSettings };
+module.exports = { run, readRun, SYSTEM, DEFAULTS, toResponsesItems, modelSettings, newRunDir, runsFolder };
