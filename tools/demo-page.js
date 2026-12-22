@@ -19,6 +19,7 @@
 //   fail     the model server fails part-way
 //   notmet   it ends without reaching the goal
 //   long     it takes many more steps
+//   tools    it uses every tool it has, to see the face for each
 //   DEMO_SPEED (default 1) scales how long each step takes; 0 is at once.
 
 const fs = require('fs');
@@ -60,6 +61,15 @@ function script(goal) {
     { said: 'The More link is not needed: all 30 stories are on this page. Carrying on with rows 11 to 30.' },
     { calls: [['append_file', { name: 'stories.csv', text: rows(10, 30) }]] },
   ];
+  if (wants('tools')) {
+    const each = [
+      ['hover', { ref: '@e12' }], ['type', { ref: '@e3', text: 'fellow stagg kettle' }], ['press', { key: 'Enter' }], ['scroll', { direction: 'down' }],
+      ['get_files', {}], ['save_file', { ref: '@f1' }], ['upload_file', { ref: '@e9', file: 'stories.csv' }], ['capture_burst', {}], ['keep_frame', { frame: 3 }],
+      ['list_tabs', {}], ['switch_tab', { tab: 2 }], ['close_tab', { tab: 2 }], ['answer_dialog', { accept: true }], ['wait', { ms: 800 }], ['back', {}],
+      ['read_file', { name: 'stories.csv' }], ['new_password', { site: 'shop.example', account: 'demo' }],
+    ];
+    for (const one of each) replies.push({ calls: [one] });
+  }
   if (wants('hold')) replies.push({ calls: [['scroll', { memo: 'Checking the bottom of the list for stories that were missed.', direction: 'down' }]], held: true });
   if (wants('ask')) replies.push({ calls: [['ask_user', { question: 'Two of the stories are job posts and have no points. Should I leave their points empty, or write 0?' }]] });
   if (wants('long')) {
@@ -83,8 +93,21 @@ function pretendBrowser(dir, speed, state) {
     scroll: (a) => `scrolled ${a.direction}`,
     read_text: (a) => `text of ${a.ref}:\nThe comments under the top story, as the page shows them.\nA second line of them, to show a long answer.\nAnd a third.`,
     take_screenshot: () => 'took a screenshot of the visible page (1440×900) and saved it as screenshot.jpg',
-    click: () => 'clicked "More" link',
-    type: (a) => `typed "${a.text}" into "Search" field`,
+    click: () => 'clicked "More"',
+    hover: () => 'moved the mouse onto "Search"',
+    type: (a) => `typed "${a.text}" into "Search"`,
+    press: (a) => `pressed ${a.key}`,
+    back: () => 'went back',
+    wait: (a) => `waited ${a.ms} ms`,
+    get_files: () => 'Found 1 file(s):\n  1. "stories.pdf" (.pdf) — https://news.ycombinator.com/stories.pdf\nPass one of these URLs to save_file to save it.',
+    save_file: () => 'saved stories.pdf (application/pdf, 84 KB)',
+    upload_file: (a) => `gave "${a.file}" to "Choose a file"`,
+    capture_burst: () => 'took pictures for 5 seconds of the visible page: 25 pictures (1440×900), one every 0.2 s',
+    keep_frame: (a) => `kept frame ${a.frame} as frame.jpg`,
+    list_tabs: () => '2 open tabs, most recently used first (* is the one being read):\n* tab 1 "Hacker News" https://news.ycombinator.com/\n  tab 2 "Kettles" https://shop.example/',
+    switch_tab: (a) => `switched to tab ${a.tab}`,
+    close_tab: (a) => `closed tab ${a.tab}, and moved to tab 1`,
+    answer_dialog: () => 'answered the dialog: OK',
   };
   let n = 1;
   let page = { url: 'about:blank', briefHash: 'h0', viewport: { scrollX: 0, scrollY: 0 }, text: 'URL: about:blank' };
@@ -102,7 +125,7 @@ function pretendBrowser(dir, speed, state) {
       const ok = !(state.reply?.fails && name === 'click');
       const summary = ok
         ? `ok: ${(said[name] || (() => `did ${name}`))(args)}`
-        : 'error: clicked "More" link — failed: it is covered by something else on the page (a cookie notice), so the click would not reach it. Close what covers it first';
+        : 'error: clicked "More" — failed: it is covered by something else on the page (a cookie notice), so the click would not reach it. Close what covers it first';
       if (name === 'take_screenshot') fs.writeFileSync(path.join(dir, 'screenshot.jpg'), Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2Q==', 'base64'));
       const changes = ok && name !== 'read_text' && name !== 'take_screenshot';
       if (changes) page = { url: args.url || page.url, briefHash: `h${++n}`, viewport: { scrollX: 0, scrollY: name === 'scroll' ? n * 100 : 0 }, text: `URL: ${args.url || page.url}\n[@t1] Hacker News` };
@@ -141,7 +164,9 @@ function pretendRun(speed = SPEED, also = '') {
         usage: { prompt_tokens: sent, completion_tokens: 60 + (turn * 37) % 180, prompt_tokens_details: { cached_tokens: turn > 1 ? sent - 400 : 0 }, cost: sent * 0.0000012 },
       };
     };
-    return runner.run(goal, { ...opts, complete, browser, statusIcon: false });
+    // A keychain of its own: the pretend run never touches the Mac's.
+    const keychain = { find: async () => null, save: async () => {} };
+    return runner.run(goal, { ...opts, complete, browser, keychain, statusIcon: false });
   };
 }
 

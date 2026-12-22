@@ -1047,8 +1047,10 @@ func handle(_ cmd: [String: Any]) {
 // Protocol, one JSON object per line:
 //   out: { "status": "ready" }                                once the icon is up
 //   in:  { "goal": "...", "state": "working" | "asking" | "waiting" | "away",
-//          "detail": "...", "badge": "8s" }                   any of them, any time
+//          "detail": "...", "badge": "8s", "outline": "M…Z" } any of them, any time
 //   out: { "event": "stop" }                                  Stop was chosen
+// `outline` is the face to draw (see face() below); without one, or with one
+// that cannot be read, the icon is one of the system's symbols for the state.
 // The icon goes when standard input closes (the runner ended, or died).
 
 final class StatusIcon: NSObject {
@@ -1081,6 +1083,47 @@ final class StatusIcon: NSObject {
         writeResponse(["event": "stop"])
     }
 
+    // An outline as the runner writes it: M, L, Q, C and Z, each followed by its
+    // numbers with spaces between them. Nil when it is anything else.
+    static func path(_ outline: String) -> CGPath? {
+        let path = CGMutablePath()
+        var rest = Substring(outline)
+        while let command = rest.popFirst() {
+            let end = rest.firstIndex(where: { $0.isLetter }) ?? rest.endIndex
+            let words = rest[..<end].split(separator: " ")
+            let n = words.compactMap { Double($0) }.map { CGFloat($0) }
+            guard n.count == words.count, command == "M" || !path.isEmpty else { return nil }
+            rest = rest[end...]
+            func point(_ i: Int) -> CGPoint { CGPoint(x: n[i], y: n[i + 1]) }
+            switch (command, n.count) {
+            case ("M", 2): path.move(to: point(0))
+            case ("L", 2): path.addLine(to: point(0))
+            case ("Q", 4): path.addQuadCurve(to: point(2), control: point(0))
+            case ("C", 6): path.addCurve(to: point(4), control1: point(0), control2: point(2))
+            case ("Z", 0): path.closeSubpath()
+            default: return nil
+            }
+        }
+        return path.isEmpty ? nil : path
+    }
+
+    // The face for what the run is doing (lib/faces.js): the logo's pointer with
+    // its eyes cut out, which show the tool in use. In one colour, which the
+    // menu bar picks, as it does for any icon there.
+    static func face(_ outline: String) -> NSImage? {
+        guard let path = path(outline) else { return nil }
+        // On a grid of 512 by 512 the pointer reaches from its tip to the far corner.
+        let box = CGRect(x: 92, y: 92, width: 420, height: 420)
+        return NSImage(size: NSSize(width: 18, height: 18), flipped: true) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.scaleBy(x: rect.width / box.width, y: rect.height / box.height)
+            context.translateBy(x: -box.minX, y: -box.minY)
+            context.addPath(path)
+            context.fillPath(using: .evenOdd)
+            return true
+        }
+    }
+
     func apply(_ s: [String: Any]) {
         if let goal = s["goal"] as? String {
             goalItem.title = goal.count > 70 ? String(goal.prefix(69)) + "…" : goal
@@ -1096,7 +1139,9 @@ final class StatusIcon: NSObject {
         }
         let detail = (s["detail"] as? String) ?? said
         if let button = item.button {
-            if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "browser-agent: \(detail)") {
+            let drawn = (s["outline"] as? String).flatMap { StatusIcon.face($0) }
+            if let image = drawn ?? NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
+                image.accessibilityDescription = "browser-agent: \(detail)"
                 image.isTemplate = true
                 button.image = image
                 button.imagePosition = .imageLeading

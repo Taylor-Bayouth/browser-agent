@@ -28,8 +28,16 @@ const runner = require('./index');
 const { saveSettings } = require('./envfile');
 const { qrCode } = require('./qr');
 const { safeName } = require('../lib/output');
+const { readConfig } = require('../lib/config');
+const faces = require('../lib/faces');
+const { iconStatus } = require('../lib/status-icon');
 
 const PAGE = fs.readFileSync(path.join(__dirname, 'ui.html'), 'utf8');
+// What the page draws its faces from, for the data block it has for them. (No
+// "<" in it, which could end the block early.)
+const FACES = JSON.stringify({
+  colors: faces.COLORS, ground: faces.GROUND, body: faces.BODY, eyes: faces.EYES, tools: faces.TOOL_FACES, noteLength: faces.NOTE_LENGTH,
+}).replaceAll('<', '\\u003c');
 const LOG_NAME = 'run.log';
 const RUNS_LISTED = 60;           // earlier runs the page is given, newest first
 const LOG_SHOWN = 262144;         // bytes of an earlier run's log the page is given: its end
@@ -63,6 +71,16 @@ const SETTINGS = {
   viewPort: 'VIEW_PORT',
   chromePath: 'BROWSER_AGENT_CHROME_PATH',
 };
+
+// The tint of the agent's Chrome (chrome.themeColor), for the page to show, or
+// null when it has none. Read without keeping it (see readConfig): a run is to
+// find the settings as they are when it starts.
+function chromeTint() {
+  try {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(readConfig().chrome.themeColor ?? '').trim());
+    return m ? `#${m[1]}` : null;
+  } catch { return null; /* a settings file with a mistake in it: the run says so when it starts */ }
+}
 
 // A model server's address in one spelling, to tell two apart. No address is OpenAI's.
 const serverOf = (address) => String(address ?? '').trim().replace(/\/+$/, '') || 'https://api.openai.com/v1';
@@ -216,11 +234,14 @@ function createStartServer({
   const nonce = crypto.randomBytes(16).toString('base64');
   const jobs = createJobs(jobsFile);
   const prefs = createPrefs(prefsFile);
+  const tint = chromeTint();
 
   // The one run this server has going, or had last.
   const fresh = () => ({
     running: false, stopping: false, lines: [], times: [], question: null, result: null, prompt: null, notes: [], notesFrom: 0,
     finishLine: null, goal: null, options: null, folder: null, startedAt: null, endedAt: null,
+    // The model's newest reply and the newest step (see faceOfStep in lib/faces.js), for the phone page's face.
+    turn: 0, step: null, noted: null,
   });
   const state = { id: 0, ...fresh() };
   let stopper = null;
@@ -323,6 +344,15 @@ function createStartServer({
         // The finish line, as soon as it is set or changed (onStep has it a turn later).
         const set = /^ {2}ok: the finish line is (?:set|now|unchanged): ([^]+)$/.exec(line);
         if (set) state.finishLine = set[1];
+        const event = toEvent(line);
+        if (event.type === 'turn') state.turn = event.turn;
+        else if (event.type === 'answer') { if (state.step) state.step.over = true; }
+        else if (event.type === 'call' && !event.skipped) {
+          // The first note of a reply: the others are a few words.
+          const note = state.noted !== state.turn && faces.isNote(event.args);
+          if (note) state.noted = state.turn;
+          state.step = { tool: event.tool, at: Date.now(), note, over: false };
+        }
         console.error(line);
       },
       // What the model was given, and its notes as it goes (for the phone page).
@@ -407,6 +437,19 @@ function createStartServer({
     return null;
   }
 
+  // What the phone page is told: the run as it stands, with a face and a few
+  // words for what it is doing (the menu bar icon's), or for how the last one ended.
+  function watch() {
+    if (state.running) {
+      const { face, detail } = iconStatus({ hold: browser?.holdState?.(), asking: Boolean(state.question), turn: state.turn, step: state.step });
+      return { ...state, face, says: detail };
+    }
+    const r = state.result;
+    if (!r) return state;
+    const face = r.tripwire || r.status === 'failed' ? 'failed' : r.status !== 'done' ? 'stopped' : r.success === false ? 'unsure' : 'done';
+    return { ...state, face, says: `${faces.FACE_WORDS[face]}. The last run has ended.` };
+  }
+
   // The page for watching from a phone: served while the setting has a port.
   let view = null;        // { port, address, code, close }
   let viewError = null;
@@ -418,7 +461,7 @@ function createStartServer({
       viewError = null;
       if (!wanted) return;
       try {
-        view = { port: wanted, ...(await viewPage({ port: wanted, watch: () => state, stop })) };
+        view = { port: wanted, ...(await viewPage({ port: wanted, watch, stop })) };
         // The address as a code for the phone's camera: it ends in a long key nobody wants to type.
         view.code = qrCode(view.address);
         console.error(`To watch from a phone on the same Wi-Fi: ${view.address}`);
@@ -446,7 +489,7 @@ function createStartServer({
         defaults: { model: env.OPENAI_MODEL || '', ...runner.DEFAULTS, ...FORM, ...prefs.get(), ...preset },
         factory: { ...runner.DEFAULTS, ...FORM },
         settings: settings(),
-        where: { folder: process.cwd(), runsDir, envFile, home: os.homedir() },
+        where: { folder: process.cwd(), runsDir, envFile, home: os.homedir(), tint },
         view: shownView(), viewError,
         runs: earlierRuns(), jobs: jobs.list(),
       };
@@ -553,7 +596,7 @@ function createStartServer({
       const shown = url.pathname === '/' ? url.searchParams.get('t') : req.headers['x-token'];
       if (!mine || shown !== token) return send(403, 'text/plain', 'This page belongs to a browser-agent that was started in a terminal. Open the address it printed.');
       if (req.method === 'GET' && url.pathname === '/') {
-        const html = (typeof page === 'function' ? page() : page).replaceAll('{{nonce}}', nonce);
+        const html = (typeof page === 'function' ? page() : page).replaceAll('{{nonce}}', nonce).replace('{{faces}}', () => FACES);
         return send(200, 'text/html; charset=utf-8', html, {
           'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
           'x-frame-options': 'DENY',
