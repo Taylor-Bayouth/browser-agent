@@ -30,6 +30,7 @@ const path = require('path');
 const { safeName, withoutLocation } = require('../lib/output');
 const { cleanUrl } = require('../lib/url');
 const { StatusIcon, iconStatus } = require('../lib/status-icon');
+const { isNote } = require('../lib/faces');
 
 const SYSTEM = `You operate a real Chrome browser to reach a goal the user has set, using the tools provided. The user is usually not watching. What they get at the end is your summary and the files in your working folder.
 
@@ -790,7 +791,10 @@ async function run(goal, opts = {}) {
   let browser = opts.browser;
   let icon = null;
   let iconTimer = null;
+  let showIcon = () => {};
   let asking = false;
+  // The newest step, for the icon's face (see faceOfStep in lib/faces.js).
+  let step = null;
   try {
     checkStop();
     if (!browser) {
@@ -805,8 +809,8 @@ async function run(goal, opts = {}) {
         onStop: () => { log('Stop was chosen in the menu bar'); stopper.abort(); },
       });
       if (icon) {
-        const show = () => icon.set(iconStatus({ hold: browser.holdState?.(), asking, turn }));
-        iconTimer = setInterval(show, 500);
+        showIcon = () => icon.set(iconStatus({ hold: browser.holdState?.(), asking, turn, step }));
+        iconTimer = setInterval(showIcon, 500);
         iconTimer.unref();
       }
     }
@@ -1144,6 +1148,9 @@ async function run(goal, opts = {}) {
         }
         // done's arguments are the summary, which the result carries.
         log(name === 'done' ? '  → done' : `  → ${name} ${typeof call.function?.arguments === 'string' ? call.function.arguments : JSON.stringify(args)}`);
+        // The icon at once, not at its next look: a step can be over by then.
+        step = { tool: name, at: Date.now(), note: call === calls[0] && isNote(args), over: false };
+        showIcon();
 
         if (!HOST_NAMES.has(name) && !finishLine) {
           log(`  ${NO_FINISH_LINE}`);
@@ -1272,6 +1279,7 @@ async function run(goal, opts = {}) {
         failing = ok ? 0 : failing + 1;
         if (!ok && answer !== NO_FINISH_LINE) failed = name;
       }
+      step.over = true;
 
       // A tool answer can only hold text, so a screenshot goes to the model as a
       // follow-up message with the image attached.

@@ -1,4 +1,9 @@
-# Browser Agent
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo.svg" alt="Browser Agent" width="380">
+  </picture>
+</h1>
 
 **Regular Chrome. A page your model can read. Real mouse and keyboard.**
 
@@ -238,7 +243,8 @@ the goal and a Start button, with everything the command can do within reach.
   which is chosen each time.
 - **While a run goes** the page shows each step as the model takes it, in
   plain words with the model's own note, plus the time, the steps, the tokens
-  and the cost so far. When the run is waiting because its Chrome is behind
+  and the cost so far. Beside them the logo looks back at you, and its face is
+  the tool in use (see [the faces](#the-faces)). When the run is waiting because its Chrome is behind
   another window, the page says so and has a button that brings it to the
   front. A question from the model appears as a card to answer. A box lets you
   **tell it something while it works**: a fact, a correction, a place to look.
@@ -276,6 +282,19 @@ To work on the page itself, `node tools/demo-page.js` serves it with a pretend
 model and a pretend browser, so every state can be looked at without a key or
 a Chrome.
 
+### The faces
+
+While a run goes, the logo's eyes show what it is doing: it puts on glasses to
+read, winks when it clicks, holds up a lens to take a picture, and marks its
+page when it makes a note to itself.
+
+![The faces: working, thinking, reading, clicking and so on, each with its name](assets/faces.svg)
+
+They are on the start page (large beside the step it is on, small on earlier
+runs to say how each ended), on the page for a phone, and in the menu bar, which
+stays in sight while the agent's Chrome covers everything else. A quick step
+stays up for a moment, so that it can be seen.
+
 ### Settings and flags
 
 | Setting | Flag | What it is |
@@ -288,7 +307,7 @@ a Chrome.
 | `OPENAI_REASONING_EFFORT` | | Optional: how hard the model thinks before each step, for example `low`. Sent only when set; some models refuse it. |
 | `OPENAI_CONTEXT_LIMIT` | | Optional: the model's context window, in tokens (for example `1048576`). With it, a run stops cleanly once the conversation reaches half of it, and the model is warned from 80% of that on so it can save and finish. The folder keeps what was saved, and continuing from it starts a fresh conversation. Without it there is no such stop, and a conversation that grows past what the model takes ends the run with the provider's error. |
 | `OPENAI_CONTEXT_SHARE` | | Optional: the share of the context window a run may use, more than 0 and at most 1. Default `0.5`. |
-| `VIEW_PORT` | | Optional, for the start page (a switch under Settings): also serve a page on this port for watching a run from a phone on the same Wi-Fi (three tabs: Watch, with pictures of the screen while a run is going and its latest steps; Prompt, with the goal, the opening message and the standing instructions the model was given, the canary hidden; Notes, with the finish line and the model's note on every step, newest first. Its one control is an emergency Stop, so it cannot start a run, answer a question or make the browser act). The address, with its key, is shown under Settings as a QR code to scan, and printed at start; the key is kept in `~/.browser-agent/view-key`. Plain HTTP, so for a home network only. The Mac's firewall asks once whether `node` may accept incoming connections, and the terminal it is started from needs Screen Recording permission (System Settings › Privacy & Security) or the Watch tab gets no pictures. |
+| `VIEW_PORT` | | Optional, for the start page (a switch under Settings): also serve a page on this port for watching a run from a phone on the same Wi-Fi (three tabs: Watch, with its face, pictures of the screen while a run is going and its latest steps; Prompt, with the goal, the opening message and the standing instructions the model was given, the canary hidden; Notes, with the finish line and the model's note on every step, newest first. Its one control is an emergency Stop, so it cannot start a run, answer a question or make the browser act). The address, with its key, is shown under Settings as a QR code to scan, and printed at start; the key is kept in `~/.browser-agent/view-key`. Plain HTTP, so for a home network only. The Mac's firewall asks once whether `node` may accept incoming connections, and the terminal it is started from needs Screen Recording permission (System Settings › Privacy & Security) or the Watch tab gets no pictures. |
 | `BROWSER_AGENT_RUNS_DIR` | `--runs-dir <folder>` | Where new run folders go. Default: `runs/` in the folder you run from. A leading `~` is your home folder. The start page uses it too. Each run's folder is named by when it started and the goal, for example `2026-12-21 14.30 Book a table at Nopa`. |
 | | `--out <folder>` | The run's folder. Default: a new one in the runs folder. Name the folder of an earlier run to continue it. |
 | | `--private` | Work in a private window with no sign-ins, cookies or history, removed when the run ends. By default the runner uses the agent Chrome’s signed-in windows. On success it closes only tabs Chrome and the input driver trace to this run’s clicks or keystrokes. Other tabs stay open. A failed or stopped run, or `done` with `leave_open`, keeps all tabs open. |
@@ -300,7 +319,7 @@ a Chrome.
 | | `--frontmost-timeout-ms <n>` | How long to wait for the agent's Chrome to come back to the front before giving up. Default 0: wait as long as it takes. |
 | | `--no-step-aside`, `--step-aside-seconds <n>` | For working on the same Mac while a run goes, on by default: as soon as you touch the mouse or keyboard, the browser is minimized and the run holds. Once you have been quiet for `--step-aside-seconds` (default 10), it comes back full screen and carries on. `--no-step-aside` keeps the browser in front instead (the agent still waits while you use the mouse or keyboard). The time it is put away counts toward `--minutes`. |
 | | `--no-open` | With no goal: do not open the start page, only print its address. |
-| | `--no-status-icon` | Leave out the menu bar icon. By default one shows while a run goes: what it is doing (working, waiting for you, put away with a countdown, asking a question), with a Stop item that ends the run like Ctrl-C. The input driver draws it, so a driver built before it existed shows none until rebuilt (`bash native/macos/browser-input/build.sh`). |
+| | `--no-status-icon` | Leave out the menu bar icon. By default one shows while a run goes: the face for what it is doing ([the faces](#the-faces)), or that it is waiting for you, put away with a countdown, or asking a question, with a Stop item that ends the run like Ctrl-C. The input driver draws it, so one built before the faces shows plain symbols, and one built before the icon shows none, until it is rebuilt (`bash native/macos/browser-input/build.sh`). |
 
 All of these settings can go in a `.env` file in the folder you run from (see
 `.env.example`); Settings on the start page writes the same file. To keep

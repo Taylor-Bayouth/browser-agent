@@ -22,6 +22,7 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
+const { COLORS, GROUND, BODY, EYES } = require('../lib/faces');
 
 const KEY_FILE = path.join(os.homedir(), '.browser-agent', 'view-key');
 const FRAME_WIDTH = 1280;     // pixels across; enough for a phone, small over Wi-Fi
@@ -74,7 +75,8 @@ function captureScreen(dir) {
     .finally(() => { for (const file of [raw, small]) fs.rmSync(file, { force: true }); });
 }
 
-// `watch()` says what the run is doing: { running, lines, question }.
+// `watch()` says what the run is doing: { running, lines, question, face, says }.
+// `face` is a name in lib/faces.js and `says` its words; both can be left out.
 // `capture` is replaceable for tests.
 function createViewServer({ key, watch, capture, stop } = {}) {
   if (!key) throw new Error('the view page needs a key');
@@ -119,6 +121,8 @@ function createViewServer({ key, watch, capture, stop } = {}) {
       return send(200, 'application/json', JSON.stringify({
         running: !!now.running,
         question: now.question || null,
+        face: now.face || 'working',
+        says: now.says || null,
         lines: (now.lines || []).slice(-12),
       }));
     }
@@ -161,25 +165,34 @@ const PAGE = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Browser Agent · watch</title>
 <style>
-  body { margin: 0; background: #111; color: #ddd; font: 14px/1.4 -apple-system, system-ui, sans-serif; }
-  #state { padding: 10px 12px; font-weight: 600; }
-  #state.on { color: #7fd17f; }
-  #ask { margin: 0 12px 10px; padding: 10px; border: 1px solid #2f6fed; border-radius: 8px; }
+  body { margin: 0; background: #061a1e; color: #d5e4e6; font: 14px/1.4 -apple-system, system-ui, sans-serif; }
+  #top { display: flex; align-items: center; gap: 12px; padding: 12px; }
+  /* The face: the logo, whose eyes show what the run is doing (lib/faces.js). */
+  #face { width: 52px; height: 52px; flex: none; }
+  #eyes { transform-box: fill-box; transform-origin: center; transition: transform .08s ease-in; }
+  .shut #eyes { transform: scaleY(.07); }
+  #state { font-weight: 600; font-size: 16px; color: #a9c3c7; }
+  #state.on { color: #fff; }
+  #ask { margin: 0 12px 10px; padding: 10px; border: 1px solid ${COLORS.ground}; border-radius: 8px; }
   #stop { margin: 0 12px 10px; width: calc(100% - 24px); padding: 12px; font: inherit; font-weight: 700; color: white; background: #c62828; border: 0; border-radius: 8px; }
   img { display: block; width: 100%; height: auto; background: #000; }
-  pre { margin: 0; padding: 10px 12px; font: 11px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-word; color: #aaa; }
-  nav { display: flex; position: sticky; top: 0; background: #111; border-bottom: 1px solid #333; z-index: 1; }
-  nav button { flex: 1; padding: 10px 0; font: inherit; font-weight: 600; color: #888; background: none; border: 0; border-bottom: 2px solid transparent; }
-  nav button.on { color: #fff; border-bottom-color: #2f6fed; }
+  pre { margin: 0; padding: 10px 12px; font: 11px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-word; color: #a9c3c7; }
+  nav { display: flex; position: sticky; top: 0; background: #061a1e; border-bottom: 1px solid #17383f; z-index: 1; }
+  nav button { flex: 1; padding: 10px 0; font: inherit; font-weight: 600; color: #86a2a7; background: none; border: 0; border-bottom: 2px solid transparent; }
+  nav button.on { color: #fff; border-bottom-color: ${COLORS.ground}; }
   h2 { margin: 14px 12px 6px; font-size: 13px; color: #fff; }
-  .note { margin: 0 12px; padding: 8px 0; border-bottom: 1px solid #222; }
-  .note b { color: #9cf; font-weight: 600; }
-  .note .what { color: #888; font-family: ui-monospace, Menlo, monospace; font-size: 11px; word-break: break-all; }
-  #finish { margin: 10px 12px; padding: 8px 10px; border: 1px solid #444; border-radius: 8px; }
+  .note { margin: 0 12px; padding: 8px 0; border-bottom: 1px solid #17383f; }
+  .note b { color: ${COLORS.ground}; font-weight: 600; }
+  .note .what { color: #86a2a7; font-family: ui-monospace, Menlo, monospace; font-size: 11px; word-break: break-all; }
+  #finish { margin: 10px 12px; padding: 8px 10px; border: 1px solid #2a525a; border-radius: 8px; }
+  @media (prefers-reduced-motion: reduce) { #eyes { transition: none; } .shut #eyes { transform: none; } }
   [hidden] { display: none !important; }
 </style>
 <nav><button id="tab-watch" class="on">Watch</button><button id="tab-prompt">Prompt</button><button id="tab-notes">Notes</button></nav>
-<div id="state">Connecting…</div>
+<div id="top">
+  <svg id="face" viewBox="0 0 512 512" aria-hidden="true"><path fill="${COLORS.ground}" d="${GROUND}"/><path fill="${COLORS.body}" d="${BODY}"/><path id="eyes" fill="${COLORS.ground}" d="${EYES.working}"/></svg>
+  <div id="state" role="status">Connecting…</div>
+</div>
 <div id="ask" hidden></div>
 <button id="stop" hidden>Stop the run</button>
 <section id="watch">
@@ -200,12 +213,24 @@ const PAGE = `<!doctype html>
   const $ = (id) => document.getElementById(id);
   let running = false, shown = null, waiting = false;
 
+  // The face for what the run is doing, behind a blink.
+  const EYES = ${JSON.stringify(EYES)};
+  let looks = 'working';
+  function look(name) {
+    if (name === looks || !EYES[name]) return;
+    looks = name;
+    $('face').classList.add('shut');
+    setTimeout(() => { $('eyes').setAttribute('d', EYES[looks]); $('face').classList.remove('shut'); }, 90);
+  }
+
   async function status() {
     try {
       const res = await fetch('/status?k=' + encodeURIComponent(key), { cache: 'no-store' });
       const s = await res.json();
       running = s.running;
-      $('state').textContent = s.running ? 'A run is going' : 'No run is going. The screen shows here while one is.';
+      const says = s.says || (s.running ? 'A run is going' : 'No run is going. The screen shows here while one is.');
+      if ($('state').textContent !== says) $('state').textContent = says;
+      look(s.face);
       $('state').className = s.running ? 'on' : '';
       $('stop').hidden = !s.running;
       $('ask').hidden = !s.question;
@@ -214,7 +239,7 @@ const PAGE = `<!doctype html>
       if (!s.running) $('screen').hidden = true;
       if (s.running && !waiting) frame();
     } catch { $('state').textContent = 'Lost touch with browser-agent on the Mac.'; }
-    setTimeout(status, 2000);
+    setTimeout(status, running && !document.hidden ? 1000 : 2000);
   }
 
   // The next picture is asked for once the last one has arrived.

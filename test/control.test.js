@@ -15,7 +15,7 @@ const { reduce, computeBriefHash } = require('../lib/reduce');
 const { validate } = require('../lib/validate');
 const registry = require('../lib/actions');
 const { createExecutor } = require('../lib/execute');
-const { loadConfig, deepMerge, dropMistyped, assertDriverOnly, isOwnSettingsFile, PROTECTED_SETTINGS, DEFAULTS, ConfigError } = require('../lib/config');
+const { loadConfig, readConfig, deepMerge, dropMistyped, assertDriverOnly, isOwnSettingsFile, PROTECTED_SETTINGS, DEFAULTS, ConfigError } = require('../lib/config');
 const { normalizeUrl, back, clickablePoint, visibleQuadRects } = require('../lib/executors/page');
 const osExec = require('../lib/executors/os');
 const { DRIVER_VERSION } = require('../lib/driver');
@@ -2382,6 +2382,23 @@ async function configSuite() {
       delete process.env.BROWSER_AGENT_CHROME_PATH;
       const fresh = loadConfig({ path: missing, reload: true });
       assert.strictEqual(fresh.chrome.executablePath, DEFAULTS.chrome.executablePath);
+    } finally {
+      if (oldChromePath === undefined) delete process.env.BROWSER_AGENT_CHROME_PATH;
+      else process.env.BROWSER_AGENT_CHROME_PATH = oldChromePath;
+      loadConfig({ path: missing, reload: true });
+    }
+  });
+
+  await test('readConfig reads the settings afresh, and leaves nothing behind for loadConfig to find', () => {
+    const oldChromePath = process.env.BROWSER_AGENT_CHROME_PATH;
+    try {
+      delete process.env.BROWSER_AGENT_CHROME_PATH;
+      const kept = loadConfig({ path: missing, reload: true });
+      process.env.BROWSER_AGENT_CHROME_PATH = '/opt/test/chrome';
+      assert.strictEqual(readConfig({ path: missing }).chrome.executablePath, '/opt/test/chrome');
+      assert.strictEqual(loadConfig({ path: missing }), kept, 'what was loaded first is still what is loaded');
+      delete process.env.BROWSER_AGENT_CHROME_PATH;
+      assert.strictEqual(readConfig({ path: missing }).chrome.executablePath, DEFAULTS.chrome.executablePath);
     } finally {
       if (oldChromePath === undefined) delete process.env.BROWSER_AGENT_CHROME_PATH;
       else process.env.BROWSER_AGENT_CHROME_PATH = oldChromePath;

@@ -1257,6 +1257,7 @@ const statusOf = (turn) => {
       const before = (await api('GET', '/state')).body;
       assert.deepStrictEqual([before.settings.keySet, before.settings.api, before.settings.model, before.where.envFile, before.where.runsDir], [true, 'responses', '', envFile, runsDir]);
       assert.ok(!JSON.stringify(before).includes('sk-old'), 'the key is not in what the page is given');
+      assert.strictEqual(before.where.tint, require('../lib/config').readConfig().chrome.themeColor, 'the colour its Chrome is tinted');
 
       // What cannot be a setting is refused, and nothing is written.
       const refused = [
@@ -1423,7 +1424,13 @@ const statusOf = (turn) => {
       const policy = res.headers.get('content-security-policy');
       const nonce = /script-src 'nonce-([^']+)'/.exec(policy)[1];
       const page = await res.text();
-      assert.ok(page.includes(`<script nonce="${nonce}">`) && page.includes(`<style nonce="${nonce}">`) && !page.includes('{{nonce}}'));
+      assert.ok(page.includes(`<script nonce="${nonce}">`) && page.includes(`<style nonce="${nonce}">`) && !page.includes('{{'));
+      // The faces come with it, as data. The page moves some of them, by name, and has the logo's colours in its style.
+      const { EYES, TOOL_FACES, COLORS, NOTE_LENGTH } = require('../lib/faces');
+      const given = JSON.parse(/<script type="application\/json" id="faces">([^<]*)<\/script>/.exec(page)[1]);
+      assert.deepStrictEqual([given.eyes, given.tools, given.colors, given.noteLength], [EYES, TOOL_FACES, COLORS, NOTE_LENGTH]);
+      for (const [, name] of html.matchAll(/data-face="(\w+)"/g)) assert.ok(Object.hasOwn(EYES, name), `the page moves a face there is not: ${name}`);
+      assert.ok(html.includes(`--face-ground: ${COLORS.ground}; --face-body: ${COLORS.body};`));
       assert.match(policy, /^default-src 'none';/);
       assert.ok(!policy.includes('unsafe'));
       assert.deepStrictEqual([res.headers.get('x-frame-options'), res.headers.get('cache-control'), res.headers.get('x-content-type-options')], ['DENY', 'no-store', 'nosniff']);
@@ -1522,6 +1529,9 @@ const statusOf = (turn) => {
         .get({ host: '127.0.0.1', port: server.address().port, path: '//' }, res => { res.resume(); resolve(res.statusCode); }).on('error', reject));
       assert.strictEqual(refused, 400);
       assert.strictEqual((await get('/status?k=' + key)).status, 200);
+      assert.deepStrictEqual(JSON.parse((await get('/status?k=' + key)).body), { running: false, question: null, face: 'working', says: null, lines: now.lines });
+      Object.assign(now, { face: 'done', says: 'Done.', step: { tool: 'click', at: 1 } });
+      assert.deepStrictEqual(JSON.parse((await get('/status?k=' + key)).body), { running: false, question: null, face: 'done', says: 'Done.', lines: now.lines }, 'and no more of the run than that');
       assert.strictEqual((await get('/frame.jpg?k=' + key)).status, 409, 'no run, no picture');
       assert.strictEqual(taken, 0);
       now.running = true;
@@ -1622,8 +1632,129 @@ process.stdin.on('end', () => process.exit(0));
     assert.strictEqual(result.status, 'stopped');
     assert.strictEqual(result.summary, 'stopped by the user');
     const lines = fs.readFileSync(seen, 'utf8').trim().split('\n').map(l => JSON.parse(l));
-    assert.deepStrictEqual(lines[0], { goal: 'watch the icon', state: 'working' });
-    assert.ok(lines.some(l => l.state === 'waiting' && /using the mouse or keyboard/.test(l.detail)), 'the hold was shown');
+    const { cutout } = require('../lib/faces');
+    assert.deepStrictEqual(lines[0], { goal: 'watch the icon', state: 'working', face: 'working', outline: cutout('working') });
+    // That step is over at once, and the hold follows it: the icon is told of a step as it begins, not at its next look.
+    assert.deepStrictEqual(lines.find(l => l.face === 'goal'), { state: 'working', face: 'goal', detail: 'Setting the finish line (turn 1)', outline: cutout('goal') });
+    assert.ok(lines.some(l => l.state === 'waiting' && l.face === 'waiting' && /using the mouse or keyboard/.test(l.detail)), 'the hold was shown');
+  });
+
+  await test('every tool has a face, in words and in an outline that a page and the menu bar icon can both draw', async () => {
+    const { SIZE, GROUND, BODY, EYES, TOOL_FACES, FACE_WORDS, faceOf, cutout } = require('../lib/faces');
+    let tools;
+    await run('what tools are there', {
+      dir: tmp(), browser: fakeBrowser(), canary: false, statusIcon: false, images: true, log: () => {},
+      complete: async (o) => { tools = o.tools.map(t => t.function.name); return { message: { tool_calls: [call('done', { summary: 'ok', success: true })] } }; },
+    });
+    assert.ok(tools.includes('click') && tools.includes('ask_user'), 'the browser\'s tools and the runner\'s');
+    assert.deepStrictEqual(tools.filter(name => !Object.hasOwn(TOOL_FACES, name)), [], 'tools without a face');
+    assert.deepStrictEqual(Object.keys(TOOL_FACES).filter(name => !tools.includes(name)), [], 'faces for tools there are not');
+    assert.deepStrictEqual(Object.values(TOOL_FACES).filter(name => !Object.hasOwn(EYES, name)), []);
+    assert.deepStrictEqual(Object.keys(EYES).sort(), Object.keys(FACE_WORDS).sort());
+    assert.strictEqual(new Set(Object.values(EYES)).size, Object.keys(EYES).length, 'no two look the same');
+    assert.deepStrictEqual([faceOf('no_such_tool'), faceOf('toString'), faceOf(undefined)], ['working', 'working', 'working']);
+    assert.strictEqual(cutout('no such face'), cutout('working'));
+    assert.strictEqual(fs.readFileSync(path.join(__dirname, '..', 'assets', 'faces.svg'), 'utf8'), require('../tools/draw-faces').drawFaces(), 'the picture in the README: node tools/draw-faces.js draws it again');
+
+    // Only what the icon can read (path() in native/macos/browser-input/main.swift):
+    // a letter, and its numbers with spaces between them.
+    const numbers = { M: 2, L: 2, Q: 4, C: 6, Z: 0 };
+    for (const [name, d] of [['ground', GROUND], ['body', BODY], ...Object.entries(EYES)]) {
+      const parts = d.match(/[A-Za-z][^A-Za-z]*/g);
+      assert.strictEqual(parts.join(''), d, name);
+      let open = false;
+      for (const part of parts) {
+        const values = part.slice(1).split(' ').filter(Boolean).map(Number);
+        assert.strictEqual(values.length, numbers[part[0]], `${name}: ${part}`);
+        assert.ok(values.every(v => v >= 0 && v <= SIZE), `${name} stays on the grid: ${part}`);
+        assert.strictEqual(part[0] === 'M', !open, `${name}: every shape is closed before the next begins`);
+        open = part[0] !== 'Z';
+      }
+      assert.strictEqual(open, false, name);
+    }
+  });
+
+  await test('a step shows its note for a moment, then its tool, and then the model is thinking', () => {
+    const { faceOfStep, isNote } = require('../lib/faces');
+    const { iconStatus } = require('../lib/status-icon');
+    assert.deepStrictEqual([isNote({ memo: 'x'.repeat(40) }), isNote({ memo: ` ${'x'.repeat(39)} ` }), isNote({}), isNote(null)], [true, false, false, false]);
+    const at = 1000;
+    const shown = (step, ...ages) => ages.map(age => faceOfStep({ tool: 'click', at, note: false, over: false, ...step }, at + age));
+    assert.strictEqual(faceOfStep(null), 'thinking', 'before the first step');
+    assert.deepStrictEqual(shown({}, 0, 60000), ['clicking', 'clicking'], 'for as long as it goes on');
+    assert.deepStrictEqual(shown({ over: true }, 0, 1000, 1100), ['clicking', 'clicking', 'thinking'], 'and for a moment when it was over at once');
+    assert.deepStrictEqual(shown({ note: true, over: true }, 0, 600, 700, 1700, 1800), ['remembering', 'remembering', 'clicking', 'clicking', 'thinking']);
+
+    // What the icon says comes from it, unless the run waits for the person.
+    const step = { tool: 'take_screenshot', at: Date.now(), note: false, over: false };
+    const says = (o) => { const { state, face, detail } = iconStatus({ turn: 3, step, ...o }); return [state, face, detail]; };
+    assert.deepStrictEqual(says({}), ['working', 'photo', 'Taking a picture (turn 3)']);
+    assert.deepStrictEqual(says({ step: null }), ['working', 'thinking', 'Thinking (turn 3)']);
+    assert.deepStrictEqual(says({ turn: 0, step: null }), ['working', 'working', 'Working']);
+    assert.deepStrictEqual(says({ asking: true }).slice(0, 2), ['asking', 'asking']);
+    assert.deepStrictEqual(says({ hold: { reason: 'not-frontmost' } }).slice(0, 2), ['waiting', 'waiting']);
+    assert.deepStrictEqual(says({ hold: { reason: 'away', secondsLeft: 8 } }).slice(0, 2), ['away', 'waiting']);
+  });
+
+  await test('a phone is told what the run is doing, step by step, and how the last one ended', async () => {
+    const { createStartServer } = require('../runner/ui');
+    const dir = tmp();
+    let watch;
+    let ending;
+    let release;
+    const held = { hold: null };
+    const run = async (goal, opts) => {
+      opts.onBrowser({ holdState: () => held.hold });
+      run.log = opts.log;
+      run.ask = opts.ask;
+      await new Promise(resolve => { release = resolve; });
+      if (ending instanceof Error) throw ending;
+      return { summary: '', dir: opts.dir, files: [], turns: 1, tokens: { in: 0, out: 0, cached: 0 }, cost: null, ...ending };
+    };
+    const { server, token } = createStartServer({
+      run, runsDir: path.join(dir, 'runs'), env: { OPENAI_MODEL: 'test-model' }, envFile: path.join(dir, '.env'), prefsFile: path.join(dir, 'page.json'), jobsFile: path.join(dir, 'jobs.json'),
+      viewPage: async (o) => { watch = o.watch; return { address: 'http://10.0.0.2:8765/?k=abc', close: async () => {} }; },
+    });
+    const quiet = console.error;
+    console.error = () => {};
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const api = async (method, path, body) => (await fetch(`http://127.0.0.1:${server.address().port}${path}`, { method, headers: { 'x-token': token, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })).json();
+    const says = () => { const { running, face, says } = watch(); return [running, face, says]; };
+    try {
+      await api('POST', '/settings', { viewPort: '8765' });
+      assert.deepStrictEqual(says(), [false, undefined, undefined], 'nothing has run yet: the page has words for that');
+      await api('POST', '/run', { goal: 'x', autoApprove: false });
+      assert.deepStrictEqual(says(), [true, 'working', 'Working']);
+      run.log('\nturn 1 · 100 in / 5 out');
+      assert.deepStrictEqual(says(), [true, 'thinking', 'Thinking (turn 1)']);
+      run.log(`  → click ${JSON.stringify({ memo: 'The list goes on under More, so that comes next.', ref: '@e1' })}`);
+      assert.deepStrictEqual(says(), [true, 'remembering', 'Making a note to itself (turn 1)']);
+      run.log('  ok: clicked "More"');
+      run.log(`  → scroll ${JSON.stringify({ memo: 'Only the first note of a reply is shown as one.', direction: 'down' })}`);
+      assert.deepStrictEqual(says(), [true, 'scrolling', 'Scrolling (turn 1)']);
+      run.log('  → press (not carried out: scroll failed)');
+      assert.deepStrictEqual(says(), [true, 'scrolling', 'Scrolling (turn 1)'], 'a step that is not carried out is not shown');
+      held.hold = { reason: 'user-active' };
+      assert.deepStrictEqual(says(), [true, 'waiting', 'Waiting: you are using the mouse or keyboard']);
+      held.hold = null;
+      const answered = run.ask('Which one?');
+      assert.deepStrictEqual(says(), [true, 'asking', 'Waiting for your answer to its question']);
+      await api('POST', '/answer', { text: 'the first' });
+      assert.strictEqual(await answered, 'the first');
+
+      const ends = [
+        [{ status: 'done', success: true }, 'done', 'Done'], [{ status: 'done', success: false }, 'unsure', 'Goal not met'],
+        [{ status: 'stopped', success: false }, 'stopped', 'Stopped'], [{ status: 'stopped', success: false, tripwire: 'canary' }, 'failed', 'Failed'],
+        [{ status: 'failed', success: false }, 'failed', 'Failed'], [new Error('it broke'), 'failed', 'Failed'],
+      ];
+      for (const [i, [how, face, words]] of ends.entries()) {
+        if (i) await api('POST', '/run', { goal: 'x' });
+        ending = how;
+        release();
+        while ((await api('GET', '/state')).running) await new Promise(r => setTimeout(r, 5));
+        assert.deepStrictEqual(says(), [false, face, `${words}. The last run has ended.`]);
+      }
+    } finally { console.error = quiet; server.close(); server.closeAllConnections(); }
   });
 
   await test('the icon is left out with statusIcon: false, and without a driver', async () => {
