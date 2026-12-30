@@ -660,6 +660,11 @@ export interface OpenBrowserOptions {
    * Default: false.
    */
   privateWindow?: boolean;
+  /**
+   * Work in a new tab of Chrome's ordinary windows, closed by close(), instead
+   * of the tab used most recently. Not with `url` or `session`. Default: false.
+   */
+  ownTab?: boolean;
 }
 
 export declare class Browser {

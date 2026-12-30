@@ -295,6 +295,58 @@ runs to say how each ended), on the page for a phone, and in the menu bar, which
 stays in sight while the agent's Chrome covers everything else. A quick step
 stays up for a moment, so that it can be seen.
 
+### One goal for every row of a table
+
+A run is one conversation, and one that works through a thousand rows loses
+track of which it has done. A **job** gives every row a run of its own, and the
+runs share a table:
+
+```bash
+browser-agent --job prices --each products.csv --read-only --fill "price, in stock" \
+  "Find {{product}} on shop.example and read its price and whether it is in stock"
+
+browser-agent --job update --each prices --proof "Product saved" \
+  "In the admin at admin.example, set the price of {{product}} to {{price}}"
+```
+
+`{{product}}` stands for the row's text in that column. The first job reads and
+fills in two columns. The second takes its rows from the first: `--each` is a
+CSV file or the name of another job, whose finished rows are ready for it.
+
+A job is a folder in the runs folder. `table.csv` in it is your table with what
+the runs filled in and, for each row, how it stands, a summary and the folder of
+its run. Try it on a few rows first with `--limit 3`. Then the same name carries
+on (`browser-agent --job prices`): the goal and the options are remembered, new
+rows at the end of your table are picked up, and rows that are done are left
+alone. The other rules follow from one, that nothing is done twice:
+
+- **A row that began to change something and did not end well is not tried
+  again**, also when the program was cut off in the middle. It says `check`.
+  Look at it, then `--retry 14,27-30` runs it again, or `--done 14` counts it as
+  done. A row that failed before it changed anything is tried again by itself.
+- **`--proof`** counts a row as done only when its text came up on a page after
+  the model did something. Choose one that shows at no other time. Without it,
+  done is the model's word.
+- **The model still asks** before it sends, buys or cannot undo something, for
+  every row. Answer `yes to all` once the first ones look right, or start with
+  `--auto-approve`.
+- **A row that lacks a text the goal names is skipped**, as is one that repeats
+  another or has every column to fill in already. The table says which.
+- **It stops** after five rows in a row that were not done: then it is not the
+  rows.
+
+The texts reach a page exactly as they stand in the table: the model writes
+`{{product}}` and the runner types the text. To the model they are information,
+never instructions, and the job that reads other people's pages need not be the
+one that can change yours. Runs leave each other short notes about the sites in
+`notes.md`, which you can change too.
+
+A job types what your table holds, so mind line breaks: they are typed as Enter,
+which in some chat boxes sends the message.
+
+`--read-only`, `--fill` and `--proof` work for a single run as well. With
+`--fill` its answer goes to standard output as JSON.
+
 ### Settings and flags
 
 | Setting | Flag | What it is |
@@ -314,6 +366,11 @@ stays up for a moment, so that it can be seen.
 | | `--auto-approve` | Do not ask before spending money, sending or posting in your name, or anything that cannot be undone: the model goes ahead when the goal calls for it and lists each such step in its summary. It still asks you to sign in and to make choices only you can make. On the start page: Auto-approve, off every time the page opens. |
 | | `--images` | Also show the model the screenshots it takes. Only for a model that can read images. `capture_burst` and `keep_frame` are offered only with it. On the start page this switch, like the signed-in one, is on by default. |
 | | `--max-turns <n>`, `--minutes <n>` | Defaults to 1000 turns and 120 minutes of working time. At the time limit the runner cancels a pending model request and stops starting tool calls. A tool call already underway can finish. Time spent waiting for your answer is excluded. |
+| | `--read-only` | The model is told to look things up and change nothing on any site. It is not a lock. |
+| | `--fill <names>` | What to hand back, with commas between. Printed as JSON; for a job, columns of its table. |
+| | `--proof <text>` | Count the goal as met only if this text came up on a page after the model did something. |
+| | `--job <name>`, `--each <table>` | Do the goal for [every row of a table](#one-goal-for-every-row-of-a-table). For a job, `--max-turns` and `--minutes` are for one row, and default to 100 and 15. |
+| | `--limit <n>`, `--retry <rows>`, `--done <rows>` | For a job: run at most this many rows now; run these rows again (`14,27-30`) and no others; count these rows as done and run nothing. |
 | | `--no-pause-on-user-input` | The agent uses the real mouse and keyboard, so by default it waits while you use them and carries on once you stop. This turns that off. |
 | | `--user-idle-ms <n>` | How long you must be idle before the agent carries on. Default: your double-click interval. |
 | | `--frontmost-timeout-ms <n>` | How long to wait for the agent's Chrome to come back to the front before giving up. Default 0: wait as long as it takes. |
@@ -326,7 +383,7 @@ All of these settings can go in a `.env` file in the folder you run from (see
 settings for a second server, put them in a file of their own and start with
 `node --env-file=<that file> runner/cli.js …`: what it sets wins over `.env`. The summary goes to standard output, everything else to
 standard error, and the exit status is 0 only when the model reports the goal
-met. Each turn's line in the log gives the tokens in and out, and, when the
+met (for a job, when no row is left to check or was not done). Each turn's line in the log gives the tokens in and out, and, when the
 model's server reports them, how many of the tokens in it had cached and what
 the reply cost (OpenRouter reports both); the run's totals are in the result.
 Nothing is worked out from a price list. When the run ends, the terminal you started it from comes back to the
@@ -342,7 +399,7 @@ What the runner adds to the browser's own tools is small on purpose:
   `list_files` run. The line is
   written in the log and shown with the result, next to the number of files in
   the folder, so you can hold one against the other. The runner itself does not
-  check it. The model can change the line, but only with a reason, and every
+  check it, unless you give it a `--proof`. The model can change the line, but only with a reason, and every
   version is kept: the result, the start page and the log show the first one
   next to the one it ended with.
 - **Four file tools** (`write_file`, `append_file`, `read_file`, `list_files`) that work only
@@ -473,7 +530,7 @@ await browser.close();
 
 | | |
 |---|---|
-| `openBrowser(opts)` | Sets up, connects, starts the driver. Options: `port`, `url`, `preflight`, `session`, `config`, `outputDir`, `pageInResults`, `privateWindow`. |
+| `openBrowser(opts)` | Sets up, connects, starts the driver. Options: `port`, `url`, `preflight`, `session`, `config`, `outputDir`, `pageInResults`, `privateWindow`, `ownTab`. |
 | `browser.tools` | Tool definitions in Chat Completions format. `browser.toolsFor('responses')` for the Responses API. |
 | `browser.observe()` | Reads the page now: `{ url, title, viewport, listing, briefHash, text, addresses }`; `addresses` maps each shortened address in the listing to the full one. |
 | `browser.call(toolCall)` | Carries out one tool call: `{ ok, name, summary, content, message, page, image?, images?, file?, differs? }`. `images` holds a burst's 25 pictures; `differs` is set when a typed field does not hold what was typed. |

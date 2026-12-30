@@ -1,0 +1,132 @@
+'use strict';
+
+// What the tests of the runner share: stand-ins for the browser and the model,
+// and a folder for each test. No Chrome, no network and no model: the browser
+// records its calls, and the model is a script of replies.
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const { run } = require('../runner');
+const { toolDefinitions } = require('../lib/tools');
+
+let passed = 0, failed = 0;
+async function test(name, fn) {
+  try { await fn(); console.log('  ✓', name); passed++; }
+  catch (err) { console.error('  ✗', name); console.error('   ', err.stack || err.message); failed++; }
+}
+function finished() {
+  console.log(`\n${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+}
+
+// Every folder a test makes is inside one folder for this process, removed when
+// it ends, so that test runs leave nothing behind in the temporary folder.
+const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'ba-runner-'));
+process.on('exit', () => fs.rmSync(ROOT, { recursive: true, force: true }));
+let made = 0;
+const tmp = () => { const dir = path.join(ROOT, String(++made)); fs.mkdirSync(dir); return dir; };
+
+// A browser that shows "page 1", "page 2", … and records the calls it is given.
+function fakeBrowser() {
+  let n = 1;
+  return {
+    calls: [],
+    closed: false,
+    tools: toolDefinitions(),
+    async observe() { return { text: `page ${n}` }; },
+    async call(toolCall) {
+      this.calls.push(toolCall);
+      const content = `ok: did ${toolCall.function.name}\n\npage ${++n}`;
+      return { ok: true, name: toolCall.function.name, summary: `ok: did ${toolCall.function.name}`, content, message: { role: 'tool', tool_call_id: toolCall.id, content }, page: { text: `page ${n}` } };
+    },
+    async toFront() { this.raised = (this.raised || 0) + 1; return true; },
+    async stepBack() { this.steppedBack = (this.steppedBack || 0) + 1; return true; },
+    async close() { this.closed = true; },
+  };
+}
+
+// A browser at web addresses. Each call takes the next step of a script:
+// { to } loads another address, { same } leaves the page as it was, { text }
+// answers with text read from the page, { fail } fails, { shows } is what the
+// page lists from then on. Without a step left, a call changes the page at the
+// address it is at. `shows` is what the page lists at first.
+function siteBrowser(steps, shows = '') {
+  let n = 0;
+  let page = { url: 'https://shop.test/a', briefHash: 'h0', viewport: { scrollX: 0, scrollY: 0 }, listing: shows, text: `URL: https://shop.test/a\n${shows}` };
+  const answer = (toolCall, ok, text, withPage) => {
+    const content = withPage ? `${text}\n\n${page.text}` : text;
+    return { ok, name: toolCall.function.name, summary: text, content, message: { role: 'tool', tool_call_id: toolCall.id, content }, page: withPage ? page : null };
+  };
+  return {
+    calls: [],
+    tools: toolDefinitions(),
+    // What the page comes to list by itself, without a call.
+    comesToShow(listing) { page = { ...page, listing, text: `URL: ${page.url}\n${listing}` }; },
+    async observe() { return page; },
+    async call(toolCall) {
+      this.calls.push(toolCall);
+      const step = steps.shift() || {};
+      if (step.fail) return answer(toolCall, false, `error: ${toolCall.function.name} did not work`, false);
+      if (step.text) return answer(toolCall, true, `ok: text of @t1:\n${step.text}`, false);
+      if (!step.same) {
+        const url = step.to || page.url;
+        const listing = step.shows ?? page.listing;
+        page = { url, briefHash: `h${++n}`, viewport: { scrollX: 0, scrollY: 0 }, listing, text: `URL: ${url}\n${listing}` };
+      }
+      return answer(toolCall, true, `ok: did ${toolCall.function.name}`, true);
+    },
+    async toFront() { return true; },
+    async stepBack() { return true; },
+    async close() {},
+  };
+}
+
+let ids = 0;
+const call = (name, args) => ({ id: `c${++ids}`, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+const done = (summary = 'finished', success = true) => call('done', { success, summary });
+
+// A model that gives the scripted replies in order (each a list of tool calls,
+// or a string for words without a call) and keeps what it was sent each turn.
+function scripted(replies) {
+  const seen = [];
+  const complete = async ({ messages, tools }) => {
+    seen.push({ messages: JSON.parse(JSON.stringify(messages)), tools });
+    const reply = replies.shift();
+    if (reply === undefined) throw new Error('the script ran out of replies');
+    return {
+      message: typeof reply === 'string' ? { role: 'assistant', content: reply } : { role: 'assistant', content: null, tool_calls: reply },
+      usage: { prompt_tokens: 10, completion_tokens: 2 },
+    };
+  };
+  return { complete, seen };
+}
+
+const go = (replies, opts = {}) => {
+  const browser = opts.browser || fakeBrowser();
+  const model = scripted(replies);
+  const dir = opts.dir || tmp();
+  // The finish line is given, so that a script can start with the work itself.
+  return run(opts.goal || 'collect things', { browser, complete: model.complete, dir, log: () => {}, finishedWhen: 'the things are collected', ...opts })
+    .then(result => ({ result, browser, seen: model.seen, dir }));
+};
+
+// The runner ends every turn's conversation with its status: a message of its
+// own, or added to the runner's own message before it. `said` is what the
+// model was sent at one turn without the status, `statusOf` the status alone.
+const STATUS = 'Where things stand, from the runner';
+const said = (turn) => turn.messages
+  .filter(m => !(typeof m.content === 'string' && m.content.startsWith(STATUS)))
+  .map(m => {
+    if (typeof m.content === 'string' && m.content.includes(`\n\n${STATUS}`)) return { ...m, content: m.content.slice(0, m.content.indexOf(`\n\n${STATUS}`)) };
+    if (Array.isArray(m.content)) return { ...m, content: m.content.filter(part => !(part.type === 'text' && part.text.startsWith(STATUS))) };
+    return m;
+  });
+const statusOf = (turn) => {
+  const last = turn.messages.at(-1);
+  const text = Array.isArray(last.content) ? last.content.at(-1).text : last.content;
+  return text.slice(text.indexOf(STATUS));
+};
+
+module.exports = { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go, said, statusOf, STATUS };
