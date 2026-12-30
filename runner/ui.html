@@ -1064,10 +1064,10 @@
   let pressed = null;      // what it was open under when the mouse went down
   document.addEventListener('pointerdown', () => { pressed = menuOpen() ? openFor : null; }, true);
   function openMenu(at, items) {
-    // A click on what it is open under is to close it. (By now it has closed itself.)
+    // A click on what it is open under is to close it. (Most browsers have done so by now.)
     const close = pressed === at;
     pressed = null;
-    if (close) return;
+    if (close) { if (menuOpen()) menu.hidePopover(); return; }
     openFor = at;
     menu.replaceChildren(...items.map(item => (item instanceof Node ? item : h('button', {
       type: 'button', role: item.on === undefined ? 'menuitem' : 'menuitemradio', 'aria-checked': item.on === undefined ? null : String(item.on),

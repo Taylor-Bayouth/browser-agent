@@ -1275,6 +1275,13 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
       assert.deepStrictEqual([again.defaults.maxTurns, again.defaults.signedIn, again.defaults.images, again.defaults.autoApprove, again.defaults.minutes, again.factory.signedIn, again.limits.run.maxTurns, again.limits.row.maxTurns],
         ['', false, true, false, 5, true, 1000, 100], 'what stays, the command\'s flags over it, and what the program itself starts from');
       assert.strictEqual((await api('POST', '/settings', { images: false })).body.defaults.images, false, 'what is set now counts over a flag it was started with');
+      // An earlier version kept all of the form. Of that, only what stays is taken over.
+      server.close(); server.closeAllConnections();
+      fs.writeFileSync(prefsFile, JSON.stringify({ options: { signedIn: false, images: false, maxTurns: 40, minutes: '60', userIdleMs: '500', stepAside: false } }));
+      ({ server, token } = start());
+      base = await listen();
+      const { defaults } = (await api('GET', '/state')).body;
+      assert.deepStrictEqual([defaults.signedIn, defaults.images, defaults.stepAside, defaults.maxTurns, defaults.minutes, defaults.userIdleMs], [false, false, false, '', '', '']);
       // A table to try it with is there.
       assert.deepStrictEqual((await api('GET', `/table?each=${encodeURIComponent(again.where.example)}`)).body, { columns: ['city'], rows: 5 });
     } finally { console.error = quiet; server.close(); server.closeAllConnections(); }
