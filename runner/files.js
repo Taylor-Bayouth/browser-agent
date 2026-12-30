@@ -48,12 +48,11 @@ function unusedPath(name, extension = '') {
   return file;
 }
 
-// The folder new runs go in: BROWSER_AGENT_RUNS_DIR, or runs/ in the working
-// folder. A leading ~ is the home folder.
-function runsFolder(env = process.env) {
-  const dir = env.BROWSER_AGENT_RUNS_DIR || 'runs';
-  return path.resolve(dir === '~' || dir.startsWith('~/') ? path.join(os.homedir(), dir.slice(1)) : dir);
-}
+// A path as a person writes it: a leading ~ is the home folder.
+const expandHome = (place) => (place === '~' || place.startsWith('~/') ? path.join(os.homedir(), place.slice(1)) : place);
+
+// The folder new runs go in: BROWSER_AGENT_RUNS_DIR, or runs/ in the working folder.
+const runsFolder = (env = process.env) => path.resolve(expandHome(env.BROWSER_AGENT_RUNS_DIR || 'runs'));
 
 // Whether a folder is a job's (./job.js), whose runs have folders of their own
 // inside it. A run may well save a job.json of its own, next to its log.
@@ -85,11 +84,14 @@ function folderCount(names) {
 // A new folder for a run, under runsDir: "<date> <time> <the goal's first
 // words>", for example "2026-12-21 14.30 Book a table at Nopa". Date first so
 // the folders sort by when they ran. A name already taken gets " (2)", " (3)", …
+// A job is run more than once, so the name of its folder has no date.
 function newRunDir(goal, runsDir = 'runs', now = new Date()) {
-  const stamp = localTime(now, '.');
-  let words = goal.replace(/[^\p{L}\p{N}'&+-]+/gu, ' ').trim();
-  if (words.length > 50) words = words.slice(0, 51).replace(/\s+\S*$/, '') || words.slice(0, 50);
-  return unusedPath(path.join(runsDir, words ? `${stamp} ${words}` : stamp));
+  return unusedPath(path.join(runsDir, `${localTime(now, '.')} ${firstWords(goal)}`.trim()));
+}
+const newJobDir = (goal, runsDir) => unusedPath(path.join(runsDir, firstWords(goal) || 'job'));
+function firstWords(goal) {
+  const words = goal.replace(/[^\p{L}\p{N}'&+-]+/gu, ' ').trim();
+  return words.length > 50 ? words.slice(0, 51).replace(/\s+\S*$/, '') || words.slice(0, 50) : words;
 }
 
 const lineCount = (text) => (text ? text.replace(/\n$/, '').split('\n').length : 0);
@@ -252,4 +254,4 @@ function addNote(file, note) {
   return 'added to the notes';
 }
 
-module.exports = { LOG_NAME, JOB_FILE, LIST_LIMIT, SHORTENED_MARK, replaceFile, writerOf, unusedPath, runsFolder, isJob, newRunDir, filesIn, folderCount, fileTools, readNotes, addNote };
+module.exports = { LOG_NAME, JOB_FILE, LIST_LIMIT, SHORTENED_MARK, replaceFile, writerOf, unusedPath, expandHome, runsFolder, isJob, newRunDir, newJobDir, filesIn, folderCount, fileTools, readNotes, addNote };

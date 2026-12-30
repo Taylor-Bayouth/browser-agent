@@ -5,8 +5,8 @@
 // what `browser-agent` opens when it is given no goal (and `npm start`): type a
 // goal, choose how it should run, press Start, and watch it work. Every option
 // the command has is on the page, the settings the command reads from .env are
-// under Settings, a goal with its options can be saved as a job, and the runs
-// in the runs folder are listed with how they ended.
+// under Settings, and the jobs (./job.js) and runs in the runs folder are listed
+// with how they stand or ended. A job is the same folder here and for the command.
 //
 // A web server on this computer only, for one person: it serves one page
 // (./ui.html), starts one run at a time, and passes the run's progress, its
@@ -26,7 +26,8 @@ const path = require('path');
 const { execFile } = require('child_process');
 const runner = require('./index');
 const { saveSettings } = require('./envfile');
-const { LOG_NAME, isJob, replaceFile } = require('./files');
+const { JOB_FILE, LOG_NAME, filesIn, isJob, newJobDir, replaceFile, unusedPath } = require('./files');
+const { DEFAULTS: ROW_LIMITS, openTable, readJob, rowNumbers, runDue, runJob, tally } = require('./job');
 const { toEvent } = require('./log');
 const { OPTIONS, forRun } = require('./options');
 const { qrCode } = require('./qr');
@@ -43,20 +44,24 @@ const FACES = JSON.stringify({
 }).replaceAll('<', '\\u003c');
 const RUNS_LISTED = 60;           // earlier runs the page is given, newest first
 const LOG_SHOWN = 262144;         // bytes of an earlier run's log the page is given: its end
+const ROWS_SHOWN = 5;             // rows to check, and changes, a job's card has at most
+const CLOCK_MS = 500;             // how often the clock of the jobs is looked at
+const isTable = (file) => /\.csv$/i.test(file);
 
-// What a run can be started with from the page, beside its goal, and what the
-// page's form starts from.
+// What a run or a job can be started with from the page, beside its goal and its
+// folder, and what the page's form starts from.
 const FORM = Object.fromEntries(Object.entries(OPTIONS).filter(([, { page }]) => page !== undefined).map(([name, { page }]) => [name, page]));
-const OPTION_FIELDS = ['model', ...Object.keys(FORM)];
 // Their flags, which the page shows, and writes a run down as a command with.
-const FLAGS = {
-  model: { flag: '--model' }, folder: { flag: '--out' },
-  ...Object.fromEntries(Object.keys(FORM).map(name => [name, { flag: OPTIONS[name].flag, sets: OPTIONS[name].sets }])),
-};
+const FLAGS = { folder: { flag: '--out' }, ...Object.fromEntries(Object.keys(FORM).map(name => [name, { flag: OPTIONS[name].flag, sets: OPTIONS[name].sets }])) };
 // What the form remembers from one start of the page to the next. Not the
 // model (Settings has the one that is used unless a run names another), and
 // never auto-approve: going ahead without asking is chosen each time.
-const REMEMBERED = OPTION_FIELDS.filter(field => field !== 'model' && field !== 'autoApprove');
+const REMEMBERED = Object.keys(FORM).filter(name => !OPTIONS[name].once);
+// What a job keeps of it. What the form leaves empty is taken out of the job.
+const KEPT = Object.keys(FORM).filter(name => OPTIONS[name].kept);
+const NOTHING = Object.fromEntries(KEPT.map(name => [name, '']));
+// What a job is told for this once, which leaves its clock as it is.
+const ONCE = Object.keys(OPTIONS).filter(name => OPTIONS[name].job && !OPTIONS[name].kept);
 
 // The settings under Settings on the page, and the name each has in .env.
 const SETTINGS = {
@@ -86,17 +91,13 @@ function chromeTint() {
 // A model server's address in one spelling, to tell two apart. No address is OpenAI's.
 const serverOf = (address) => String(address ?? '').trim().replace(/\/+$/, '') || 'https://api.openai.com/v1';
 
-// The options of a run as run() takes them, from what the page (or a saved job)
-// says. What it leaves out is as run() has it, which for screenshots is off.
-const runOptions = (body) => ({ ...forRun({ ...FORM, images: false }), executor: undefined, ...forRun(body) });
-
-// The other way: the page's form as it has to be filled to start a run with
-// these options again. `model` is the one the run named, empty when it used
-// the one from Settings.
-const formOf = (options, model = '') => ({
-  model,
-  ...Object.fromEntries(Object.entries(FORM).map(([name, page]) => [name, (OPTIONS[name].input ? options.executor?.[OPTIONS[name].input] : options[name]) ?? page])),
-});
+// The page's form as it has to be filled to start a run, or a job, with these
+// options again. What they leave out is as run() has it, which for screenshots is off.
+const formOf = (options, fields = Object.keys(FORM)) => Object.fromEntries(fields.map((name) => {
+  const { input } = OPTIONS[name];
+  const value = (input ? options.executor?.[input] : options[name]) ?? (name === 'images' ? false : FORM[name]);
+  return [name, Array.isArray(value) ? value.join(', ') : value];
+}));
 
 // The page for watching from a phone (./view.js), served on `port` to the
 // local network. Resolves to { address, close } once it listens.
@@ -129,12 +130,14 @@ function serveViewPage({ port, watch, stop }) {
 //   envFile    the file Settings is saved in (default: .env in the working folder)
 //   prefsFile  where the options last used are kept (default: page.json in
 //              ~/.browser-agent)
-//   jobsFile   where the saved jobs are kept (default: jobs.json in the working folder)
+//   jobsFile   where an earlier version kept saved jobs: they are made into folders
+//              (default: jobs.json in the working folder)
 //   preset     options the form starts from this time, over the ones last used
 //              (the command's flags)
 //   reveal     shows a folder to the person, or with `select` a file in its
 //              folder (default: in the Finder)
 //   viewPage   serves the page for watching from a phone (default: ./view.js)
+//   notify     tells a person of a change, or of a row that needs them (see ./job.js)
 //   models     asks a model server which models it has (default: fetch)
 //   page       the page itself, or a function that gives it (default: ./ui.html)
 //   token      what the page's address must carry (default: a new random one)
@@ -149,6 +152,7 @@ function createStartServer({
   preset = {},
   reveal = (target, select = false) => execFile('open', select ? ['-R', target] : [target]),
   viewPage = serveViewPage,
+  notify,
   models = (url, init) => fetch(url, init),
   page = PAGE,
   token = crypto.randomBytes(24).toString('hex'),
@@ -157,11 +161,10 @@ function createStartServer({
   // The page's script and style are let through by this, and nothing else is:
   // text from web pages is shown on the page, and none of it may ever run.
   const nonce = crypto.randomBytes(16).toString('base64');
-  const jobs = createJobs(jobsFile);
   const prefs = createPrefs(prefsFile);
   const tint = chromeTint();
 
-  // The one run this server has going, or had last.
+  // The run this server has going, or had last: of a job, one row's after another's.
   const fresh = () => ({
     running: false, stopping: false, lines: [], times: [], question: null, result: null, prompt: null, notes: [], notesFrom: 0,
     finishLine: null, goal: null, options: null, folder: null, startedAt: null, endedAt: null,
@@ -173,38 +176,72 @@ function createStartServer({
   let answer = null;   // resolves the question that is waiting
   let told = [];       // what the person has said to the run since it last asked (see /tell)
   let browser = null;  // the browser of the run that is going, once it is open
+  let latest = null;   // what came of the newest run, once it has ended
 
-  // Earlier runs, newest first, each with what its log says of it (readRun).
-  // A log is read again only when it has changed: the page asks for the state
-  // every second, and the log of a long run is megabytes.
-  const known = new Map();   // folder name → { stamp, entry }
-  function earlierRuns() {
+  // What is in the runs folder: jobs, and earlier runs, newest first, each with
+  // what its log says of it (readRun). Both are read again only when they have
+  // changed: the page asks for the state every second, and the log of a long run is
+  // megabytes.
+  const known = new Map();   // folder name → { stamp, entry }, and for a job the files it is made of
+  const statOf = (file) => { try { return fs.statSync(file); } catch { return null; } };
+  const stampOf = (stat) => stat && `${stat.mtimeMs}:${stat.size}`;
+  function listed() {
     let names = [];
     try { names = fs.readdirSync(runsDir, { withFileTypes: true }).filter(e => e.isDirectory() && !e.name.startsWith('.')).map(e => e.name); } catch { /* none yet */ }
-    const logs = names.map(name => {
-      try { return { name, log: fs.statSync(path.join(runsDir, name, LOG_NAME)) }; } catch { return { name, log: null }; }
-    }).filter(({ name, log }) => log || !isJob(path.join(runsDir, name)));   // a job is not a run: its runs are inside it
+    const all = names.map(name => ({ name, log: statOf(path.join(runsDir, name, LOG_NAME)) }));
+    const jobs = all.filter(({ name, log }) => !log && isJob(path.join(runsDir, name)));
     // By when each was last worked in; a folder with no log (yet), by its name.
-    logs.sort((a, b) => (b.log?.mtimeMs ?? 0) - (a.log?.mtimeMs ?? 0) || (a.name < b.name ? 1 : -1));
-    return logs.slice(0, RUNS_LISTED).map(({ name, log }) => {
-      const stamp = log ? `${log.mtimeMs}:${log.size}` : null;
-      if (stamp && known.get(name)?.stamp !== stamp) {
-        const read = runner.readRun(path.join(runsDir, name));
-        if (read) {
-          const { summary, finishLine, tokens, files, ...rest } = read;
-          known.set(name, { stamp, entry: { name, ...rest, ended: new Date(log.mtimeMs).toISOString(), files: files.length } });
+    const runs = all.filter(one => !jobs.includes(one)).sort((a, b) => (b.log?.mtimeMs ?? 0) - (a.log?.mtimeMs ?? 0) || (a.name < b.name ? 1 : -1));
+    return {
+      jobs: jobs.map(({ name }) => jobEntry(name)).sort((a, b) => a.name.localeCompare(b.name)),
+      runs: runs.slice(0, RUNS_LISTED).map(({ name, log }) => {
+        const stamp = stampOf(log);
+        if (stamp && known.get(name)?.stamp !== stamp) {
+          const read = runner.readRun(path.join(runsDir, name));
+          if (read) {
+            const { summary, finishLine, filled, tokens, files, ...rest } = read;
+            known.set(name, { stamp, entry: { name, ...rest, ended: new Date(log.mtimeMs).toISOString(), files: files.length, tables: files.filter(isTable) } });
+          }
         }
-      }
-      // No log there (yet, or any more): what was read of it before, or its name alone.
-      return known.get(name)?.entry || { name, goal: '' };
-    });
+        // No log there (yet, or any more): what was read of it before, or its name alone.
+        return known.get(name)?.entry || { name, goal: '' };
+      }),
+    };
+  }
+  const standsOf = ({ each }, rows) => (each ? tally(rows) : rows[0].status || 'not run yet');
+  // A job as its card shows it: how it stands, what waits for a person, what has
+  // changed, and (form) what to fill in to change it.
+  function jobEntry(name) {
+    const dir = path.join(runsDir, name);
+    // (The stamp is from before it is read: what changes meanwhile is read the next time.)
+    const stamp = known.get(name)?.files?.map(file => stampOf(statOf(file))).join();
+    if (!stamp || known.get(name).stamp !== stamp) {
+      const { settings, rows, due, changes, error } = readJob(dir);
+      const { each = '' } = settings;
+      const inside = path.relative(runsDir, each);
+      const check = rows.filter(({ status }) => status === 'check').map(({ filled, ...row }) => ({ ...row, folder: row.folder && path.join(name, row.folder) }));
+      known.set(name, {
+        stamp,
+        files: [path.join(dir, JOB_FILE), path.join(dir, 'rows.jsonl'), each && isJob(each) ? path.join(each, 'table.csv') : each],
+        entry: {
+          name, goal: settings.goal || '', error, due, stands: error ? '' : standsOf(settings, rows),
+          // Without a table there is one run at a time, which is the thing to look at.
+          filled: each ? {} : rows[0]?.filled || {}, last: !each && rows[0]?.folder ? path.join(name, rows[0].folder) : null,
+          toCheck: check.length, check: check.slice(0, ROWS_SHOWN), changes: changes.slice(-ROWS_SHOWN).reverse(), tables: filesIn(dir).filter(isTable),
+          form: { ...formOf(settings, KEPT), each: each && !inside.startsWith('..') ? inside : each },
+        },
+      });
+    }
+    return { ...known.get(name).entry, next: clocks.get(name)?.last.next ?? null };
   }
 
-  // A run folder named by the page: a direct child of the runs folder that exists, or null.
+  // A folder named by the page, when it is there: one in the runs folder, or the run of a job inside the job's.
   function runFolder(name) {
-    if (typeof name !== 'string' || !name || safeName(name, '') !== name) return null;
-    const dir = path.join(runsDir, name);
-    return fs.existsSync(dir) && fs.statSync(dir).isDirectory() ? dir : null;
+    const parts = String(name ?? '').split('/');
+    if (parts.length > 1 && !(parts.length === 3 && parts[1] === 'runs' && isJob(path.join(runsDir, parts[0])))) return null;
+    if (parts.some(part => !part || safeName(part, '') !== part)) return null;
+    const dir = path.join(runsDir, ...parts);
+    return fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() ? dir : null;
   }
 
   // Stop the run that is going, as Stop on the page does. False when none is
@@ -217,90 +254,164 @@ function createStartServer({
     return Boolean(going);
   }
 
-  function start(request) {
+  // Start what the page asks for. A goal with a table or a clock is a job, and so is
+  // whatever goes on in a job's folder; anything else is one run. A job that is there
+  // needs no goal: it goes on as it was set up. What cannot start is thrown, for the
+  // form to say, and { idle } says why a job had nothing to run.
+  async function start(body) {
     if (state.running) throw new Error('a run is already going');
-    // A job is run as it was saved: its goal and its options, nothing from the page.
-    const body = request.job != null ? jobs.get(request.job) : request;
-    const goal = String(body.goal || '').trim();
-    if (!goal) throw new Error('type what the browser should do');
-    // The run's folder: one the person named, in the runs folder (an earlier run's
-    // continues that run), or a new one.
+    const goal = String(body.goal ?? '').trim();
     const folder = String(body.folder ?? '').trim();
     if (folder && safeName(folder, '') !== folder) throw new Error('a folder name is a plain name, without / or : in it, for a folder in the runs folder');
-    const dir = folder ? path.join(runsDir, folder) : runner.newRunDir(goal, runsDir);
-    const options = runOptions(body);
-    const named = String(body.model || '').trim();
-    const model = named || env.OPENAI_MODEL;
-    // The form opens next time as it was left (a job is not the form, and neither is a bare request).
+    const dir = folder && path.join(runsDir, folder);
+    const there = Boolean(dir) && isJob(dir);
+    if (!goal && !there) throw new Error('type what the browser should do');
+    if (!goal) {
+      // How a job is to use the mouse is not its own to keep: that is as the form was last left.
+      const usual = Object.entries(prefs.get()).filter(([name]) => !KEPT.includes(name));
+      return goOn(folder, forRun({ ...Object.fromEntries(usual), ...body }));
+    }
+    const options = forRun(body);
+    // The form opens next time as it was left (a bare request is not the form).
     const chosen = Object.fromEntries(REMEMBERED.filter(field => body[field] !== undefined).map(field => [field, body[field]]));
-    if (request.job == null && Object.keys(chosen).length) prefs.save(chosen);
+    if (Object.keys(chosen).length) prefs.save(chosen);
+    if (there || options.each || options.every) return goOn(path.basename(dir || newJobDir(goal, runsDir)), { ...NOTHING, ...options, goal });
+    return carryOut((given) => follow(goal, { ...options, ...given, dir: dir || runner.newRunDir(goal, runsDir) }), (result) => { state.result = shown(result); });
+  }
+  const shown = (result) => ({ ...result, folder: path.relative(runsDir, result.dir) });
 
-    Object.assign(state, fresh(), {
-      id: state.id + 1, running: true, goal, folder: path.basename(dir), startedAt: Date.now(),
-      // What the page says about the run, and (form) what to fill in to run it again.
-      options: {
-        model: model || '', signedIn: options.signedIn, autoApprove: options.autoApprove, images: options.images, maxTurns: options.maxTurns, minutes: options.minutes,
-        job: request.job != null ? body.name : null, continued: fs.existsSync(dir), form: formOf(options, named),
-      },
-    });
+  // Carry out `work`: one run, or a job with as many as there are in it. It calls
+  // follow() for each, and gets to the first of them in one go: with none on its way by
+  // then, it was refused or had nothing to do. `show` is given what came of it.
+  async function carryOut(work, show) {
     stopper = new AbortController();
     told = [];
-    run(goal, {
-      model,
-      apiKey: env.OPENAI_API_KEY || 'none',
-      baseURL: env.OPENAI_BASE_URL || undefined,
-      api: env.OPENAI_API || 'chat',
-      ...runner.modelSettings(env),
-      dir,
-      runsDir,
-      ...options,
-      signal: stopper.signal,
-      log: (line) => {
-        state.lines.push(line);
-        state.times.push(Date.now());
-        // The finish line, as soon as it is set or changed (onStep has it a turn later).
-        const set = /^ {2}ok: the finish line is (?:set|now|unchanged): ([^]+)$/.exec(line);
-        if (set) state.finishLine = set[1];
-        const event = toEvent(line);
-        if (event.type === 'turn') state.turn = event.turn;
-        else if (event.type === 'answer') { if (state.step) state.step.over = true; }
-        else if (event.type === 'call' && !event.skipped) {
-          // The first note of a reply: the others are a few words.
-          const note = state.noted !== state.turn && faces.isNote(event.args);
-          if (note) state.noted = state.turn;
-          state.step = { tool: event.tool, at: Date.now(), note, over: false };
-        }
-        console.error(line);
-      },
-      // What the model was given, and its notes as it goes (for the phone page).
-      onStart: (prompt) => { state.prompt = prompt; },
-      onStep: ({ turn, finishLine, said, steps }) => {
-        if (finishLine) state.finishLine = finishLine;
-        if (said) state.notes.push({ turn, tool: null, memo: said, what: null });
-        for (const step of steps) state.notes.push({ turn, ...step });
-        // Only the newest 3000 are kept; notesFrom counts the ones let go, so a
-        // watcher asking by position keeps its place (see /notes in view.js).
-        if (state.notes.length > 3000) { const gone = state.notes.length - 3000; state.notes.splice(0, gone); state.notesFrom += gone; }
-      },
-      // The run's browser, to say why its input is held and to bring it forward (see /front).
-      onBrowser: (opened) => { browser = opened; },
-      // What the person typed into "Tell it" since the run last asked.
-      hear: () => told.splice(0),
-      ask: (question) => new Promise(resolve => {
-        state.question = question;
-        answer = (text) => { state.question = null; answer = null; resolve(text); };
-      }),
-    }).then(
-      (result) => { state.result = { ...result, folder: path.basename(result.dir) }; },
-      (err) => { state.result = { status: 'failed', success: false, summary: err?.message || String(err), files: [], turns: 0, tokens: { in: 0, out: 0, cached: 0 }, cost: null }; },
-    ).finally(() => {
-      state.running = false;
-      state.stopping = false;
-      state.question = null;
-      state.endedAt = Date.now();
-      browser = null;
-      if (answer) answer('');
+    latest = null;
+    const over = (async () => {
+      try {
+        return show(await work({ runsDir, signal: stopper.signal, hear: () => told.splice(0), ask }));
+      } catch (err) {
+        if (!state.running) throw err;
+        state.result = { status: 'failed', success: false, summary: err?.message || String(err), files: [], turns: 0, tokens: { in: 0, out: 0, cached: 0 }, cost: null };
+      } finally {
+        Object.assign(state, { running: false, stopping: false, question: null });
+        if (answer) answer('');
+      }
+    })();
+    return state.running ? null : over;
+  }
+  const ask = (question) => new Promise(resolve => {
+    state.question = question;
+    answer = (text) => { state.question = null; answer = null; resolve(text); };
+  });
+
+  // Carry out a run and show it. When it is one of a job, `row` says which.
+  async function follow(goal, options, row = null) {
+    const folder = path.relative(runsDir, options.dir);
+    const model = options.model || env.OPENAI_MODEL;
+    Object.assign(state, fresh(), {
+      id: state.id + 1, running: true, goal, folder, startedAt: Date.now(),
+      // What the page says about the run, and (form) what to fill in to run it again.
+      options: { model: model || '', job: row && folder.split(path.sep)[0], row: options.each ? row : null, continued: fs.existsSync(options.dir), form: formOf(options) },
     });
+    try {
+      latest = await run(goal, {
+        apiKey: env.OPENAI_API_KEY || 'none',
+        baseURL: env.OPENAI_BASE_URL || undefined,
+        api: env.OPENAI_API || 'chat',
+        ...runner.modelSettings(env),
+        ...options,
+        model,
+        log: (line) => {
+          state.lines.push(line);
+          state.times.push(Date.now());
+          // The finish line, as soon as it is set or changed (onStep has it a turn later).
+          const set = /^ {2}ok: the finish line is (?:set|now|unchanged): ([^]+)$/.exec(line);
+          if (set) state.finishLine = set[1];
+          const event = toEvent(line);
+          if (event.type === 'turn') state.turn = event.turn;
+          else if (event.type === 'finishLine') state.finishLine = event.text;
+          else if (event.type === 'answer') { if (state.step) state.step.over = true; }
+          else if (event.type === 'call' && !event.skipped) {
+            // The first note of a reply: the others are a few words.
+            const note = state.noted !== state.turn && faces.isNote(event.args);
+            if (note) state.noted = state.turn;
+            state.step = { tool: event.tool, at: Date.now(), note, over: false };
+          }
+          console.error(line);
+        },
+        // What the model was given, and its notes as it goes (for the phone page).
+        onStart: (prompt) => { state.prompt = prompt; },
+        onStep: ({ turn, finishLine, said, steps }) => {
+          if (finishLine) state.finishLine = finishLine;
+          if (said) state.notes.push({ turn, tool: null, memo: said, what: null });
+          for (const step of steps) state.notes.push({ turn, ...step });
+          // Only the newest 3000 are kept; notesFrom counts the ones let go, so a
+          // watcher asking by position keeps its place (see /notes in view.js).
+          if (state.notes.length > 3000) { const gone = state.notes.length - 3000; state.notes.splice(0, gone); state.notesFrom += gone; }
+        },
+        // The run's browser, to say why its input is held and to bring it forward (see /front).
+        onBrowser: (opened) => { browser = opened; },
+      });
+      return latest;
+    } finally {
+      browser = null;
+      state.endedAt = Date.now();
+    }
+  }
+
+  // Go on with a job, for a person or for the clock.
+  function goOn(name, options, clock) {
+    const began = Date.now();
+    const said = [];   // what it says beside how each row went
+    const log = (line) => { console.error(line); if (!/^\s*===/.test(line)) said.push(line); };
+    return carryOut((given) => {
+      const all = { ...options, ...given, run: follow, notify, log };
+      return clock ? runDue(name, all, clock.last) : runJob(name, all);
+    }, (last) => {
+      const { dir, settings, rows, ended, cost } = last;
+      if (last.next) clocks.set(name, { options, last });
+      else if (!ONCE.some(option => option in options)) clocks.delete(name);
+      if (!latest) return { idle: [ended, ...said, `Nothing is due now: ${standsOf(settings, rows)}`].filter(Boolean).join('\n') };
+      // Without a table it was one run, which is shown as any other.
+      state.result = !settings.each ? shown(latest) : {
+        job: name, folder: name, dir, files: filesIn(dir).filter(file => isTable(file) || file === 'notes.md'), took: Date.now() - began,
+        status: ended ? 'stopped' : 'done', success: !rows.some(({ status }) => ['', 'not done', 'check'].includes(status)), tripwire: latest.tripwire,
+        summary: [ended, ...said].filter(Boolean).join('\n\n'), turns: null, tokens: null, cost,
+      };
+      return null;
+    });
+  }
+
+  // The jobs on the clock, which is kept as long as this server is there: name →
+  // { options, last }, the last being what came of it the last time. They go one at a
+  // time, the one that has been due the longest first, and as long as their folder is there.
+  const clocks = new Map();
+  const ticking = setInterval(() => {
+    const [name, clock] = [...clocks].filter(([name]) => isJob(path.join(runsDir, name))).sort(([, a], [, b]) => a.last.next - b.last.next)[0] || [];
+    if (clock?.last.next <= Date.now() && !state.running) goOn(name, clock.options, clock).catch(err => console.error(err));
+  }, CLOCK_MS);
+  ticking.unref();
+
+  // Change a job, or set one up, and run nothing (limit).
+  const change = (name, options) => runJob(name, { ...options, limit: 0, runsDir, log: (line) => console.error(line) });
+  // What the form says is what the job is from now on.
+  const setUp = async ({ goal, ...form }, name) => change(name, { ...NOTHING, ...forRun(form), goal: String(goal ?? '').trim() });
+
+  // The jobs an earlier version kept in one file, each made into the folder that a job
+  // is now. The file stays, under another name.
+  if (fs.existsSync(jobsFile)) {
+    let saved;
+    try { saved = JSON.parse(fs.readFileSync(jobsFile, 'utf8')).filter(job => job?.goal); } catch (err) { throw new Error(`the saved jobs in ${jobsFile} could not be read: ${err.message}`); }
+    const kept = unusedPath(jobsFile, '.old');
+    fs.renameSync(jobsFile, kept);
+    for (const job of saved) {
+      const dir = unusedPath(path.join(runsDir, safeName(job.name, 'job')));
+      setUp(job, path.basename(dir)).then(
+        () => console.error(`The saved job ${job.name} is a folder now: ${dir}${job.autoApprove ? '. It asks before it changes something: to go ahead without is chosen each time' : ''}`),
+        (err) => console.error(`The saved job ${job.name} could not be made into a folder: ${err.message}. It is in ${kept}`),
+      );
+    }
   }
 
   // Settings: what the page shows of them (never the key itself), and saving them.
@@ -359,7 +470,8 @@ function createStartServer({
   function watch() {
     if (state.running) {
       const { face, detail } = iconStatus({ hold: browser?.holdState?.(), asking: Boolean(state.question), turn: state.turn, step: state.step });
-      return { ...state, face, says: detail };
+      const { row } = state.options;
+      return { ...state, face, says: row ? `${row.label}, ${row.at} of ${row.of}: ${detail}` : detail };
     }
     const r = state.result;
     if (!r) return state;
@@ -406,16 +518,25 @@ function createStartServer({
         defaults: { ...FORM, ...prefs.get(), ...preset },
         factory: FORM,
         flags: FLAGS,
+        limits: { run: runner.DEFAULTS, row: ROW_LIMITS },
         settings: settings(),
         where: { folder: process.cwd(), runsDir, envFile, home: os.homedir(), tint },
         view: shownView(), viewError,
-        runs: earlierRuns(), jobs: jobs.list(),
+        ...listed(),
       };
     },
-    'POST /run': (body) => { start(body); return {}; },
-    // Save a goal and its options under a name (a job of that name is replaced), or forget one.
-    'POST /jobs/save': (body) => { jobs.save(body); return {}; },
-    'POST /jobs/delete': (body) => { jobs.remove(body.name); return {}; },
+    'POST /run': async (body) => await start(body) || {},
+    // A job, without running anything: set it up, or change it; count rows as done that
+    // a person found to be; take it off the clock.
+    'POST /jobs/save': async (body) => {
+      const name = String(body.name ?? '').trim();
+      const { settings: { every } } = await setUp(body, name);
+      if (!every) clocks.delete(name);
+      else if (clocks.has(name)) clocks.get(name).last.next = new Date();   // it is looked at again, as it is now
+      return {};
+    },
+    'POST /jobs/done': async (body) => { await change(body.name, { done: rowNumbers(body.rows) }); return {}; },
+    'POST /jobs/unwatch': (body) => { clocks.delete(body.name); return {}; },
     'POST /answer': (body) => { if (answer) answer(String(body.text || '')); return {}; },
     'POST /stop': () => { stop(); return {}; },
     // Something for the run to know while it works: it reads it before its next step.
@@ -447,12 +568,17 @@ function createStartServer({
       reveal(file, true);
       return {};
     },
+    // What a table that is named in the form has, for the goal to be written with.
+    'GET /table': (body, url) => {
+      const { columns, rows } = openTable(url.searchParams.get('each'), runsDir);
+      return { columns, rows: rows.length };
+    },
     // An earlier run: what its log says of it, its files, and the end of its log.
     'GET /earlier': (body, url) => {
       const name = url.searchParams.get('name');
       const dir = runFolder(name);
       if (!dir) throw new Error('that earlier run is no longer there');
-      const read = runner.readRun(dir) || { goal: '', started: null, status: null, success: null, tripwire: null, summary: '', finishLine: null, turns: null, tokens: null, cost: null, files: [] };
+      const read = runner.readRun(dir) || { goal: '', started: null, status: null, success: null, tripwire: null, summary: '', finishLine: null, filled: null, turns: null, tokens: null, cost: null, files: [] };
       const files = read.files.slice(0, 500).map(file => {
         try { return { name: file, size: fs.statSync(path.join(dir, file)).size }; } catch { return { name: file, size: null }; }
       });
@@ -539,7 +665,7 @@ function createStartServer({
   });
   // The phone page is served while this one is, when the settings ask for it.
   server.on('listening', () => { serveView(port(env.VIEW_PORT)); });
-  server.on('close', () => { serveView(null); });
+  server.on('close', () => { serveView(null); clearInterval(ticking); });
 
   return { server, token, state, stop };
 }
@@ -547,52 +673,6 @@ function createStartServer({
 function writeJson(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   replaceFile(file, `${JSON.stringify(value, null, 2)}\n`);
-}
-
-// Saved jobs: a goal with the options it runs with, under a name the person
-// gives it. Kept in one JSON file, readable only by this account (goals can
-// be personal).
-const JOB_FIELDS = ['goal', ...OPTION_FIELDS];
-const MAX_NAME = 80;
-
-function createJobs(file) {
-  let saved = [];
-  try {
-    const read = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (Array.isArray(read)) saved = read.filter(job => job && typeof job.name === 'string' && typeof job.goal === 'string');
-  } catch (err) {
-    // No file yet is an empty list; a file that cannot be read is not overwritten by one.
-    if (err.code !== 'ENOENT') throw new Error(`the saved jobs in ${file} could not be read: ${err.message}`);
-  }
-  const nameOf = (name) => String(name ?? '').trim().replace(/\s+/g, ' ');
-  const find = (name) => saved.findIndex(job => job.name === nameOf(name));
-  return {
-    list: () => saved.map(job => ({ ...job })),
-    get(name) {
-      const at = find(name);
-      if (at < 0) throw new Error('that job is no longer there');
-      return saved[at];
-    },
-    save(body) {
-      const name = nameOf(body.name);
-      if (!name) throw new Error('give the job a name');
-      if (name.length > MAX_NAME) throw new Error(`a job name can be at most ${MAX_NAME} characters`);
-      if (!String(body.goal || '').trim()) throw new Error('type what the browser should do');
-      const job = { name };
-      for (const field of JOB_FIELDS) if (body[field] !== undefined && body[field] !== '') job[field] = body[field];
-      job.goal = String(job.goal).trim();
-      const at = find(name);
-      if (at < 0) saved.push(job); else saved[at] = job;
-      saved.sort((a, b) => a.name.localeCompare(b.name));
-      writeJson(file, saved);
-    },
-    remove(name) {
-      const at = find(name);
-      if (at < 0) throw new Error('that job is no longer there');
-      saved.splice(at, 1);
-      writeJson(file, saved);
-    },
-  };
 }
 
 // The options the form was last started with, so that it opens as it was
@@ -605,7 +685,8 @@ function createPrefs(file) {
     if (read?.options && typeof read.options === 'object' && !Array.isArray(read.options)) {
       for (const field of REMEMBERED) {
         const value = read.options[field];
-        if (['string', 'number', 'boolean'].includes(typeof value)) kept[field] = value;
+        // (An earlier version wrote the usual limits into the form. Now that is what an empty one means.)
+        if (['string', 'number', 'boolean'].includes(typeof value) && String(value) !== String(runner.DEFAULTS[field])) kept[field] = value;
       }
     }
   } catch { /* none yet */ }
@@ -626,7 +707,7 @@ function openStartPage(flags = {}) {
   if (flags.model) process.env.OPENAI_MODEL = flags.model;
   if (flags.baseUrl) process.env.OPENAI_BASE_URL = flags.baseUrl;
   if (flags.api) process.env.OPENAI_API = flags.api;
-  const preset = Object.fromEntries(Object.keys(FORM).filter(name => flags[name] !== undefined).map(name => [name, flags[name]]));
+  const preset = Object.fromEntries(Object.keys(FORM).filter(name => name !== 'model' && flags[name] !== undefined).map(name => [name, flags[name]]));
   const { server, token, stop } = createStartServer({ preset, runsDir: flags.runsDir ? runner.runsFolder({ BROWSER_AGENT_RUNS_DIR: flags.runsDir }) : undefined });
   server.listen(0, '127.0.0.1', () => {
     const address = `http://127.0.0.1:${server.address().port}/?t=${token}`;
@@ -647,4 +728,4 @@ if (require.main === module) {
   openStartPage();
 }
 
-module.exports = { createStartServer, openStartPage, toEvent, runOptions, formOf };
+module.exports = { createStartServer, openStartPage, toEvent, formOf };

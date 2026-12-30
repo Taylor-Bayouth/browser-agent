@@ -22,8 +22,8 @@ Gives the browser a goal. A model works toward it in a real Chrome, and what it
 produces (data, notes, downloads) is saved in a folder for the run.
 
 With no goal it opens the start page in your browser: a box for the goal, every
-option below as a switch or a field, the settings, your saved jobs and your
-earlier runs. Options given with it are what the page starts from.
+option below as a switch or a field, the settings, your jobs and your earlier
+runs. Options given with it are what the page starts from.
 With a goal it runs here in the terminal.
 
   --model <id>        model id (or OPENAI_MODEL)
@@ -68,7 +68,8 @@ The goal for every row of a table:
   --job <name>        a name for it, which is also its folder in the runs folder.
                       The table with the results is there. The same name carries on
                       where it was; the goal and the options are remembered
-  --limit <n>         run at most this many rows now, to see how it goes
+  --limit <n>         run at most this many rows now, to see how it goes. 0 runs none:
+                      the job is set up, and another can take its table
   --retry <rows>      run these rows again, and no others: --retry 14,27-30
   --done <rows>       count these rows as done, since you found that they are, and
                       run nothing
@@ -122,7 +123,6 @@ function usage(message) {
 // Every flag: those of the options, and the command's own.
 const FLAGS = {
   ...OPTIONS,
-  model: { flag: '--model', ...TEXT },
   baseUrl: { flag: '--base-url', ...TEXT },
   api: { flag: '--api', read: (value) => ['chat', 'responses'].find(api => api === value), must: 'be chat or responses' },
   runsDir: { flag: '--runs-dir', ...TEXT },
@@ -228,9 +228,9 @@ async function main() {
   });
 
   console.error(`model: ${model}${baseURL ? ` at ${baseURL}` : ''}${api === 'responses' ? ' (Responses API)' : ''}`);
+  const start = (goal, options) => run(goal, { model, apiKey, baseURL, api, ...modelSettings(), ...options });
   const options = {
     ...forRun(args),
-    model, apiKey, baseURL, api, ...modelSettings(),
     dir: args.dir,
     goal: args.goal,
     runsDir: runsFolder(args.runsDir ? { BROWSER_AGENT_RUNS_DIR: args.runsDir } : process.env),
@@ -238,10 +238,10 @@ async function main() {
     ask: attended ? (question) => ask(`\nThe model asks: ${question}\n> `) : undefined,
   };
   if (args.job) {
-    const { rows, ended } = await job.watchJob(args.job, { ...options, onPass: reportJob });
+    const { rows, ended } = await job.watchJob(args.job, { ...options, run: start, onPass: reportJob });
     process.exit(stopper.signal.aborted ? 130 : ended || rows.some(row => row.status === 'check' || row.status === 'not done') ? 1 : 0);
   }
-  const result = await run(args.goal, options);
+  const result = await start(args.goal, options);
 
   // What was asked for goes to standard output: the summary, or the texts of
   // --fill. Everything else went to standard error.
@@ -263,11 +263,9 @@ async function main() {
 // How a job stands, and when it goes on. Its table goes to standard output: its
 // path, for the next command.
 function reportJob({ rows, changes, ended, table, cost, next }) {
-  const numbers = (status) => rows.filter(row => row.status === status).map(row => row.row);
-  const words = { done: 'done', check: 'to check', 'not done': 'not done', skipped: 'skipped', waiting: 'waiting for the job before', '': 'left' };
   if (ended) console.error(`\n${ended}`);
-  console.error(`\n${Object.entries(words).map(([status, said]) => [numbers(status).length, said]).filter(([n]) => n).map(([n, said]) => `${n} ${said}`).join(', ') || 'the table has no rows'}${changes.length ? ` · ${plural(changes.length, 'change')}, in changes.csv` : ''}${cost !== null ? ` · ${dollars(cost)}` : ''}`);
-  const check = numbers('check');
+  console.error(`\n${job.tally(rows)}${changes.length ? ` · ${plural(changes.length, 'change')}, in changes.csv` : ''}${cost !== null ? ` · ${dollars(cost)}` : ''}`);
+  const check = rows.filter(row => row.status === 'check').map(row => row.row);
   if (check.length) {
     console.error(`To check: ${job.rowRanges(check)}. These began to change something and may have been done; the table says what is known. ` +
       'Then --retry runs a row again, and --done counts it as done.');

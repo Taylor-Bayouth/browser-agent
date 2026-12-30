@@ -132,4 +132,40 @@ const statusOf = (turn) => {
   return text.slice(text.indexOf(STATUS));
 };
 
-module.exports = { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go, said, statusOf, STATUS };
+// A start page with a folder of its own: it opens nothing on this computer, and
+// writes nothing outside that folder. What it would do there is in `told` (the
+// notifications), `revealed` and `printed`.
+async function startPage({ dir = tmp(), ...options } = {}) {
+  const { createStartServer } = require('../runner/ui');
+  const [told, revealed, printed] = [[], [], []];
+  const quiet = console.error;
+  console.error = (line) => printed.push(line);
+  const close = () => { console.error = quiet; };
+  let page;
+  try {
+    page = createStartServer({
+      run: async () => { throw new Error('no run was to start'); }, runsDir: path.join(dir, 'runs'), env: { OPENAI_MODEL: 'test-model' },
+      envFile: path.join(dir, '.env'), prefsFile: path.join(dir, 'page.json'), jobsFile: path.join(dir, 'jobs.json'),
+      reveal: (target, select = false) => revealed.push([target, select]), notify: (...words) => told.push(words.join(': ')), ...options,
+    });
+  } catch (err) { close(); throw err; }
+  const { server, token } = page;
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const api = async (method, where, body) => {
+    const res = await fetch(base + where, { method, headers: { 'x-token': token, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    return { status: res.status, body: await res.json() };
+  };
+  // Its state, once `ready` says so of it: by default when no run is going.
+  const state = async (ready = (now) => !now.running) => {
+    for (const late = Date.now() + 8000; ;) {
+      const now = (await api('GET', '/state')).body;
+      if (ready(now)) return now;
+      if (Date.now() > late) throw new Error(`it never came to that: ${JSON.stringify({ ...now, lines: now.lines.slice(-5), events: [] })}`);
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+  };
+  return { dir, runsDir: path.join(dir, 'runs'), base, token, told, revealed, printed, api, state, close: () => { close(); server.close(); server.closeAllConnections(); } };
+}
+
+module.exports = { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go, said, statusOf, STATUS, startPage };

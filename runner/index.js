@@ -42,7 +42,7 @@ const { StatusIcon, iconStatus } = require('../lib/status-icon');
 const { isNote } = require('../lib/faces');
 const { clean, oneLine, squash, plural, dollars } = require('./words');
 const { SHORTENED_MARK, runsFolder, isJob, newRunDir, filesIn, folderCount, fileTools, readNotes, addNote } = require('./files');
-const { openLog, readBack, readRun, FINISH, CHANGED, TOLD } = require('./log');
+const { openLog, readBack, readRun, FINISH, CHANGED, TOLD, FILLED } = require('./log');
 const { SYSTEM, toolsFor, keysFor, openingText, ruleOf } = require('./prompt');
 const { createConversation } = require('./conversation');
 const { createStandIns } = require('./standins');
@@ -467,7 +467,7 @@ async function run(goal, opts = {}) {
       if (wanted.size) {
         const text = (value) => clean(typeof value === 'string' ? value : JSON.stringify(value ?? '')).trim();
         filled = Object.fromEntries([...wanted].map(([key, name]) => [name, text(values[key] ?? '')]));
-        log(`  handed back: ${JSON.stringify(filled)}`);
+        mark(FILLED, JSON.stringify(filled));
       }
       if (met && proven === false) await waitForProof();
       const success = met && proven !== false;

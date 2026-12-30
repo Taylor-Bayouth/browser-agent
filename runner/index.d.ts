@@ -130,6 +130,8 @@ export interface EarlierRun {
   tripwire: 'canary' | null;
   summary: string;
   finishLine: string | null;
+  /** What it handed back (`fill`), or null. */
+  filled: Record<string, string> | null;
   turns: number | null;
   tokens: { in: number; out: number } | null;
   cost: number | null;

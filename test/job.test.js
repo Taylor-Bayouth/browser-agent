@@ -1,17 +1,18 @@
 'use strict';
 
-// Unit tests for jobs (runner/job.js) and the tables they work on
-// (runner/table.js). Browser and model are stand-ins (stand-ins.js); the runs in
-// between are the real ones.
+// Unit tests for jobs (runner/job.js), the tables they work on (runner/table.js),
+// and the start page's part in them (runner/ui.js). Browser and model are
+// stand-ins (stand-ins.js); the runs in between are the real ones.
 
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const { runJob, watchJob, rowRanges, rowNumbers } = require('../runner/job');
+const { run } = require('../runner');
+const { runJob, watchJob, readJob, tally, rowRanges, rowNumbers } = require('../runner/job');
 const { readTable, tableText } = require('../runner/table');
-const { test, finished, tmp, siteBrowser, call, done } = require('./stand-ins');
+const { test, finished, tmp, siteBrowser, call, done, startPage } = require('./stand-ins');
 
 // A model that answers each row's run with the tool calls `reply(texts, n)`
 // gives, all in one reply: `texts` are the row's, as the model was shown them,
@@ -43,6 +44,12 @@ function place(csv) {
   return { root, table, runsDir, go, watch, told, file, read: (job, name = 'table.csv') => fs.readFileSync(file(job, name), 'utf8') };
 }
 const standing = (result) => result.rows.map(({ row, status }) => `${row} ${status}`.trim());
+// The start page, whose runs have that model. `given` has the options of each.
+async function pageWith(complete) {
+  const given = [];
+  const page = await startPage({ run: (goal, opts) => { given.push(opts); return run(goal, { ...opts, complete, browser: siteBrowser([]) }); } });
+  return { ...page, given };
+}
 
 (async () => {
   await test('a table is read as a spreadsheet wrote it, with the row numbers a spreadsheet shows', () => {
@@ -78,8 +85,10 @@ const standing = (result) => result.rows.map(({ row, status }) => `${row} ${stat
   await test('every row is a run of its own, and the table comes back with what the runs filled in', async () => {
     const { table, go, read, file } = place('Product,maker\n"Kettle, red",Acme\n\nLamp,\n');
     const { complete, seen } = model(({ Product }) => [found({ price: Product === 'Lamp' ? '' : '$39', in_stock: 'yes' }, `read\n${Product}`)]);
-    const result = await go('prices', { each: table, goal: 'Read the price of {{product}}', fill: ['price', 'in stock'], readOnly: true, complete });
+    const lines = [];
+    const result = await go('prices', { each: table, goal: 'Read the price of {{product}}', fill: ['price', 'in stock'], readOnly: true, complete, log: (line) => lines.push(line) });
     assert.deepStrictEqual(seen, [{ Product: 'Kettle, red' }, { Product: 'Lamp' }], 'each run knows its own row, and only what the goal names');
+    assert.deepStrictEqual(lines.filter(line => line.startsWith('===')), ['=== row 2 (Kettle, red): done · price: $39, in stock: yes', '=== row 4 (Lamp): done · price: (empty), in stock: yes']);
     const [kettle, lamp] = result.rows.map(row => row.folder);
     assert.strictEqual(read('prices'), 'Product,maker,price,in stock,run status,run summary,run folder\n' +
       `"Kettle, red",Acme,$39,yes,done,"read Kettle, red",${kettle}\n,,,,,,\nLamp,,,yes,done,read Lamp,${lamp}\n`);
@@ -282,12 +291,17 @@ const standing = (result) => result.rows.map(({ row, status }) => `${row} ${stat
       const { complete, seen } = model(() => [done()]);
       const first = { each: path.relative(process.cwd(), table), goal: 'Call {{name}}', signedIn: false, maxTurns: 7, limit: 1, autoApprove: true, browser: undefined, complete };
       await go('calls', first);
-      assert.deepStrictEqual(JSON.parse(read('calls', 'job.json')), { goal: 'Call {{name}}', each: table, signedIn: false, maxTurns: 7, minutes: 15 });
+      assert.deepStrictEqual(JSON.parse(read('calls', 'job.json')), { goal: 'Call {{name}}', each: table, signedIn: false, maxTurns: 7 }, 'what was said, and no more');
       await go('calls', { goal: 'Ring {{name}}', signedIn: true, browser: undefined, complete });
       assert.deepStrictEqual(opened, [[true, false, 'row 2'], [false, true, 'row 3']], 'signed in, each row works in a tab of its own');
       assert.strictEqual(seen.length, 2);
       assert.strictEqual(JSON.parse(read('calls', 'job.json')).goal, 'Ring {{name}}');
     } finally { pkg.openBrowser = real; }
+    // A setting given as nothing is taken out. (0 of the rows are run: this only sets the job up.)
+    await go('calls', { maxTurns: '', signedIn: '', fill: [], proof: 'Called', model: 'a-model', limit: 0 });
+    assert.deepStrictEqual(JSON.parse(read('calls', 'job.json')), { goal: 'Ring {{name}}', model: 'a-model', proof: 'Called', each: table });
+    await go('calls', { each: '', goal: 'Ring them', proof: '', limit: 0 });
+    assert.deepStrictEqual(JSON.parse(read('calls', 'job.json')), { goal: 'Ring them', model: 'a-model' });
 
     // One at a time, a plain name, and a folder nothing else is using.
     fs.writeFileSync(file('calls', 'running'), String(process.pid));
@@ -387,6 +401,65 @@ const standing = (result) => result.rows.map(({ row, status }) => `${row} ${stat
     assert.strictEqual((await watch('prices', { every: '0' })).next, null);
   });
 
+  await test('a job can be set up before it is run: another takes its table, and the clock starts at the first run', async () => {
+    const { table, go, file } = place('product\nKettle\n');
+    const settings = { each: table, goal: 'Read the price of {{product}}', fill: ['price'], readOnly: true, every: '1h', limit: 0 };
+    assert.deepStrictEqual((({ next, ended }) => [next, ended])(await go('prices', settings)), [null, null]);
+    assert.deepStrictEqual(standing(await go('tell', { each: 'prices', goal: 'Say that {{product}} is {{price}}', limit: 0 })), ['2 waiting']);
+    // It is as if it had been set up half an hour ago.
+    const record = file('prices', 'rows.jsonl');
+    fs.writeFileSync(record, fs.readFileSync(record, 'utf8').replaceAll(/"at":"[^"]*"/g, `"at":"${new Date(Date.now() - 1800000).toISOString()}"`));
+    const { next } = await go('prices', { complete: model(() => [found({ price: '$39' })]).complete });
+    assert.ok(next - Date.now() > 3500000, 'an hour from now, and not from then');
+  });
+
+  await test('a home folder is written ~, and settings that cannot be read are named', async () => {
+    const { go, file } = place();
+    fs.writeFileSync(path.join(process.env.HOME, 'list.csv'), 'name\nAda\n');
+    assert.deepStrictEqual(standing(await go('mail', { each: '~/list.csv', goal: 'Write to {{name}}', limit: 0 })), ['2']);
+    fs.writeFileSync(file('mail', 'job.json'), '{ "goal": ');
+    await assert.rejects(go('mail'), /mail\/job\.json cannot be read: /);
+  });
+
+  await test('whoever shows a job is given each run of it, and what the user says to one is said to the next', async () => {
+    const { table, go } = place('name\nAda\nBob\nCy\n');
+    const said = [];
+    const runs = [];
+    const run = async (goal, { hear, ...options }, row) => {
+      said.push(['be brief', 'sign it'][runs.length]);
+      runs.push([row, options.values, options.maxTurns, options.minutes, options.apiKey, [...hear(), ...hear()], hear()]);
+      return { success: true, summary: 'ok', cost: 0.5 };
+    };
+    const result = await go('mail', { each: table, goal: 'Write to {{name}}', minutes: 5, apiKey: 'k', hear: () => said.splice(0).filter(Boolean), run });
+    assert.deepStrictEqual(runs, [
+      [{ label: 'row 2 (Ada)', at: 1, of: 3 }, { name: 'Ada' }, 100, 5, 'k', ['be brief'], []],
+      [{ label: 'row 3 (Bob)', at: 2, of: 3 }, { name: 'Bob' }, 100, 5, 'k', ['be brief', 'sign it'], []],
+      [{ label: 'row 4 (Cy)', at: 3, of: 3 }, { name: 'Cy' }, 100, 5, 'k', ['be brief', 'sign it'], []],
+    ]);
+    assert.deepStrictEqual([result.cost, result.rows[0].label, result.settings], [1.5, 'row 2 (Ada)', { goal: 'Write to {{name}}', minutes: 5, each: table }]);
+    // The limits for a row are lower than those for a run, which are what a job without a table has.
+    let given;
+    await go('standup', { goal: 'Post it', run: async (goal, options, row) => { given = [row.label, options.maxTurns, 'minutes' in options]; return { success: true, summary: 'ok', cost: null }; } });
+    assert.deepStrictEqual(given, ['standup', undefined, false]);
+  });
+
+  await test('how a job stands can be read without running it', async () => {
+    const { table, go, runsDir } = place('product\nKettle\nLamp\n\nChair\n');
+    const read = (name) => readJob(path.join(runsDir, name));
+    let price = 39;
+    const settings = { each: table, goal: 'Read the price of {{product}}', fill: ['price'], readOnly: true, complete: model(({ product }) => [product === 'Lamp' ? done('sold out', false) : found({ price: `$${price++}` })]).complete };
+    await go('prices', settings);
+    await go('prices', { again: true, limit: 1, complete: settings.complete });
+    const stands = read('prices');
+    assert.deepStrictEqual([stands.error, stands.due, tally(stands.rows)], [null, 2, '1 done, 2 left']);
+    assert.deepStrictEqual(stands.rows.map(({ label, status, filled }) => [label, status, filled]), [['row 2 (Kettle)', 'done', { price: '$41' }], ['row 3 (Lamp)', '', {}], ['row 5 (Chair)', '', { price: '$40' }]]);
+    assert.deepStrictEqual(stands.changes.map(({ when, ...change }) => [change, /^\d{4}-/.test(when)]), [[{ label: 'row 2 (Kettle)', column: 'price', was: '$39', now: '$41' }, true]]);
+    // What is in the way of running it is said, with what is known all the same.
+    fs.renameSync(table, `${table}.away`);
+    assert.deepStrictEqual((({ error, rows, due, settings }) => [error, rows, due, settings.fill])(read('prices')), [`there is no table and no job named ${table}`, [], 0, ['price']]);
+    assert.strictEqual(tally([]), 'the table has no rows');
+  });
+
   await test('the clock does nothing twice that changes something: it looks for what is new', async () => {
     const { table, go, watch, told, read } = place('product\nKettle\nLamp\nChair\n');
     const prices = { Kettle: '$39', Lamp: '$20', Chair: '$80' };
@@ -478,6 +551,200 @@ const standing = (result) => result.rows.map(({ row, status }) => `${row} ${stat
     const daily = model((_, n) => (n === 2 ? [ends[1]] : [click(), ends[n - 1]]));
     await watch('daily', { goal: 'Check in', every: '0.001m', signal: stopper.signal, complete: daily.complete, onPass: (result) => { looks.push(result.rows[0].status); if (looks.length === 5) stopper.abort(); } });
     assert.deepStrictEqual([looks, daily.seen.length, told], [['done', 'not done', 'check', 'check', 'check'], 3, ['daily: check: it hung']]);
+  });
+
+  await test('on the start page a goal with a table is a job: it shows each row as it goes, and then how the job stands', async () => {
+    const { table } = place('product,url\nKettle,k\nMug,m\n');
+    // It asks something in each row's run, so that there is time to look.
+    const atFirst = [];   // the finish line that the page shows while the model is asked for its first step
+    const asks = async ({ messages }) => {
+      if (messages.length === 2) atFirst.push((await page.state(() => true)).finishLine);
+      return { message: { role: 'assistant', content: null, tool_calls: [messages.length > 2 ? found({ price: `${messages.length}` }) : call('ask_user', { memo: 'm', question: 'Which size?' })] } };
+    };
+    const page = await pageWith(asks);
+    const { api, state } = page;
+    try {
+      assert.match((await api('POST', '/run', { goal: 'Find {{name}}', each: table })).body.error, /the goal names \{\{name\}\}, and the table has no such column: it has product, url/, 'what is wrong with it is the answer');
+      assert.match((await api('POST', '/run', { goal: 'Find it', each: 'nowhere.csv' })).body.error, /there is no table and no job named nowhere\.csv/);
+      assert.match((await api('POST', '/run', { goal: 'Find it', every: 'daily' })).body.error, /--every must be a time such as 30m/);
+      assert.deepStrictEqual([(await state()).id, fs.existsSync(page.runsDir) && fs.readdirSync(page.runsDir)], [0, []], 'and nothing is left of it');
+      assert.deepStrictEqual((await api('GET', `/table?each=${encodeURIComponent(table)}`)).body, { columns: ['product', 'url'], rows: 2 });
+      assert.match((await api('GET', '/table?each=nowhere.csv')).body.error, /there is no table/);
+
+      const form = { goal: 'Find {{product}} and its price', each: table, fill: 'price', readOnly: true, signedIn: true, images: false };
+      assert.deepStrictEqual((await api('POST', '/run', form)).body, {});
+      const first = await state(now => now.question);
+      assert.deepStrictEqual([first.question, atFirst], ['row 2 (Kettle): Which size?', ['What the goal asks is done for this one row.']]);
+      assert.deepStrictEqual([first.goal, first.options.job, first.options.row], [form.goal, 'Find product and its price', { label: 'row 2 (Kettle)', at: 1, of: 2 }]);
+      assert.match(first.folder, /^Find product and its price\/runs\/[\d-]+ [\d.]+ row 2$/);
+      assert.deepStrictEqual([first.jobs[0].stands, first.runs], ['2 left', []], 'a job and its runs are not among the runs');
+      await api('POST', '/tell', { text: 'the small one' });
+      await api('POST', '/answer', { text: 'small' });
+      const second = await state(now => now.question && now.id !== first.id);
+      assert.deepStrictEqual([second.id, second.options.row.label, second.jobs[0].stands], [first.id + 1, 'row 3 (Mug)', '1 done, 1 left']);
+      await api('POST', '/answer', { text: 'small' });
+      const { result, jobs: [job], id } = await state();
+      const { took, dir, cost, turns, tokens, ...told } = result;
+      assert.deepStrictEqual(told, { job: job.name, folder: job.name, files: ['table.csv'], status: 'done', success: true, tripwire: null, summary: '' });
+      assert.deepStrictEqual([dir, job.stands, job.due, job.error, job.tables, job.check, job.next], [path.join(page.runsDir, job.name), '2 done', 0, null, ['table.csv'], [], null]);
+      const { goal, ...chosen } = form;
+      assert.deepStrictEqual(job.form, { model: '', maxTurns: '', minutes: '', proof: '', every: '', ...chosen }, 'what to fill in to change it');
+
+      // It is there to go on with, by its name alone. There is nothing left to do: the page stays as it is.
+      assert.deepStrictEqual((await api('POST', '/run', { folder: job.name })).body, { idle: 'Nothing is due now: 2 done' });
+      assert.deepStrictEqual((({ id, result }) => ({ id, result }))(await state()), { id, result });
+      for (const maxTurns of ['5', '']) {
+        await api('POST', '/run', { ...form, folder: job.name, maxTurns });
+        assert.strictEqual(String((await state()).jobs[0].form.maxTurns), maxTurns, 'the form says what the job is from now on');
+      }
+      await api('POST', '/run', { folder: job.name, again: true });
+      assert.strictEqual((await state(now => now.question)).jobs[0].stands, '2 left', 'a new pass');
+      await api('POST', '/stop');
+      const stopped = await state();
+      assert.deepStrictEqual([stopped.result.status, stopped.result.success, stopped.result.summary, stopped.jobs[0].due], ['stopped', false, 'stopped by the user', 2]);
+
+      // Its folder is taken away in the middle of it.
+      await api('POST', '/run', { folder: job.name });
+      await state(now => now.question);
+      fs.renameSync(dir, `${dir} is gone`);
+      await api('POST', '/answer', { text: 'small' });
+      assert.deepStrictEqual((({ status, summary }) => [status, /ENOENT/.test(summary)])((await state()).result), ['failed', true], 'what went wrong is shown, and the page goes on');
+    } finally { page.close(); }
+  });
+
+  await test('on the start page a person settles the rows that may have been done, and that runs nothing else', async () => {
+    const { table } = place('name\nAda\nBob\nCy\n');
+    const { complete, seen } = model(({ name }) => (name === 'Cy' ? [done()] : [click(), done(`${name} did not work`, false)]));
+    const page = await pageWith(complete);
+    const { api, state, given } = page;
+    try {
+      await api('POST', '/run', { goal: 'Greet {{name}}', folder: 'greet', each: table, images: true, stepAside: false });
+      const { result, jobs: [job] } = await state();
+      assert.deepStrictEqual([result.success, job.stands, job.toCheck, job.check.map(({ row, label, summary }) => [row, label, summary])],
+        [false, '1 done, 2 to check', 2, [[2, 'row 2 (Ada)', 'Ada did not work'], [3, 'row 3 (Bob)', 'Bob did not work']]]);
+      // The run of such a row can be looked at, by its folder. No other folder inside a job can be named.
+      const { folder } = job.check[0];
+      assert.strictEqual((await api('GET', `/earlier?name=${encodeURIComponent(folder)}`)).body.summary, 'Ada did not work');
+      assert.strictEqual((await api('POST', '/open', { folder })).status, 200);
+      for (const name of ['greet/runs', 'greet/runs/..', 'greet/../greet', 'greet//x', `x/${folder}`, `${folder}/x`, folder.replace('runs', '.')]) assert.strictEqual((await api('POST', '/open', { folder: name })).status, 400, name);
+
+      for (const rows of ['', ' ', 'all', undefined]) assert.match((await api('POST', '/jobs/done', { name: 'greet', rows })).body.error, /does not name rows/);
+      assert.strictEqual((await api('POST', '/jobs/done', { name: 'greet', rows: '9' })).body.error, 'there is no row 9 in the table');
+      assert.strictEqual((await api('POST', '/jobs/done', { name: 'greet', rows: '2' })).status, 200);
+      assert.deepStrictEqual([(await state()).jobs[0].stands, seen.length], ['2 done, 1 to check', 3], 'nothing was run');
+      await api('POST', '/jobs/save', { name: 'greet', goal: 'Greet {{name}}', each: table, images: false });
+      await api('POST', '/run', { folder: 'greet', retry: '3' });
+      await state();
+      assert.deepStrictEqual(seen.map(({ name }) => name), ['Ada', 'Bob', 'Cy', 'Bob']);
+      assert.deepStrictEqual([given[3].images, given[3].executor], [false, { stepAsideOnUserInput: false }], 'a job is run as it was set up, and uses the mouse as the form was left');
+    } finally { page.close(); }
+  });
+
+  await test('on the start page a job is set up, and changed, without running it: what the form leaves empty is taken out', async () => {
+    const { table } = place('product\nKettle\n');
+    const page = await startPage();
+    const { api, state } = page;
+    const kept = (name) => JSON.parse(fs.readFileSync(path.join(page.runsDir, name, 'job.json'), 'utf8'));
+    try {
+      const form = { goal: ' Find {{product}} ', each: table, fill: 'price, in stock', proof: 'Found', every: '6h', maxTurns: '40', signedIn: false, autoApprove: true, stepAside: false };
+      assert.strictEqual((await api('POST', '/jobs/save', { name: ' prices ', ...form })).status, 200);
+      assert.deepStrictEqual(kept('prices'), { goal: 'Find {{product}}', signedIn: false, maxTurns: 40, fill: ['price', 'in stock'], proof: 'Found', each: table, every: '6h' },
+        'not to go ahead without asking, nor how to use the mouse: that is chosen each time');
+      await api('POST', '/jobs/save', { name: 'prices', ...form, proof: '', every: ' ', maxTurns: '', signedIn: true });
+      assert.deepStrictEqual(kept('prices'), { goal: 'Find {{product}}', signedIn: true, fill: ['price', 'in stock'], each: table });
+      const { jobs: [job], running, id } = await state();
+      assert.deepStrictEqual([job.stands, job.due, running, id], ['1 left', 1, false, 0]);
+
+      for (const [body, why] of [
+        [{ name: ' ', goal: 'x' }, /a job needs a plain name/], [{ name: 'a/b', goal: 'x' }, /a job needs a plain name/], [{ name: 'x', goal: ' ' }, /the job x needs a goal/],
+        [{ name: 'prices', ...form, minutes: 'soon' }, /--minutes must be a number above zero/], [{ name: 'prices', goal: 'x', each: 'prices' }, /a job cannot take its rows from itself/],
+      ]) assert.match((await api('POST', '/jobs/save', body)).body.error, why);
+      assert.deepStrictEqual([kept('prices').goal, fs.readdirSync(page.runsDir)], ['Find {{product}}', ['prices']]);
+    } finally { page.close(); }
+  });
+
+  await test('the start page keeps the clock of a job as long as it is open, and shows what has changed', async () => {
+    let price = 20;
+    const { complete, seen } = model(() => [price ? found({ price: `${price}` }) : call('ask_user', { memo: 'm', question: 'Which one?' })]);
+    const page = await pageWith(complete);
+    const { api, state, told } = page;
+    const passes = (n) => state(now => seen.length >= n && !now.running);
+    try {
+      await api('POST', '/run', { goal: 'Read the price', folder: 'kettle', fill: 'price', readOnly: true, every: '0.003m' });
+      const first = await passes(1);
+      assert.deepStrictEqual([first.jobs[0].stands, first.jobs[0].filled, first.result.filled, first.result.summary, first.options.row], ['done', { price: '20' }, { price: '20' }, 'found it', null], 'without a table it is one run, shown as any other');
+      assert.ok(Date.parse(first.jobs[0].next) > 0);
+      price = 18;
+      const second = await passes(2);
+      assert.deepStrictEqual(second.jobs[0].changes.map(({ label, column, was, now }) => [label, column, was, now]), [['kettle', 'price', '20', '18']]);
+      assert.deepStrictEqual([told, second.jobs[0].tables], [['kettle: price was 20 and is 18'], ['changes.csv', 'table.csv']]);
+      assert.strictEqual(second.jobs[0].last, second.result.folder);
+
+      // Off the clock it stays as it is, and nothing is done for one whose folder is gone.
+      await api('POST', '/jobs/unwatch', { name: 'kettle' });
+      await state();
+      await api('POST', '/run', { goal: 'Read the price', folder: 'mug', readOnly: true, every: '0.003m' });
+      await state();
+      fs.renameSync(path.join(page.runsDir, 'mug'), path.join(page.dir, 'mug'));
+      const ran = seen.length;
+      await new Promise(resolve => setTimeout(resolve, 900));
+      const { jobs } = await state();
+      assert.deepStrictEqual([seen.length, jobs.map(({ name, next }) => [name, next]), told.length], [ran, [['kettle', null]], 1]);
+      // A run for once leaves the clock as it was: here, off.
+      await api('POST', '/run', { folder: 'kettle', again: true });
+      assert.deepStrictEqual([(await state()).jobs[0].next, seen.length], [null, ran + 1]);
+
+      // On it again, it is not due for hours; when that is changed, it is looked at again at once.
+      const form = (await state()).jobs[0].form;
+      await api('POST', '/jobs/save', { name: 'kettle', goal: 'Read the price', ...form, every: '6h' });
+      assert.match((await api('POST', '/run', { folder: 'kettle' })).body.idle, /^Nothing is due now: done$/);
+      const waits = (await state()).jobs[0].next;
+      assert.ok(Date.parse(waits) - Date.now() > 5 * 3600000);
+      await api('POST', '/run', { folder: 'kettle', again: true });
+      assert.strictEqual((await state()).jobs[0].next, waits, 'and here, on');
+      await api('POST', '/jobs/save', { name: 'kettle', goal: 'Read the price', ...form, every: '0.003m' });
+      await passes(ran + 3);
+      // While a run goes, the clock begins none.
+      price = 0;
+      const { id } = await state(now => now.question);
+      await new Promise(resolve => setTimeout(resolve, 600));
+      assert.deepStrictEqual((({ id, question, running }) => [id, question, running])(await state(() => true)), [id, 'kettle: Which one?', true]);
+      // Stop takes it off the clock, and so does taking the clock out of the job.
+      await api('POST', '/stop');
+      assert.deepStrictEqual((({ result, jobs }) => [result.status, jobs[0].next])(await state()), ['stopped', null]);
+      price = 18;
+      await api('POST', '/run', { folder: 'kettle' });
+      assert.ok((await state()).jobs[0].next);
+      await api('POST', '/jobs/save', { name: 'kettle', goal: 'Read the price', ...form, every: '' });
+      assert.strictEqual((await state()).jobs[0].next, null);
+    } finally { page.close(); }
+  });
+
+  await test('the jobs that an earlier start page kept in one file are made into folders, and the file is kept', async () => {
+    const dir = tmp();
+    const jobsFile = path.join(dir, 'jobs.json');
+    fs.mkdirSync(path.join(dir, 'runs', 'Alpha'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'runs', 'Alpha', 'mine.txt'), 'x');
+    const saved = JSON.stringify([
+      { name: 'Alpha', goal: 'first', autoApprove: true }, { name: 'Prices daily', goal: 'check the prices', maxTurns: '50', minutes: '10', signedIn: false, autoApprove: false, images: true },
+      { name: 'broken', goal: 'x', minutes: 'soon' },
+    ]);
+    fs.writeFileSync(jobsFile, saved);
+    const page = await startPage({ dir });
+    try {
+      const { jobs } = await page.state();
+      assert.deepStrictEqual(jobs.map(({ name, goal, stands }) => [name, goal, stands]), [['Alpha (2)', 'first', 'not run yet'], ['Prices daily', 'check the prices', 'not run yet']]);
+      assert.deepStrictEqual((({ maxTurns, minutes, signedIn, images }) => [maxTurns, minutes, signedIn, images])(jobs[1].form), [50, 10, false, true]);
+      assert.deepStrictEqual([fs.existsSync(jobsFile), fs.readFileSync(`${jobsFile}.old`, 'utf8')], [false, saved]);
+      const [alpha, prices, broken] = page.printed.map(line => String(line).replaceAll(dir, '')).sort();
+      assert.strictEqual(alpha, 'The saved job Alpha is a folder now: /runs/Alpha (2). It asks before it changes something: to go ahead without is chosen each time');
+      assert.strictEqual(prices, 'The saved job Prices daily is a folder now: /runs/Prices daily');
+      assert.strictEqual(broken, 'The saved job broken could not be made into a folder: --minutes must be a number above zero. It is in /jobs.json.old');
+    } finally { page.close(); }
+
+    fs.writeFileSync(jobsFile, '{ not json');
+    await assert.rejects(startPage({ dir }), /the saved jobs in .* could not be read/);
+    assert.strictEqual(fs.readFileSync(jobsFile, 'utf8'), '{ not json', 'one that cannot be read is left as it is');
   });
 
   await test('the command: job flags are checked, and how a job stands is told', async () => {

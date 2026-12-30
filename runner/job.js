@@ -47,23 +47,24 @@ const fs = require('fs');
 const path = require('path');
 const { setTimeout: sleep } = require('timers/promises');
 const { run } = require('./index');
-const { JOB_FILE, replaceFile, writerOf, unusedPath, runsFolder, isJob, newRunDir } = require('./files');
+const { JOB_FILE, replaceFile, writerOf, unusedPath, expandHome, runsFolder, isJob, newRunDir } = require('./files');
 const { notify } = require('./notify');
 const { OPTIONS, spanOf } = require('./options');
 const { standInsIn } = require('./standins');
 const { readTable, writeTable, rowRanges, rowNumbers } = require('./table');
 const { localTime, oneLine, sameText, squash } = require('./words');
 
-// The settings a job keeps. The others (the model and its key, whether to ask
-// before acting) are given each time.
+// The settings a job keeps. The others are given each time: the key, and above all
+// whether to go ahead without asking.
 const KEPT = ['goal', ...Object.keys(OPTIONS).filter(name => OPTIONS[name].kept)];
-const DEFAULTS = { maxTurns: 100, minutes: 15 };   // for one row
+const DEFAULTS = { maxTurns: 100, minutes: 15 };   // for one row of a table
 const STATUS = 'run status';                       // the columns a job adds to its table,
 const SUMMARY = 'run summary';
 const FOLDER = 'run folder';
 const ADDED = [STATUS, SUMMARY, FOLDER];
 const CHANGE = ['changed', 'was', 'now', 'when'];  // and those of changes.csv, after the table's own
 const GIVE_UP = 5;                                 // rows in a row not done: then it is not the rows
+const WORDS = { done: 'done', check: 'to check', 'not done': 'not done', skipped: 'skipped', waiting: 'waiting for the job before', '': 'left' };
 const YES_TO_ALL = /^\W*yes to all\b/i;
 const STOPPED = 'stopped by the user';
 const LOOK_MS = 60000;                             // how long a wait goes by without a look at the clock: a Mac that slept is late
@@ -89,7 +90,7 @@ function openRecord(file) {
     rows: new Map(),       // number → what the record says of the row in this pass (or before, if it is to be checked)
     done: new Map(),       // number → the last time it was done, in whichever pass
     tried: new Map(),      // number → when it was last run
-    changes: [],           // the rows of changes.csv
+    changes: [],           // { row: its number, values: the row of changes.csv }
     keep(entry) {
       const line = { at: new Date().toISOString(), ...entry };
       fs.appendFileSync(file, `\n${JSON.stringify(line)}`, { mode: 0o600, flush: true });
@@ -106,7 +107,7 @@ function openRecord(file) {
     record.rows.set(line.row, entry);
     record.tried.set(line.row, Date.parse(line.at));
     if (entry.status === 'done') record.done.set(line.row, entry);
-    record.changes.push(...line.changes || []);
+    record.changes.push(...(line.changes || []).map(values => ({ row: line.row, values })));
   };
   let text = '';
   try { text = fs.readFileSync(file, 'utf8'); } catch (err) { if (err.code !== 'ENOENT') throw err; }
@@ -116,8 +117,13 @@ function openRecord(file) {
   return record;
 }
 
-const settingsOf = (dir) => (isJob(dir) ? JSON.parse(fs.readFileSync(path.join(dir, JOB_FILE), 'utf8')) : {});
+function settingsOf(dir) {
+  const file = path.join(dir, JOB_FILE);
+  try { return isJob(dir) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {}; } catch (err) { throw new Error(`${file} cannot be read: ${err.message}`); }
+}
+// Of the options of a call, those the job keeps, and those that only pass through it.
 const kept = (options) => Object.fromEntries(KEPT.filter(name => options[name] !== undefined).map(name => [name, options[name]]));
+const passing = (options) => Object.fromEntries(Object.entries(options).filter(([name]) => !KEPT.includes(name)));
 
 // The table a job goes through: a CSV file, or the name or folder of another job,
 // whose table it is then. Of a table that a job has written, the rows it has done
@@ -127,7 +133,7 @@ const kept = (options) => Object.fromEntries(KEPT.filter(name => options[name] !
 // what it was.
 function openTable(each, runsDir) {
   if (!each) return { columns: [], separator: ',', rows: [{ n: 2, values: {}, ready: true }], news: [] };   // no table: one row, with nothing in it
-  const places = [path.resolve(each), path.resolve(runsDir, each)];
+  const places = [path.resolve(expandHome(each)), path.resolve(runsDir, each)];
   const job = places.find(isJob);
   const file = job ? path.join(job, 'table.csv') : places.find(place => fs.statSync(place, { throwIfNoEntry: false })?.isFile());
   if (!file || !fs.existsSync(file)) throw new Error(job ? `the job ${path.basename(job)} has no table yet: run it first` : `there is no table and no job named ${each}`);
@@ -145,7 +151,8 @@ function openTable(each, runsDir) {
 // A job as it stands: its settings, with what this call gives in place of what
 // was kept, its table, and how each row is. Opening it only reads.
 function openJob(dir, opts = {}) {
-  const settings = kept({ ...DEFAULTS, ...settingsOf(dir), ...kept(opts) });
+  const settings = kept({ ...settingsOf(dir), ...kept(opts) });
+  for (const name of Object.keys(settings)) if (!String(settings[name])) delete settings[name];   // given as nothing, to take it out
   if (!settings.goal?.trim()) throw new Error(`the job ${path.basename(dir)} needs a goal`);
   if (spanOf(settings.every) === undefined) throw new Error(`every must ${OPTIONS.every.must}`);
   const { file, each, columns, separator, rows, news, ofChanges } = openTable(settings.each, path.dirname(dir));
@@ -219,10 +226,14 @@ function openJob(dir, opts = {}) {
     return Object.keys(filled).filter(column => column in before && !sameText(before[column], filled[column]))
       .map(column => ({ row: row.n, column, was: before[column], now: filled[column] }));
   };
+  const label = (row) => {
+    const text = oneLine(row.values[needed[0]]).slice(0, 40);
+    return each ? `row ${row.n}${text && ` (${text})`}` : path.basename(dir);
+  };
   const standing = (row) => {
     const entry = entryOf(row);
     const { status = '', summary = '', folder = '' } = entry || passedOver(row) || {};
-    return { row: row.n, status, summary, folder, filled: { ...lastFilled(row), ...entry?.filled } };
+    return { row: row.n, label: label(row), status, summary, folder, filled: { ...lastFilled(row), ...entry?.filled } };
   };
 
   // The tables are the job's own files, and read-only, so that a spreadsheet asks
@@ -238,8 +249,7 @@ function openJob(dir, opts = {}) {
   };
 
   return {
-    dir, settings, fill, rows, record, textsOf, passedOver, isDue, changes, standing,
-    label: (row) => (each ? `row ${row.n}${needed.length ? ` (${oneLine(row.values[needed[0]]).slice(0, 40)})` : ''}` : path.basename(dir)),
+    dir, settings, fill, rows, record, textsOf, passedOver, isDue, changes, label, standing,
     save(log) {
       write('table', {
         columns: [...new Set([...columns, ...fill, ...ADDED])],
@@ -250,11 +260,33 @@ function openJob(dir, opts = {}) {
         }),
       }, log);
       if (!record.changes.length && !(settings.every && fill.length)) return;
-      const own = [...columns, ...record.changes.flatMap(Object.keys)].filter(column => !CHANGE.includes(column));
-      write('changes', { columns: [...new Set([...own, ...CHANGE])], rows: record.changes.map((values, i) => ({ n: i + 2, values })) }, log);
+      const own = [...columns, ...record.changes.flatMap(({ values }) => Object.keys(values))].filter(column => !CHANGE.includes(column));
+      write('changes', { columns: [...new Set([...own, ...CHANGE])], rows: record.changes.map(({ values }, i) => ({ n: i + 2, values })) }, log);
     },
   };
 }
+
+// How a job stands, for whoever lists jobs (the start page). It only reads, and
+// does not throw: `error` says why the job could not start, or is null.
+//
+// Returns { settings, rows (as runJob() does), due, changes: [{ label, column, was,
+// now, when }], error }: `due` is how many rows a call would run now, and the
+// changes are all there ever were, oldest first.
+function readJob(dir) {
+  let settings = {};
+  try {
+    settings = settingsOf(dir);
+    const job = openJob(dir);
+    return {
+      settings: job.settings, rows: job.rows.map(job.standing), due: job.rows.filter(job.isDue).length, error: null,
+      changes: job.record.changes.map(({ row, values }) => ({ label: job.label({ n: row, values }), column: values.changed, was: values.was, now: values.now, when: values.when })),
+    };
+  } catch (err) { return { settings, rows: [], due: 0, changes: [], error: err.message }; }
+}
+
+// The same of its rows, in a few words: "12 done, 2 to check, 3 left".
+const tally = (rows) => Object.entries(WORDS).map(([status, said]) => [rows.filter(row => row.status === status).length, said])
+  .filter(([n]) => n).map(([n, said]) => `${n} ${said}`).join(', ') || 'the table has no rows';
 
 // Run a job, or carry on with it, until each row that is due has had its run or
 // something stops it. Throws when it cannot start: then no row was run.
@@ -267,24 +299,29 @@ function openJob(dir, opts = {}) {
 //              Without one the goal is done once
 //   fill       columns for the run to fill in. A text already there stays, and a
 //              row that has them all is skipped
-//   proof, readOnly, signedIn, images, maxTurns, minutes   as for run(). The
-//              limits are for one row (default 100 turns, 15 minutes)
+//   proof, readOnly, signedIn, images, maxTurns, minutes   as for run(). With a
+//              table the limits are for one row, and lower (100 turns, 15 minutes)
 //   every      the clock, such as '6h': a call does what is due by then, and says
 //              when the next is (see watchJob). 0 takes the job off it
 //   again      begin a new pass now
-//   limit      at most this many rows now
+//   limit      at most this many rows now. 0 runs none: the job is there then, for
+//              another to take its table
 //   retry      numbers of rows to run again, whatever became of them
 //   done       numbers of rows a person found to be done. With this or retry, no
 //              other rows are run
 //
 // The settings above the last four are kept: a later call needs only the name,
-// and what it does give replaces what was kept. All other options go to run(). A
+// and what it does give replaces what was kept (an empty text takes it out). A
 // call with one of the last four is for this once, and the clock does not count.
+// All other options go to run(), and what the user says to one row's run (`hear`)
+// is said to those after it as well. `run` is called in its place when it is given:
+// (goal, options, { label, at, of }), the last being what the row is called, and
+// which it is of how many.
 //
-// Returns { dir, table, rows: [{ row, status, summary, folder, filled }], changes:
-// [{ row, column, was, now }], ended, cost, every, next }. `ended` says why it
-// stopped before it was through, or is null; `next` is when it is due again, as a
-// Date, or null when it is not.
+// Returns { dir, table, settings, rows: [{ row, label, status, summary, folder,
+// filled }], changes: [{ row, column, was, now }], ended, cost, next }. `ended` says
+// why it stopped before it was through, or is null; `next` is when it is due again,
+// as a Date, or null when it is not.
 async function runJob(name, opts = {}) {
   if (typeof name !== 'string' || !name.trim() || name.startsWith('.') || path.basename(name) !== name) throw new Error('a job needs a plain name, such as prices');
   const dir = path.join(path.resolve(opts.runsDir || runsFolder()), name);
@@ -307,10 +344,12 @@ async function goThrough(job, opts) {
   replaceFile(path.join(dir, JOB_FILE), `${JSON.stringify(settings, null, 2)}\n`);
 
   const looked = Date.now();
-  const every = opts.again || opts.limit || opts.retry || opts.done ? 0 : spanOf(settings.every);
+  const once = opts.again || opts.retry || opts.done || opts.limit != null;
+  const every = once ? 0 : spanOf(settings.every);
   const repeats = settings.readOnly || !settings.each;
   const nextTime = () => (repeats ? record.began : looked) + every;
-  if (!record.began || opts.again || (every && repeats && looked >= nextTime())) record.keep({ pass: true });
+  // (One in which nothing was run is begun anew: a job can be set up before it is run.)
+  if (!record.rows.size || opts.again || (every && repeats && looked >= nextTime())) record.keep({ pass: true });
 
   for (const n of opts.done || []) {
     const row = rows.find(row => row.n === n);
@@ -326,6 +365,7 @@ async function goThrough(job, opts) {
   const turn = (row) => record.tried.get(row.n) || 0;
   const queue = rows.filter(job.isDue).sort((a, b) => turn(a) - turn(b)).slice(0, opts.limit);
   const changes = [];
+  const told = [];   // what the user has said meanwhile
   let { autoApprove } = opts;
   let ended = opts.signal?.aborted ? STOPPED : null;
   let gaveUp = false;
@@ -333,22 +373,24 @@ async function goThrough(job, opts) {
   let cost = null;
   for (const [i, row] of queue.entries()) {
     if (ended) break;
-    log(`\n=== ${label(row)}, ${i + 1} of ${queue.length}`);
     const folder = newRunDir(settings.each ? `row ${row.n}` : '', path.join(dir, 'runs'));
+    log(`\n=== ${label(row)}, ${i + 1} of ${queue.length}`);
     const entry = { row: row.n, folder: path.relative(dir, folder), given: job.textsOf(row) };
     let acted = false;
-    const result = await run(settings.goal, {
+    let heard = 0;
+    const result = await (opts.run || run)(settings.goal, {
       finishedWhen: `What the goal asks is done${settings.each ? ' for this one row' : ''}.`,
-      ...opts, ...settings, fill: job.fill, autoApprove, dir: folder, ownTab: true, values: entry.given,
+      ...(settings.each && DEFAULTS), ...passing(opts), ...settings, fill: job.fill, autoApprove, dir: folder, ownTab: true, values: entry.given,
       notes: path.join(dir, 'notes.md'),
       onAct: settings.readOnly ? undefined : () => { record.keep(entry); acted = true; },
+      hear: opts.hear && (() => { told.push(...opts.hear()); return told.slice(heard, heard = told.length); }),
       ask: opts.ask && (async (question) => {
         const more = !settings.readOnly && !autoApprove && i + 1 < queue.length;
         const answer = await opts.ask(`${label(row)}: ${question}${more ? '\n(Answer "yes to all" to go ahead with the rows after this one without being asked.)' : ''}`);
         if (more && YES_TO_ALL.test(answer)) autoApprove = true;
         return answer;
       }),
-    });
+    }, { label: label(row), at: i + 1, of: queue.length });
     const status = result.success ? 'done' : acted ? 'check' : 'not done';
     // Of a run that did not get there, what it did find; and of one that did, what
     // has changed since the last that did.
@@ -359,7 +401,8 @@ async function goThrough(job, opts) {
       changes: changed.map(({ column, was, now }) => ({ ...row.values, changed: column, was, now, when: localTime(new Date()) })),
     });
     job.save(log);
-    log(`=== ${label(row)}: ${status}`);
+    const read = Object.entries(filled).map(([column, text]) => `${column}: ${oneLine(text) || '(empty)'}`).join(', ');
+    log(`=== ${label(row)}: ${status}${read && ` · ${read}`}`);
     if (changed.length) {
       const words = changed.map(({ column, was, now }) => `${column} was ${was || '(empty)'} and is ${now || '(empty)'}`).join(', ');
       log(`=== ${label(row)}: ${words}`);
@@ -383,7 +426,7 @@ async function goThrough(job, opts) {
   if (ended !== STOPPED && (ended || left.length)) {
     tell(settings.each ? [ended, left.length && `Look at row ${rowRanges(left.map(({ row }) => row))}`].filter(Boolean).join('. ') : `${left[0].status}: ${left[0].summary}`);
   }
-  return { dir, table: path.join(dir, 'table.csv'), rows: rows.map(standing), changes, ended, cost, every: settings.every, next };
+  return { dir, table: path.join(dir, 'table.csv'), settings, rows: rows.map(standing), changes, ended, cost, next };
 }
 
 // Keep at a job that has a clock (`every`): run it, wait until it is due again,
@@ -399,13 +442,20 @@ async function watchJob(name, opts = {}) {
     if (!result.next) return result;
     while (!opts.signal?.aborted && Date.now() < +result.next) await sleep(Math.min(result.next - Date.now(), LOOK_MS), null, { signal: opts.signal }).catch(() => {});
     if (opts.signal?.aborted) return { ...result, changes: [], ended: STOPPED, next: null };
-    try { result = await runJob(name, { ...opts, byClock: true }); } catch (err) {
-      // What is in the way may be gone the next time: a table that is being
-      // saved, or a row that someone is running again by hand.
-      (opts.notify || notify)(name, `It could not start: ${err.message}`);
-      result = { ...result, changes: [], ended: err.message, next: new Date(Date.now() + spanOf(result.every)) };
-    }
+    result = await runDue(name, opts, result);
   }
 }
 
-module.exports = { runJob, watchJob, rowRanges, rowNumbers, DEFAULTS };
+// Run a job whose time has come: `last` is what came of it the last time. It goes by
+// what the job has kept, and not by what the first call gave: a person may have
+// changed it since, or taken it off the clock. Nothing is thrown. What is in the way
+// may be gone the next time: a table that is being saved, or a row that someone is
+// running again by hand.
+async function runDue(name, opts, last) {
+  try { return await runJob(name, { ...passing(opts), byClock: true }); } catch (err) {
+    (opts.notify || notify)(name, `It could not start: ${err.message}`);
+    return { ...last, changes: [], ended: err.message, next: new Date(Date.now() + spanOf(last.settings.every)) };
+  }
+}
+
+module.exports = { runJob, watchJob, runDue, readJob, openTable, tally, rowRanges, rowNumbers, DEFAULTS };

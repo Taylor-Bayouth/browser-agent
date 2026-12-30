@@ -18,8 +18,9 @@ const GOAL = 'goal: ';                             // the goal of a run, under t
 const FINISH = 'finish line: ';
 const CHANGED = 'finish line changed because: ';   // after a finish line that replaced another
 const TOLD = 'the user added: ';                   // what the user said while the run worked
+const FILLED = 'handed back: ';                    // the values it was asked for, as JSON
 const OUTCOME = 'outcome: ';                       // the last line of a run: how it ended
-const MARKS = [GOAL, FINISH, CHANGED, TOLD, OUTCOME];
+const MARKS = [GOAL, FINISH, CHANGED, TOLD, FILLED, OUTCOME];
 const EVENT_TEXT = 4000;          // characters of one answer a list of steps is given (see toEvent),
 const ARG_TEXT = 600;             // and of one argument of a step
 
@@ -76,7 +77,7 @@ function readBack(dir) {
 
 // What a run folder says about the run that last used it, for whoever lists
 // earlier runs (the start page): { goal, started, status, success, tripwire,
-// summary, finishLine, turns, tokens, cost, files }, or null when the folder
+// summary, finishLine, filled, turns, tokens, cost, files }, or null when the folder
 // has no log. A run that never ended (it is still going, or the program was
 // ended) has no status. A log written before the outcome line existed gives its
 // status and summary, and no success.
@@ -98,10 +99,12 @@ function readRun(dir) {
   const lines = text.split('\n');
   const lastStarting = (mark, from = 0, to = lines.length) => { for (let i = to - 1; i >= from; i--) if (lines[i].startsWith(mark)) return i; return -1; };
   const at = lastStarting(GOAL);
-  const run = { goal: at < 0 ? '' : lines[at].slice(GOAL.length), started: null, status: null, success: null, tripwire: null, summary: '', finishLine: null, turns: null, tokens: null, cost: null, files: [] };
+  const run = { goal: at < 0 ? '' : lines[at].slice(GOAL.length), started: null, status: null, success: null, tripwire: null, summary: '', finishLine: null, filled: null, turns: null, tokens: null, cost: null, files: [] };
   if (at > 0 && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(lines[at - 1])) run.started = lines[at - 1];
   const line = lastStarting(FINISH, at + 1);
   if (line >= 0) run.finishLine = lines[line].slice(FINISH.length);
+  const back = lastStarting(FILLED, at + 1);
+  if (back >= 0) try { run.filled = JSON.parse(lines[back].slice(FILLED.length)); } catch { /* the program was ended while it wrote this */ }
   let end = lastStarting(OUTCOME, at + 1);
   if (end >= 0) {
     const how = /^(done|stopped|failed)(?:, goal (met|not met))?(, emergency stop)?(?: · (\d+) turns?)?(?: · (\d+) in \/ (\d+) out)?(?: · \$([\d.]+))?$/.exec(lines[end].slice(OUTCOME.length));
@@ -170,4 +173,4 @@ function toEvent(line) {
   return { type: 'note', text: cut(text.trim(), EVENT_TEXT) };
 }
 
-module.exports = { openLog, readBack, readRun, toEvent, FINISH, CHANGED, TOLD };
+module.exports = { openLog, readBack, readRun, toEvent, FINISH, CHANGED, TOLD, FILLED };

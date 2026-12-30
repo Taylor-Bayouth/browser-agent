@@ -230,17 +230,30 @@ runs in the terminal.
 
 `browser-agent` with no goal (or `npm start`) opens a page in Safari: a box for
 the goal and a Start button, with everything the command can do within reach.
+Four buttons over the goal set the form up for the kind of work it is:
+
+| Button | What it is for | On the command line |
+|---|---|---|
+| **Research** | Looks things up, and saves what it finds. | `--read-only` |
+| **Errand** | Gets one thing done for you, and asks before it buys, sends or posts. | no options |
+| **Iterate** | Does the same for [every row of a table](#one-goal-for-every-row-of-a-table). | `--job <name> --each <table>` |
+| **Watch** | Looks again [on a clock](#the-same-job-on-a-clock), and says what changed. | `--job <name> --every 6h --read-only` |
 
 - **Every option is on the page.** The three you choose most often sit under
-  the goal: your signed-in windows or a private one, ask first or auto-approve,
-  and whether the model sees its screenshots. **More options** has the rest,
-  each with the flag it stands for: the model for this run, the run's folder,
-  the two limits, and how it shares the mouse and keyboard with you. One line
+  the goal: your signed-in windows or a private one; whether it only reads, asks
+  you first or goes ahead by itself; and whether the model sees its screenshots.
+  So do what it is to write down and what proves that it worked. **More options**
+  has the rest, each with the flag it stands for: the model for this run, the
+  folder, the two limits, and how it shares the mouse and keyboard with you. One line
   under the form says in plain words what the run will do, and **Copy as a
   command** gives the same run as a line for the terminal. Options given with
   the command (`browser-agent --private --max-turns 50`) are what the form
   starts from; otherwise it opens as you last used it, except auto-approve,
   which is chosen each time.
+- **A table** can be a file, or one that an earlier run or job saved: the field
+  offers those. The page shows its columns, and a click puts one in the goal.
+  **Try 3 rows** runs three and stops, so that you see what comes of them before
+  the rest.
 - **While a run goes** the page shows each step as the model takes it, in
   plain words with the model's own note, plus the time, the steps, the tokens
   and the cost so far. Beside them the logo looks back at you, and its face is
@@ -253,13 +266,17 @@ the goal and a Start button, with everything the command can do within reach.
   and exactly what the model was told at the start, are a tab away.
 - **When it ends**, or the model has a question, the page comes back to the
   front: how it ended, the summary, the files that were saved (a click shows
-  one in the Finder), and buttons to open the folder, continue in it, or run it
-  again with the same options.
-- **Saved jobs.** A goal you run again and again can be saved with its options
-  under a name. Each job has Run (starts it as saved, one click), Edit (puts it
-  back in the form; save under the same name to replace it) and Delete. They
-  are kept in `jobs.json` in the folder the page is started in, readable only
-  by your account and left out of git.
+  one in the Finder), and buttons to open the folder, continue in it, run it
+  again with the same options, or go through the rows of a table it saved.
+- **Jobs.** A goal with a table or a clock is a job, and **Save as a job** makes
+  one of any goal, to run again with one click. Its card says how it stands: how
+  many rows are done and left, what has changed, when it looks again, and which
+  rows need you, each with what its run did and two buttons: it was done, or run
+  it again. Edit puts the job in the form, to change it. A job is a folder in the
+  runs folder, the same one for the page and the command, so either can go on
+  with what the other began. To be rid of it, delete the folder. It never keeps
+  auto-approve. (Jobs saved by an earlier version, in `jobs.json`, are made into
+  folders the first time the page starts.)
 - **Earlier runs** are listed with how each ended, read from the runs folder.
   Click one for its summary, files and log, or Continue to carry on in its
   folder.
@@ -317,9 +334,10 @@ leave some out, take them out of a copy of its `table.csv` and give that.
 A job is a folder in the runs folder. `table.csv` in it is your table with what
 the runs filled in and, for each row, how it stands, a summary and the folder of
 its run. Try it on a few rows first with `--limit 3`. Then the same name carries
-on (`browser-agent --job prices`): the goal and the options are remembered, new
-rows at the end of your table are picked up, and rows that are done are left
-alone. The other rules follow from one, that nothing is done twice:
+on (`browser-agent --job prices`, or Run on the start page): the goal and the
+options are remembered, new rows at the end of your table are picked up, and rows
+that are done are left alone. The other rules follow from one, that nothing is
+done twice:
 
 - **A row that began to change something and did not end well is not tried
   again**, also when the program was cut off in the middle. It says `check`.
@@ -371,6 +389,9 @@ browser-agent --job prices --every 6h
 browser-agent --job update --every 10m
 ```
 
+The start page can keep both. There a watch goes on for as long as `browser-agent`
+is running, whether its page is open or not, until you press Stop watching.
+
 To do something about each change instead, once, such as telling someone, take the
 rows from the changes: `--each prices/changes.csv`, with a goal that names `{{was}}`
 and `{{now}}`. Without `--each` the goal is one thing that you want each time ("check
@@ -401,12 +422,12 @@ was asleep does what was due when it wakes.
 | | `--auto-approve` | Do not ask before spending money, sending or posting in your name, or anything that cannot be undone: the model goes ahead when the goal calls for it and lists each such step in its summary. It still asks you to sign in and to make choices only you can make. On the start page: Auto-approve, off every time the page opens. |
 | | `--images` | Also show the model the screenshots it takes. Only for a model that can read images. `capture_burst` and `keep_frame` are offered only with it. On the start page this switch, like the signed-in one, is on by default. |
 | | `--max-turns <n>`, `--minutes <n>` | Defaults to 1000 turns and 120 minutes of working time. At the time limit the runner cancels a pending model request and stops starting tool calls. A tool call already underway can finish. Time spent waiting for your answer is excluded. |
-| | `--read-only` | The model is told to look things up and change nothing on any site. It is not a lock. |
+| | `--read-only` | The model is told to look things up and change nothing on any site. It is not a lock. On the start page: Only read. |
 | | `--fill <names>` | What to hand back, with commas between. Printed as JSON; for a job, columns of its table. |
 | | `--proof <text>` | Count the goal as met only if this text came up on a page after the model did something. |
 | | `--job <name>`, `--each <table>` | Do the goal for [every row of a table](#one-goal-for-every-row-of-a-table). For a job, `--max-turns` and `--minutes` are for one row, and default to 100 and 15. |
 | | `--every <time>`, `--again` | For a job: keep at it [on a clock](#the-same-job-on-a-clock) (`30m`, `6h`, `1d`; `0` takes it off); do all of it once more, now. |
-| | `--limit <n>`, `--retry <rows>`, `--done <rows>` | For a job: run at most this many rows now; run these rows again (`14,27-30`) and no others; count these rows as done and run nothing. |
+| | `--limit <n>`, `--retry <rows>`, `--done <rows>` | For a job: run at most this many rows now (`0` sets it up and runs none); run these rows again (`14,27-30`) and no others; count these rows as done and run nothing. |
 | | `--no-pause-on-user-input` | The agent uses the real mouse and keyboard, so by default it waits while you use them and carries on once you stop. This turns that off. |
 | | `--user-idle-ms <n>` | How long you must be idle before the agent carries on. Default: your double-click interval. |
 | | `--frontmost-timeout-ms <n>` | How long to wait for the agent's Chrome to come back to the front before giving up. Default 0: wait as long as it takes. |

@@ -10,12 +10,12 @@
 //           not one, and then it `must` be something else
 //   page    what the start page's form starts from. An option without it is not
 //           on the page
+//   once    it is chosen for one goal at a time: the form does not keep it
 //   job     it is only for a job
 //   kept    a job remembers it
 //   input   its name among the input settings, which run() takes together, as
 //           `executor`. The others have the name run() or runJob() knows them by
 
-const { DEFAULTS } = require('./index');
 const { rowNumbers } = require('./table');
 
 const number = (value) => (Number.isFinite(Number(value)) && /\d/.test(value) ? Number(value) : undefined);
@@ -38,22 +38,24 @@ function spanOf(text) {
   return Number.isFinite(span) ? span : undefined;
 }
 const SPAN = { read: (value) => (spanOf(value) === undefined ? undefined : String(value).trim()), must: 'be a time such as 30m, 6h or 1d, or 0 for not again' };
+const HOW_MANY = { read: (value) => (wait(value) === undefined ? undefined : Math.ceil(wait(value))), must: 'be a number of rows, or 0 to run none' };
 const ROWS = { read: (value) => { try { return rowNumbers(value); } catch { return undefined; } }, must: 'name rows by their numbers, such as 14,27-30' };
 
 const OPTIONS = {
+  model: { flag: '--model', ...TEXT, page: '', once: true, kept: true },
   signedIn: { flag: '--private', sets: false, undo: '--signed-in', ...SWITCH, page: true, kept: true },
-  autoApprove: { flag: '--auto-approve', sets: true, ...SWITCH, page: false },
+  autoApprove: { flag: '--auto-approve', sets: true, ...SWITCH, page: false, once: true },
   images: { flag: '--images', sets: true, ...SWITCH, page: true, kept: true },
   statusIcon: { flag: '--no-status-icon', sets: false, ...SWITCH, page: true },
-  maxTurns: { flag: '--max-turns', ...COUNT, page: DEFAULTS.maxTurns, kept: true },
-  minutes: { flag: '--minutes', ...ABOVE, page: DEFAULTS.minutes, kept: true },
-  readOnly: { flag: '--read-only', sets: true, ...SWITCH, kept: true },
-  fill: { flag: '--fill', ...NAMES, kept: true },
-  proof: { flag: '--proof', ...TEXT, kept: true },
-  each: { flag: '--each', ...TEXT, job: true, kept: true },
-  every: { flag: '--every', ...SPAN, job: true, kept: true },
+  maxTurns: { flag: '--max-turns', ...COUNT, page: '', kept: true },
+  minutes: { flag: '--minutes', ...ABOVE, page: '', kept: true },
+  readOnly: { flag: '--read-only', sets: true, ...SWITCH, page: false, once: true, kept: true },
+  fill: { flag: '--fill', ...NAMES, page: '', once: true, kept: true },
+  proof: { flag: '--proof', ...TEXT, page: '', once: true, kept: true },
+  each: { flag: '--each', ...TEXT, page: '', once: true, job: true, kept: true },
+  every: { flag: '--every', ...SPAN, page: '', once: true, job: true, kept: true },
   again: { flag: '--again', sets: true, ...SWITCH, job: true },
-  limit: { flag: '--limit', ...COUNT, job: true },
+  limit: { flag: '--limit', ...HOW_MANY, job: true },
   retry: { flag: '--retry', ...ROWS, job: true },
   done: { flag: '--done', ...ROWS, job: true },
   pauseOnUserInput: { flag: '--no-pause-on-user-input', sets: false, ...SWITCH, page: true, input: 'pauseOnUserInput' },
@@ -64,13 +66,15 @@ const OPTIONS = {
 };
 
 // Some options, by those names, as run() and runJob() take them. What is left
-// out, or is not a value, is not there: then theirs counts.
+// out is not there: then theirs counts. What is no value is refused.
 function forRun(chosen) {
   const options = {};
   const executor = {};
-  for (const [name, { read, input }] of Object.entries(OPTIONS)) {
-    const value = chosen[name] == null ? undefined : read(chosen[name]);
+  for (const [name, { flag, read, must, input }] of Object.entries(OPTIONS)) {
+    const given = chosen[name];
+    const value = given == null ? undefined : read(given);
     if (value !== undefined) (input ? executor : options)[input || name] = value;
+    else if (must && String(given ?? '').trim()) throw new Error(`${flag} must ${must}`);
   }
   // A browser that does not step aside has no wait to come back after.
   if (executor.stepAsideOnUserInput === false) delete executor.stepAsideResumeSeconds;

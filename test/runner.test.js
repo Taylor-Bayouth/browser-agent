@@ -923,8 +923,8 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
       assert.strictEqual((await api('POST', '/run', { goal: '  ' })).body.error, 'type what the browser should do');
       assert.strictEqual((await api('POST', '/run', { goal: ' find it ' })).status, 200);
       assert.strictEqual((await api('POST', '/run', { goal: 'another' })).body.error, 'a run is already going');
-      assert.deepStrictEqual([given.goal, given.opts.model, given.opts.signedIn, given.opts.autoApprove, given.opts.images, given.opts.maxTurns, given.opts.minutes],
-        ['find it', 'test-model', true, false, false, 1000, 120], 'the defaults are run()\'s own: signed in, asking first, no pictures');
+      assert.deepStrictEqual([given.goal, given.opts.model, ['signedIn', 'autoApprove', 'images', 'maxTurns', 'minutes', 'readOnly', 'fill', 'executor'].filter(name => name in given.opts)],
+        ['find it', 'test-model', []], 'what is not chosen is left to run()');
 
       const asking = (await api('GET', '/state?from=0')).body;
       assert.deepStrictEqual([asking.running, asking.question, asking.lines], [true, 'which colour?', ['turn 1']]);
@@ -946,66 +946,6 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
       assert.strictEqual((await api('POST', '/open', { folder: earlier })).status, 200);
       for (const name of ['..', '../x', '/tmp', 'a/b', '', 'no-such-run']) assert.strictEqual((await api('POST', '/open', { folder: name })).status, 400, name);
       assert.deepStrictEqual(revealed, [path.join(runsDir, earlier)]);
-    } finally { console.error = quiet; server.close(); server.closeAllConnections(); }
-  });
-
-  await test('a goal and its options can be saved as a job, and run as saved with one request', async () => {
-    const { createStartServer } = require('../runner/ui');
-    const dir = tmp();
-    const jobsFile = path.join(dir, 'jobs.json');
-    const runs = [];
-    const run = async (goal, opts) => {
-      runs.push({ goal, opts });
-      return { status: 'done', success: true, summary: 'ok', dir: path.join(dir, 'r'), files: [], turns: 1, tokens: { in: 1, out: 1, cached: 0 }, cost: null };
-    };
-    const start = () => createStartServer({ run, runsDir: path.join(dir, 'runs'), env: { OPENAI_MODEL: 'test-model' }, reveal: () => {}, envFile: path.join(dir, '.env'), prefsFile: path.join(dir, 'page.json'), jobsFile });
-    const quiet = console.error;
-    console.error = () => {};
-    let { server, token } = start();
-    const listen = async () => { await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); return `http://127.0.0.1:${server.address().port}`; };
-    let base = await listen();
-    const api = async (method, path, body) => {
-      const res = await fetch(base + path, { method, headers: { 'x-token': token, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
-      return { status: res.status, body: await res.json() };
-    };
-    const idle = async () => { while ((await api('GET', '/state')).body.running) await new Promise(r => setTimeout(r, 5)); };
-    try {
-      assert.deepStrictEqual((await api('GET', '/state')).body.jobs, [], 'no file yet: no jobs');
-      assert.strictEqual((await api('POST', '/jobs/save', { name: ' ', goal: 'x' })).body.error, 'give the job a name');
-      assert.strictEqual((await api('POST', '/jobs/save', { name: 'x', goal: ' ' })).body.error, 'type what the browser should do');
-      assert.strictEqual((await api('POST', '/jobs/save', { name: 'x'.repeat(81), goal: 'x' })).status, 400);
-
-      await api('POST', '/jobs/save', { name: ' Prices  daily ', goal: ' check the prices ', model: '', maxTurns: '50', minutes: '10', signedIn: false, autoApprove: false, images: true });
-      await api('POST', '/jobs/save', { name: 'Alpha', goal: 'first' });
-      assert.deepStrictEqual((await api('GET', '/state')).body.jobs, [
-        { name: 'Alpha', goal: 'first' },
-        { name: 'Prices daily', goal: 'check the prices', maxTurns: '50', minutes: '10', signedIn: false, autoApprove: false, images: true },
-      ], 'sorted by name; an empty field is left to the default');
-      assert.strictEqual(fs.statSync(jobsFile).mode & 0o777, 0o600, 'only this account can read the jobs');
-
-      // A job runs as it was saved: nothing else in the request counts.
-      assert.strictEqual((await api('POST', '/run', { job: 'Prices daily', goal: 'something else', signedIn: true })).status, 200);
-      await idle();
-      const [first] = runs;
-      assert.deepStrictEqual([first.goal, first.opts.model, first.opts.maxTurns, first.opts.minutes, first.opts.signedIn, first.opts.images],
-        ['check the prices', 'test-model', 50, 10, false, true]);
-      assert.strictEqual((await api('POST', '/run', { job: 'nope' })).body.error, 'that job is no longer there');
-
-      // Saving under the same name replaces the job; the jobs outlast the server.
-      await api('POST', '/jobs/save', { name: 'Alpha', goal: 'first, changed' });
-      server.close(); server.closeAllConnections();
-      ({ server, token } = start());
-      base = await listen();
-      assert.deepStrictEqual((await api('GET', '/state')).body.jobs.map(j => [j.name, j.goal]), [['Alpha', 'first, changed'], ['Prices daily', 'check the prices']]);
-      assert.strictEqual((await api('POST', '/jobs/delete', { name: 'Alpha' })).status, 200);
-      assert.strictEqual((await api('POST', '/jobs/delete', { name: 'Alpha' })).body.error, 'that job is no longer there');
-      assert.deepStrictEqual(JSON.parse(fs.readFileSync(jobsFile, 'utf8')).map(j => j.name), ['Prices daily']);
-      assert.deepStrictEqual(fs.readdirSync(dir).filter(f => f.endsWith('.tmp')), [], 'no half-written file left behind');
-
-      // A jobs file that cannot be read is not overwritten by an empty list.
-      fs.writeFileSync(jobsFile, '{ not json');
-      assert.throws(() => start(), /saved jobs .* could not be read/);
-      assert.strictEqual(fs.readFileSync(jobsFile, 'utf8'), '{ not json');
     } finally { console.error = quiet; server.close(); server.closeAllConnections(); }
   });
 
@@ -1031,8 +971,12 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
     assert.strictEqual(read.summary, 'Wrote the notes.\n\nNothing was sent.');
     assert.match(read.started, /^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
 
-    const short = await go([[done('Only half of it.', false)]]);
-    assert.deepStrictEqual((r => [r.status, r.success, r.summary, r.turns])(readRun(short.dir)), ['done', false, 'Only half of it.', 1]);
+    const short = await go([[done('Only half of it.\nhanded back: {"price":"1"}', false)]]);
+    assert.deepStrictEqual((r => [r.status, r.success, r.summary, r.filled, r.turns])(readRun(short.dir)), ['done', false, 'Only half of it.\n handed back: {"price":"1"}', null, 1]);
+    const priced = await go([[call('done', { success: true, summary: 'found', values: { price: '$20\n"new"' } })]], { fill: ['price'] });
+    assert.deepStrictEqual([priced.result.filled, readRun(priced.dir).filled], [{ price: '$20\n"new"' }, { price: '$20\n"new"' }], 'what it handed back');
+    await go([[done()]], { dir: priced.dir });
+    assert.strictEqual(readRun(priced.dir).filled, null, 'and not what an earlier run in the folder did');
 
     // A folder with no log is no run; a log that stops short is a run that did not end;
     // a log from before the outcome line gives how it ended, and not whether the goal was met.
@@ -1046,7 +990,8 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
   });
 
   await test('the start page sorts a run\'s log lines into steps, and its form into run()\'s options', () => {
-    const { toEvent, runOptions, formOf } = require('../runner/ui');
+    const { toEvent, formOf } = require('../runner/ui');
+    const { forRun } = require('../runner/options');
     assert.deepStrictEqual(toEvent('2026-01-01T00:00:00.000Z\ngoal: find it'), { type: 'start', when: '2026-01-01T00:00:00.000Z', goal: 'find it' });
     assert.deepStrictEqual(toEvent('\nturn 3 · 1200 in (1000 cached) / 40 out · $0.0123'), { type: 'turn', turn: 3, in: 1200, cached: 1000, out: 40, cost: 0.0123 });
     assert.deepStrictEqual(toEvent('\nturn 1'), { type: 'turn', turn: 1, in: 0, cached: 0, out: 0, cost: null });
@@ -1063,25 +1008,23 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
     assert.deepStrictEqual(toEvent('the user added: look in Lisbon'), { type: 'told', text: 'look in Lisbon' });
     assert.deepStrictEqual(toEvent('\ndone: all of it'), { type: 'note', text: 'done: all of it' });
 
-    assert.deepStrictEqual(runOptions({}), { signedIn: true, autoApprove: false, images: false, statusIcon: true, maxTurns: 1000, minutes: 120, executor: undefined });
     assert.deepStrictEqual(
-      runOptions({ signedIn: false, autoApprove: true, images: true, statusIcon: false, maxTurns: '12.2', minutes: '7.5', pauseOnUserInput: false, userIdleMs: '0', frontmostTimeoutMs: '5000', stepAside: true, stepAsideSeconds: '' }),
+      forRun({ signedIn: false, autoApprove: true, images: true, statusIcon: false, maxTurns: '12.2', minutes: '7.5', pauseOnUserInput: false, userIdleMs: '0', frontmostTimeoutMs: '5000', stepAside: true, stepAsideSeconds: '' }),
       { signedIn: false, autoApprove: true, images: true, statusIcon: false, maxTurns: 13, minutes: 7.5, executor: { pauseOnUserInput: false, userIdleMs: 0, frontmostTimeoutMs: 5000, stepAsideOnUserInput: true } });
-    assert.deepStrictEqual(runOptions({ stepAside: true, stepAsideSeconds: '4' }).executor, { stepAsideOnUserInput: true, stepAsideResumeSeconds: 4 });
-    // run() steps aside by default: switching it off is said, and there is then no wait to come back.
-    assert.deepStrictEqual(runOptions({ stepAside: false, stepAsideSeconds: '4' }).executor, { stepAsideOnUserInput: false });
-    assert.strictEqual(formOf(runOptions({ stepAside: false })).stepAside, false);
-    // An empty field, a word and a number below zero are not settings.
-    assert.deepStrictEqual(runOptions({ userIdleMs: '', frontmostTimeoutMs: 'soon', maxTurns: '-1', minutes: 0 }),
-      { signedIn: true, autoApprove: false, images: false, statusIcon: true, maxTurns: 1000, minutes: 120, executor: undefined });
+    assert.deepStrictEqual(forRun({ stepAside: true, stepAsideSeconds: '4' }).executor, { stepAsideOnUserInput: true, stepAsideResumeSeconds: 4 });
 
     // And back: the form that starts the same run again, every option of it.
-    assert.deepStrictEqual(formOf(runOptions({})),
-      { model: '', signedIn: true, autoApprove: false, images: false, statusIcon: true, maxTurns: 1000, minutes: 120, pauseOnUserInput: true, userIdleMs: '', frontmostTimeoutMs: '', stepAside: true, stepAsideSeconds: '' });
-    const asked = { signedIn: false, autoApprove: true, images: true, statusIcon: false, maxTurns: '12', minutes: '7.5', pauseOnUserInput: false, userIdleMs: '0', frontmostTimeoutMs: '5000', stepAside: true, stepAsideSeconds: '4' };
-    assert.deepStrictEqual(formOf(runOptions(asked), 'a-model'),
-      { model: 'a-model', signedIn: false, autoApprove: true, images: true, statusIcon: false, maxTurns: 12, minutes: 7.5, pauseOnUserInput: false, userIdleMs: 0, frontmostTimeoutMs: 5000, stepAside: true, stepAsideSeconds: 4 });
-    assert.deepStrictEqual(runOptions(formOf(runOptions(asked))), runOptions(asked));
+    assert.deepStrictEqual(formOf({}), {
+      model: '', signedIn: true, autoApprove: false, images: false, statusIcon: true, maxTurns: '', minutes: '', readOnly: false, fill: '', proof: '', each: '', every: '',
+      pauseOnUserInput: true, userIdleMs: '', frontmostTimeoutMs: '', stepAside: true, stepAsideSeconds: '',
+    });
+    assert.strictEqual(formOf(forRun({ stepAside: false })).stepAside, false);
+    const asked = {
+      model: 'a-model', signedIn: false, autoApprove: true, images: true, statusIcon: false, maxTurns: '12', minutes: '7.5', readOnly: true, fill: 'price, in stock', proof: 'Saved', each: 'list.csv', every: '6h',
+      pauseOnUserInput: false, userIdleMs: '0', frontmostTimeoutMs: '5000', stepAside: true, stepAsideSeconds: '4',
+    };
+    assert.deepStrictEqual(Object.entries(formOf(forRun(asked))).map(([name, value]) => [name, typeof value === 'number' ? String(value) : value]), Object.entries(asked));
+    assert.deepStrictEqual(forRun(formOf(forRun(asked))), forRun(asked));
   });
 
   await test('saving settings changes only their own lines of the file', () => {
@@ -1219,7 +1162,7 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
   });
 
   await test('the start page shows earlier runs from their folders, remembers the options, and brings a held run forward', async () => {
-    const { createStartServer } = require('../runner/ui');
+    const { createStartServer, formOf } = require('../runner/ui');
     const dir = tmp();
     const runsDir = path.join(dir, 'runs');
     const prefsFile = path.join(dir, 'page.json');
@@ -1274,8 +1217,7 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
       let state = (await api('GET', '/state')).body;
       assert.deepStrictEqual([state.folder, state.options.continued, state.options.model], ['My folder', false, 'test-model']);
       // The page is given the form to fill to run it again: the model is empty, since Settings' was used.
-      assert.deepStrictEqual(state.options.form,
-        { model: '', signedIn: false, autoApprove: true, images: true, statusIcon: true, maxTurns: 40, minutes: 120, pauseOnUserInput: true, userIdleMs: '', frontmostTimeoutMs: '', stepAside: true, stepAsideSeconds: 3 });
+      assert.deepStrictEqual(state.options.form, { ...formOf({}), signedIn: false, autoApprove: true, images: true, maxTurns: 40, stepAsideSeconds: 3 });
       // Its input is held while its Chrome is behind another window: the page says so, and can bring it forward.
       assert.deepStrictEqual(state.hold, { reason: 'not-frontmost' });
       assert.deepStrictEqual((await api('POST', '/front')).body, { raised: true });
@@ -1298,8 +1240,8 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
       ({ server, token } = start({ preset: { minutes: 5 } }));
       base = await listen();
       const again = (await api('GET', '/state')).body;
-      assert.deepStrictEqual([again.defaults.maxTurns, again.defaults.signedIn, again.defaults.images, again.defaults.autoApprove, again.defaults.minutes, again.factory.maxTurns, again.factory.signedIn],
-        ['40', false, true, false, 5, 1000, true], 'what was last used, the command\'s flags over it, and what the program itself starts from');
+      assert.deepStrictEqual([again.defaults.maxTurns, again.defaults.signedIn, again.defaults.images, again.defaults.autoApprove, again.defaults.minutes, again.factory.maxTurns, again.factory.signedIn, again.limits.run.maxTurns, again.limits.row.maxTurns],
+        ['40', false, true, false, 5, '', true, 1000, 100], 'what was last used, the command\'s flags over it, and what the program itself starts from');
     } finally { console.error = quiet; server.close(); server.closeAllConnections(); }
   });
 
@@ -1321,7 +1263,7 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
       const policy = res.headers.get('content-security-policy');
       const nonce = /script-src 'nonce-([^']+)'/.exec(policy)[1];
       const page = await res.text();
-      assert.ok(page.includes(`<script nonce="${nonce}">`) && page.includes(`<style nonce="${nonce}">`) && !page.includes('{{'));
+      assert.ok(page.includes(`<script nonce="${nonce}">`) && page.includes(`<style nonce="${nonce}">`) && !/\{\{(?:nonce|faces)\}\}/.test(page));
       // The faces come with it, as data. The page moves some of them, by name, and has the logo's colours in its style.
       const { EYES, TOOL_FACES, COLORS, NOTE_LENGTH } = require('../lib/faces');
       const given = JSON.parse(/<script type="application\/json" id="faces">([^<]*)<\/script>/.exec(page)[1]);
@@ -1405,8 +1347,13 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
         if (once !== undefined) assert.deepStrictEqual(read(once), once, `${name}: ${given}`);
       }
     }
-    assert.deepStrictEqual(forRun({ maxTurns: '2.5', minutes: 'soon', images: 'yes', proof: null, fill: 'price, in stock', retry: '3,5-6', userIdleMs: '-1' }),
-      { maxTurns: 3, fill: ['price', 'in stock'], retry: [3, 5, 6] });
+    // What is empty is not chosen; what cannot be is said.
+    assert.deepStrictEqual(forRun({ maxTurns: '2.5', minutes: ' ', images: 'yes', proof: null, fill: 'price, in stock', limit: 0, retry: '3,5-6', userIdleMs: '' }),
+      { maxTurns: 3, fill: ['price', 'in stock'], limit: 0, retry: [3, 5, 6] });
+    for (const [name, wrong, why] of [
+      ['minutes', 'soon', /^--minutes must be a number above zero$/], ['maxTurns', 0, /^--max-turns must/], ['every', 'daily', /^--every must be a time such as/],
+      ['userIdleMs', '-1', /^--user-idle-ms must/], ['retry', 'all', /^--retry must name rows/],
+    ]) assert.throws(() => forRun({ [name]: wrong }), ({ message }) => why.test(message));
     assert.deepStrictEqual(forRun({ stepAside: false, stepAsideSeconds: '5' }), { executor: { stepAsideOnUserInput: false } });
   });
 

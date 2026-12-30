@@ -164,8 +164,24 @@
   .composer:focus-within { border-color: color-mix(in srgb, var(--brand) 55%, var(--line)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand) 14%, transparent), var(--shadow); }
   .continuing { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 18px; background: var(--accent-soft); color: var(--accent-ink); font-size: 13.5px; font-weight: 500; border-bottom: 1px solid color-mix(in srgb, var(--brand) 25%, transparent); }
   .continuing span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* The kind of work: each is a way to fill in the form under it. */
+  .modes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 10px 10px 0; }
+  .modes button { display: grid; grid-template-columns: auto 1fr; gap: 3px 8px; align-content: start; padding: 10px 12px 11px; border: 1px solid transparent; border-radius: 12px; background: transparent; color: var(--ink-2); text-align: left; }
+  .modes button:hover { background: var(--sunken); }
+  .modes b { font-weight: 600; font-size: 14.5px; line-height: 18px; }
+  .modes span { grid-column: 1 / -1; font-size: 12.5px; line-height: 1.35; color: var(--ink-3); }
+  .modes button[aria-checked="true"] { background: var(--accent-soft); border-color: color-mix(in srgb, var(--brand) 40%, transparent); color: var(--accent-ink); }
+  .modes button[aria-checked="true"] span { color: var(--ink-2); }
   .composer textarea { display: block; width: 100%; min-height: 104px; max-height: 46vh; padding: 20px 22px 6px; border: 0; outline: 0; resize: none; background: transparent; font-size: 17px; line-height: 1.5; }
   .composer textarea::placeholder { color: var(--ink-3); }
+  /* What else the goal takes: a table, a clock, what to write down, what proves it. */
+  .asked { display: flex; flex-wrap: wrap; gap: 10px 12px; padding: 6px 22px 4px; }
+  .asked .opt { flex: 1 1 200px; gap: 5px 10px; padding: 0; border: 0; }
+  .asked .opt.short { flex: 0 1 120px; }
+  .asked .input { grid-column: 1 / -1; }
+  .asked .flag { grid-area: 1 / 2; }
+  .columns { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 22px 2px; color: var(--ink-2); font-size: 13px; }
+  .columns .example { padding: 3px 10px; font: 500 12.5px/1.5 var(--mono); }
   .c-controls { display: grid; gap: 10px; padding: 10px 14px 14px; }
   .c-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; background: var(--brand); color: var(--on-brand); font-size: 11px; font-weight: 700; display: inline-grid; place-items: center; }
@@ -199,11 +215,19 @@
   .section { margin-top: 56px; }
   .section-head { display: flex; align-items: center; gap: 10px; margin: 0 2px 12px; min-height: 30px; }
   .count { font: 600 11.5px/1 var(--sans); color: var(--ink-3); background: var(--sunken); border: 1px solid var(--line); border-radius: 99px; padding: 3px 7px; }
-  .job-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(264px, 1fr)); gap: 12px; }
+  .job-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: 12px; }
   .job { padding: 16px 16px 12px; display: flex; flex-direction: column; gap: 8px; box-shadow: none; }
   .job h3 { font: 600 15px/1.3 var(--sans); overflow-wrap: anywhere; }
   .job > p { color: var(--ink-2); font-size: 13.5px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
   .job .actions { display: flex; gap: 4px; margin-top: auto; padding-top: 6px; }
+  .standing { display: grid; gap: 8px; color: var(--ink-2); font-size: 13.5px; overflow-wrap: anywhere; }
+  .standing ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+  .standing li { padding: 8px 11px 9px; border-radius: 9px; background: var(--sunken); }
+  .standing li.check { background: var(--warn-soft); }
+  .standing li b, .standing li a { color: var(--ink); font-weight: 600; }
+  .standing small { color: var(--ink-3); font-size: 12px; white-space: nowrap; }
+  .standing .settle { display: flex; gap: 16px; margin-top: 3px; }
+  .outcome ~ .standing { margin-top: 18px; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .tag { font: 500 12px/1 var(--sans); padding: 5px 8px; border-radius: 7px; background: var(--sunken); color: var(--ink-2); border: 1px solid var(--line); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .tag.caution { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
@@ -379,6 +403,8 @@
     .hero { padding: 36px 0 22px; }
     .hero h1 { font-size: 32px; }
     .opt-cols, .two { grid-template-columns: 1fr; }
+    .modes { grid-template-columns: 1fr 1fr; }
+    .modes span { display: none; }
     .step { grid-template-columns: 30px 1fr; }
     .step .meta { display: none; }
     #orderText { display: none; }
@@ -439,7 +465,7 @@
 
 <div class="banner lost" id="lost" role="alert" hidden><svg class="i"><use href="#i-alert"/></svg><p>Lost touch with browser-agent. Is it still running in the terminal?</p></div>
 
-<!-- Home: a goal, saved jobs, earlier runs -->
+<!-- Home: a goal, jobs, earlier runs -->
 <main class="wrap" id="home" hidden>
   <section class="hero">
     <h1>What should the browser do?</h1>
@@ -460,11 +486,24 @@
   <section class="composer card" id="composer" aria-label="A new run">
     <div class="continuing" id="continuing" hidden>
       <svg class="i"><use href="#i-again"/></svg>
-      <span id="continuingText" title="The run carries on in that folder, from the files it holds."></span>
+      <span id="continuingText"></span>
       <button class="btn ghost sm" id="continuingCancel" type="button">Start a new one instead</button>
     </div>
+    <div class="modes" role="radiogroup" aria-label="What kind of work it is" id="modes">
+      <button type="button" role="radio" data-value="research" title="It looks things up, changes nothing on any site, and saves what it finds in a folder."><svg class="i"><use href="#i-compass"/></svg><b>Research</b><span>Looks things up, and saves what it finds</span></button>
+      <button type="button" role="radio" data-value="errand" title="It gets one thing done for you, and asks before it buys, sends or posts."><svg class="i"><use href="#i-cursor"/></svg><b>Errand</b><span>Gets one thing done for you</span></button>
+      <button type="button" role="radio" data-value="iterate" title="Every row of a table is a run of its own. It keeps count of them, so it can stop and go on, and never does a row twice."><svg class="i"><use href="#i-order"/></svg><b>Iterate</b><span>Does the same for every row of a table</span></button>
+      <button type="button" role="radio" data-value="watch" title="It looks again and again for as long as browser-agent is open in the terminal."><svg class="i"><use href="#i-clock"/></svg><b>Watch</b><span>Looks again on a clock, and says what changed</span></button>
+    </div>
     <label class="sr" for="goal">What should the browser do?</label>
-    <textarea id="goal" rows="3" placeholder="Collect the title, points and comment count of the 30 stories on the Hacker News front page into a CSV." autofocus></textarea>
+    <textarea id="goal" rows="3" autofocus></textarea>
+    <div class="asked">
+      <div class="opt short"><label class="name" for="every">Every</label><input class="input" id="every" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="6h" title="30m, 6h or 1d"></div>
+      <div class="opt"><label class="name" for="each">For every row of</label><input class="input" id="each" list="tables" spellcheck="false" autocomplete="off" autocapitalize="off" title="A CSV file, whose first line names the columns, or a table that an earlier run or job saved"><datalist id="tables"></datalist></div>
+      <div class="opt"><label class="name" for="fill">Write down</label><input class="input" id="fill" autocomplete="off" placeholder="Optional: price, in stock" title="What it hands back, with commas between. With a table these are columns that it fills in."></div>
+      <div class="opt"><label class="name" for="proof">Proof that it is done</label><input class="input" id="proof" autocomplete="off" placeholder="Optional: Order received" title="A text that has to come up on a page after it did something. Without it the goal does not count as met."></div>
+    </div>
+    <div class="columns" id="columns" hidden></div>
     <div class="c-controls">
       <div class="c-row">
       <div class="seg" role="radiogroup" aria-label="Where it works" id="segWindows">
@@ -472,6 +511,7 @@
         <button type="button" role="radio" data-value="private" title="It works in a private window with no sign-ins, cookies or history, removed when the run ends.">A private window</button>
       </div>
       <div class="seg" role="radiogroup" aria-label="Before it buys, sends or posts" id="segApproval">
+        <button type="button" role="radio" data-value="read" title="The model is told to look things up and change nothing on any site. It is told so: this is not a lock.">Only read</button>
         <button type="button" role="radio" data-value="ask" title="The model asks you before it buys, sends or posts anything in your name, or does anything that cannot be undone.">Ask me first</button>
         <button type="button" role="radio" data-value="auto" class="caution" title="It goes ahead without asking when the goal calls for it, and lists what it did at the end. It still asks you to sign in and to make choices only you can make.">Auto-approve</button>
       </div>
@@ -480,6 +520,7 @@
       <div class="c-row">
       <button type="button" class="btn ghost sm" id="optionsToggle" aria-expanded="false" aria-controls="options"><svg class="i"><use href="#i-sliders"/></svg>More options<span class="badge" id="optionsCount" hidden></span></button>
       <span class="grow"></span>
+      <button type="button" class="btn lg" id="try" title="Run three rows and stop, to see what comes of them. The others wait.">Try 3 rows</button>
       <button type="button" class="btn primary lg" id="start"><svg class="i"><use href="#i-play"/></svg>Start <kbd>⌘↵</kbd></button>
       </div>
     </div>
@@ -495,8 +536,8 @@
           </div>
           <div class="opt stack">
             <label class="name" for="folder">Folder</label>
-            <span class="hint">A name for the run's folder. An earlier run's name continues that run.</span>
-            <div class="ctl"><input class="input" id="folder" spellcheck="false" autocomplete="off" placeholder="A new one, named by the date and the goal"></div>
+            <span class="hint">A name for the run's folder, or for the job. One that is there already goes on.</span>
+            <div class="ctl"><input class="input" id="folder" spellcheck="false" autocomplete="off" placeholder="A new one, named by the goal"></div>
           </div>
           <div class="opt">
             <label class="name" for="maxTurns">Stop after</label>
@@ -565,7 +606,7 @@
   </div>
 
   <section class="section" id="jobsSection" hidden>
-    <div class="section-head"><h2>Saved jobs</h2><span class="count" id="jobsCount"></span></div>
+    <div class="section-head"><h2>Jobs</h2><span class="count" id="jobsCount"></span></div>
     <div class="job-grid" id="jobs"></div>
   </section>
 
@@ -733,17 +774,11 @@
 <dialog id="jobDialog" class="small" aria-labelledby="jobTitle">
   <div class="dlg-head"><h2 id="jobTitle">Save as a job</h2></div>
   <div class="dlg-body">
-    <p class="about">A job keeps this goal and its options under a name, to run again with one click.</p>
+    <p class="about">A job keeps this goal and its options in a folder of that name, to run again with one click. Auto-approve is not kept: it is chosen each time.</p>
     <div class="field"><label for="jobName">Name</label><input class="input" id="jobName" maxlength="80" autocomplete="off"></div>
     <p class="err form-error" id="jobError" role="alert" hidden></p>
   </div>
   <div class="dlg-foot"><span class="grow"></span><button type="button" class="btn ghost" id="jobCancel">Cancel</button><button type="button" class="btn primary" id="jobSave">Save</button></div>
-</dialog>
-
-<dialog id="confirm" class="small" aria-labelledby="confirmTitle">
-  <div class="dlg-head"><h2 id="confirmTitle"></h2></div>
-  <div class="dlg-body"><p class="about" id="confirmText"></p></div>
-  <div class="dlg-foot"><span class="grow"></span><button type="button" class="btn ghost" id="confirmNo">Cancel</button><button type="button" class="btn danger" id="confirmYes"></button></div>
 </dialog>
 
 <dialog id="copyDialog" class="small" aria-labelledby="copyTitle">
@@ -797,8 +832,9 @@
   function toast(text) {
     const note = h('div', { class: 'toast', text });
     $('toasts').append(note);
-    setTimeout(() => note.remove(), 3200);
+    setTimeout(() => note.remove(), Math.max(3200, text.length * 60));
   }
+  const sorry = (err) => toast(sentence(err.message));
   const sentence = (text) => (text ? text[0].toUpperCase() + text.slice(1) : '');
   const count = (n, word) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
   const short = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
@@ -820,7 +856,7 @@
     return s < 3600 ? `${two(Math.floor(s / 60))}:${two(s % 60)}` : `${Math.floor(s / 3600)}:${two(Math.floor(s % 3600 / 60))}:${two(s % 60)}`;
   }
   const clock = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
-  // When a run was: Today, 18:32 · Yesterday, 09:10 · Sat 19 Dec, 20:09.
+  // When a run was, or is to be: Today, 18:32 · Yesterday, 09:10 · Sat 19 Dec, 20:09.
   function when(iso) {
     if (!iso) return '';
     const date = new Date(iso);
@@ -828,7 +864,7 @@
     const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(date).setHours(0, 0, 0, 0)) / 86400000);
     if (days === 0) return `Today, ${time}`;
-    if (days === 1) return `Yesterday, ${time}`;
+    if (Math.abs(days) === 1) return `${days > 0 ? 'Yesterday' : 'Tomorrow'}, ${time}`;
     const sameYear = date.getFullYear() === new Date().getFullYear();
     return `${date.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) })}, ${time}`;
   }
@@ -863,24 +899,9 @@
     button.addEventListener('click', () => { api.value = !api.value; changed?.(); });
     return api;
   }
-  // A question in a small dialog. Resolves to whether the person said yes.
-  function confirmed({ title, text, yes }) {
-    $('confirmTitle').textContent = title;
-    $('confirmText').textContent = text;
-    $('confirmYes').textContent = yes;
-    const dialog = $('confirm');
-    return new Promise(resolve => {
-      const done = (answer) => { dialog.close(); $('confirmYes').onclick = $('confirmNo').onclick = dialog.oncancel = null; resolve(answer); };
-      $('confirmYes').onclick = () => done(true);
-      $('confirmNo').onclick = () => done(false);
-      dialog.oncancel = (e) => { e.preventDefault(); done(false); };
-      dialog.showModal();
-      $('confirmNo').focus();
-    });
-  }
   // A dialog closes when the dimmed page around it is clicked.
   for (const dialog of document.querySelectorAll('dialog')) {
-    dialog.addEventListener('mousedown', (e) => { if (e.target === dialog && dialog.id !== 'confirm') dialog.close(); });
+    dialog.addEventListener('mousedown', (e) => { if (e.target === dialog) dialog.close(); });
   }
 
   // ——— The face ————————————————————————————————————————————————————
@@ -976,6 +997,7 @@
   let shown = null;        // which run they belong to
   let skew = 0;            // this page's clock minus the server's
   let filled = false;      // the form has been given what it starts from
+  let jump = false;        // something was started on this page: it goes there
   let lost = false;
   let timer = null;
   let asking = false;      // a request for the state is on its way
@@ -1017,9 +1039,11 @@
       shown = which;
       next = 0;
       resetRun();
-      // A run that starts takes the page to itself; so does one found going.
-      if (state.running && (!first || location.hash === '')) location.hash = 'run';
-      route();
+      // The page goes along with what was started on it, and with a run found going when it is
+      // opened: not with every row of a job after that, nor with what the clock starts.
+      if (jump || (first && state.running && location.hash === '')) location.hash = 'run';
+      if (jump || first) route();
+      jump = false;
       // Its lines were asked for from where the last run had got to: ask again, from the top.
       if (from > 0) { drawAll(); soon(); return; }
     }
@@ -1035,6 +1059,7 @@
     drawChrome();
     drawHome();
     drawRun();
+    drawEarlier();
     if (!$('settings').open) fillView();
   }
 
@@ -1101,11 +1126,13 @@
   // of that id on the page needs nothing more here.
   const one = (group, value, other) => ({   // an option that is on while this is the one chosen
     get value() { return group.value === value; },
-    set value(on) { group.value = on ? value : other; },
+    set value(on) { if (on || !group.value || this.value) group.value = on ? value : other; },
   });
+  const approval = choice($('segApproval'), formChanged);
   const form = {
     signedIn: one(choice($('segWindows'), formChanged), 'signedIn', 'private'),
-    autoApprove: one(choice($('segApproval'), formChanged), 'auto', 'ask'),
+    autoApprove: one(approval, 'auto', 'ask'),
+    readOnly: one(approval, 'read', 'ask'),
   };
   const rowOf = (name) => $(name)?.closest('.opt');
   function setUpForm() {
@@ -1114,6 +1141,22 @@
       form[name] ??= $(name).matches('input') ? $(name) : flip($(name), formChanged);
       $(name)?.addEventListener('input', formChanged);
     }
+  }
+
+  // The kind of work is a way to fill in the form, and no more: which fields are in
+  // view, and whether it may change anything on a site. The server knows nothing of it.
+  const GOALS = {   // what a goal of each could be, while there is none
+    research: 'Collect the title, points and comment count of the 30 stories on the Hacker News front page into a CSV.',
+    errand: 'Put two Fellow Stagg kettles in the basket on shop.example, and stop before paying.',
+    iterate: 'On shop.example, set the price of {{product}} to {{price}}.',
+    watch: 'Read the price of the Fellow Stagg kettle on shop.example.',
+  };
+  const mode = choice($('modes'), pick);
+  const modeOf = ({ every, each, readOnly }) => (every ? 'watch' : each ? 'iterate' : readOnly ? 'research' : 'errand');
+  function pick() {
+    form.readOnly.value = ['research', 'watch'].includes(mode.value);
+    if (mode.value === 'watch') form.every.value ||= '6h';
+    formChanged();
   }
 
   // What the form says: a goal and the options it runs with. One that is not shown,
@@ -1126,6 +1169,7 @@
   // What they leave out is what the page starts from.
   function fillForm(options) {
     for (const [name, control] of Object.entries(form)) control.value = options[name] ?? S.factory[name] ?? '';
+    mode.value = modeOf(options);
     formChanged();
   }
   // Another goal and folder, with the options as they are.
@@ -1146,32 +1190,77 @@
     box.style.height = `${box.scrollHeight + 2}px`;
   }
   $('goal').addEventListener('input', () => { grow(); formChanged(); });
-  $('goal').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); start(); } });
+  $('composer').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); start(); } });
 
-  // The form in a sentence, so that nothing it will do is hidden behind a switch.
   function formChanged() {
+    complain('');   // what was wrong with it may not be any more
+    drawForm();
+  }
+  // The form in a sentence, so that nothing it will do is hidden behind a switch.
+  function drawForm() {
     if (!S) return;
+    // Of one thing to do, whether it may change anything is all that tells the kinds apart.
+    if (['research', 'errand'].includes(mode.value)) mode.value = modeOf({ readOnly: form.readOnly.value });
+    const table = ['iterate', 'watch'].includes(mode.value);
+    rowOf('every').hidden = mode.value !== 'watch';
+    rowOf('each').hidden = !table;
+    rowOf('proof').hidden = form.readOnly.value && !form.proof.value.trim();
     rowOf('stepAsideSeconds').hidden = !form.stepAside.value;
+    $('goal').placeholder = GOALS[mode.value];
+    $('each').placeholder = mode.value === 'watch' ? 'Optional: ~/Desktop/products.csv' : '~/Desktop/products.csv';
     const f = readForm();
-    const limit = (name) => (Number(f[name]) > 0 ? Number(f[name]) : S.factory[name]);
+    const limits = S.limits[f.each ? 'row' : 'run'];
+    const limit = (name) => (Number(f[name]) > 0 ? Number(f[name]) : limits[name]);
+    for (const name of ['maxTurns', 'minutes']) $(name).placeholder = limits[name];
     const plain = $('plain');
     plain.textContent = '';
     plain.append(
       f.signedIn ? 'Works in your signed-in windows' : 'Works in a private window', ' · ',
-      f.autoApprove ? h('span', { class: 'caution', text: 'buys, sends and posts without asking' }) : 'asks before it buys, sends or posts', ' · ',
+      f.readOnly ? 'changes nothing on any site' : f.autoApprove ? h('span', { class: 'caution', text: 'buys, sends and posts without asking' }) : 'asks before it buys, sends or posts', ' · ',
       f.images ? 'sees its screenshots' : 'reads pages as text only', ' · ',
-      `stops after ${count(Math.ceil(limit('maxTurns')), 'step')} or ${count(limit('minutes'), 'minute')}`,
+      `stops after ${count(Math.ceil(limit('maxTurns')), 'step')} or ${count(limit('minutes'), 'minute')}${f.each ? ' on a row' : ''}`,
+      f.every ? ` · every ${f.every} it ${f.readOnly || !f.each ? 'does it all again' : 'looks for new rows'}` : '',
       f.stepAside ? ' · steps aside when you use the Mac' : !f.pauseOnUserInput ? ' · does not wait for your mouse or keyboard' : ' · stays in front while you use the Mac',
     );
     // How many of the options under "More options" are not as the page starts with them.
     const changed = Object.keys(form).filter(name => $('options').contains($(name)) && differs(f, name)).length;
     $('optionsCount').hidden = !changed;
     $('optionsCount').textContent = changed;
-    $('examples').hidden = Boolean(f.goal.trim());
-    // A folder that is there already is an earlier run's, which this one carries on with.
+    $('examples').hidden = table || Boolean(f.goal.trim());
+    $('try').hidden = !f.each.trim();
+    // A folder that is there already is a job's, which this changes, or an earlier run's, which this carries on with.
     const folder = f.folder.trim();
-    $('continuing').hidden = !S.runs.some(run => run.name === folder);
-    $('continuingText').textContent = `Continuing in ${folder}`;
+    const job = S.jobs.some(job => job.name === folder);
+    $('continuing').hidden = !job && !S.runs.some(run => run.name === folder);
+    $('continuingText').textContent = `${job ? 'Changing the job' : 'Continuing in'} ${folder}`;
+    $('continuingText').title = job ? 'From when you start it or save it, the job is what the form says.' : 'The run carries on in that folder, from the files it holds.';
+    clearTimeout(looking);
+    looking = setTimeout(lookAtTable, 300);
+  }
+  // What the table that is named has, for the goal to be written with.
+  let looking = null;
+  let lookedAt = '';
+  async function lookAtTable() {
+    const each = readForm().each.trim();
+    if (each === lookedAt) return;
+    lookedAt = each;
+    let says = [];
+    if (each) {
+      try {
+        const { columns, rows } = await call('GET', `/table?each=${encodeURIComponent(each)}`);
+        says = [`${count(rows, 'row')}. Put its text in the goal:`, ...columns.map(column => h('button', { type: 'button', class: 'example', text: column, title: `Where this stands in the goal, each run has its row's ${column}`, onclick: () => putColumn(column) }))];
+      } catch (err) { says = [sentence(err.message)]; }
+    }
+    if (lookedAt !== each) return;
+    $('columns').replaceChildren(...says);
+    $('columns').hidden = !each;
+  }
+  function putColumn(column) {
+    const box = $('goal');
+    box.setRangeText(`{{${column}}}`, box.selectionStart, box.selectionEnd, 'end');
+    box.focus();
+    grow();
+    formChanged();
   }
   $('optionsToggle').addEventListener('click', () => {
     const open = $('options').hidden;
@@ -1182,6 +1271,7 @@
   $('examples').addEventListener('click', (e) => {
     const example = e.target.closest('.example');
     if (!example) return;
+    form.readOnly.value = true;   // each of them only looks something up
     putGoal(example.dataset.goal, form.folder.value);
     $('goal').focus();
   });
@@ -1191,28 +1281,54 @@
     $('formError').hidden = !text;
   }
   $('continuingCancel').addEventListener('click', () => putGoal($('goal').value));
-
-  async function start() {
-    complain('');
-    if (!$('goal').value.trim()) { complain('Type what the browser should do.'); $('goal').focus(); return; }
-    if (!ready()) { openSettings(); return; }
-    $('start').disabled = true;
-    try {
-      await call('POST', '/run', readForm());
-      putGoal('');
-      soon();
-    } catch (err) { complain(err.message); $('start').disabled = false; }
+  // Whether the form has what it takes. If it has not, it says what is missing.
+  function complete() {
+    const f = readForm();
+    const [name, text] = !f.goal.trim() ? ['goal', 'Type what the browser should do.']
+      : mode.value === 'iterate' && !f.each.trim() ? ['each', 'Say whose rows it goes through: a CSV file, or a table that an earlier run or job saved.']
+      : mode.value === 'watch' && !f.every.trim() ? ['every', 'Say how often it looks: 30m, 6h or 1d.'] : [];
+    complain(text);
+    if (name) $(name).focus();
+    return !name;
   }
-  $('start').addEventListener('click', start);
+
+  // Start a run, or go on with a job. The page goes along with it.
+  async function begin(body) {
+    if (!ready()) { openSettings(); return false; }
+    const { idle } = await call('POST', '/run', body);
+    if (idle) toast(idle); else jump = true;
+    soon();
+    return true;
+  }
+  async function start(more) {
+    if (!complete()) return;
+    $('start').disabled = $('try').disabled = true;
+    try {
+      if (await begin({ ...readForm(), ...more })) {
+        // What belongs to that goal alone goes with it. The rest stays for the next one.
+        for (const name of ['each', 'every', 'fill', 'proof']) form[name].value = '';
+        putGoal('');
+        pick();
+      }
+    } catch (err) { complain(err.message); }
+    $('start').disabled = $('try').disabled = S.running;
+  }
+  $('start').addEventListener('click', () => start());
+  $('try').addEventListener('click', () => start({ limit: 3 }));
 
   // The same run as a command for the terminal: a flag for each option that is set
   // to something else than the command starts from.
   function command(f) {
     const q = (text) => (/^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`);
     const parts = ['browser-agent'];
-    for (const [name, { flag, sets }] of Object.entries(S.flags)) {
-      if (sets !== undefined) { if (f[name] === sets) parts.push(flag); }
-      else if (differs(f, name)) parts.push(flag, q(name === 'folder' ? `${S.where.runsDir}/${f.folder}` : f[name]));
+    const { folder, ...options } = S.flags;
+    const name = f.folder.trim();
+    // A job is named, and is in the runs folder. A run can be in any folder.
+    if (f.each || f.every || S.jobs.some(job => job.name === name)) parts.push('--job', q(name || 'my-job'), '--runs-dir', q(S.where.runsDir));
+    else if (name) parts.push(folder.flag, q(`${S.where.runsDir}/${name}`));
+    for (const [option, { flag, sets }] of Object.entries(options)) {
+      if (sets !== undefined) { if (f[option] === sets) parts.push(flag); }
+      else if (differs(f, option)) parts.push(flag, q(String(f[option]).trim()));
     }
     const goal = f.goal.trim() || 'your goal';
     if (goal.startsWith('-')) parts.push('--');
@@ -1232,22 +1348,24 @@
   $('copyCommand').addEventListener('click', async () => { if (await copy(command(readForm()))) toast('Copied. Paste it in a terminal.'); });
 
   // ——— Home: jobs ————————————————————————————————————————————————
-  let editing = null;      // the job the form was filled from
-  // What a run will do differently from the usual, as a few words each.
-  function tagsOf(o, withModel) {
-    const tags = [];
-    if (o.signedIn === false) tags.push(['A private window']);
-    if (o.autoApprove === true) tags.push(['Auto-approve', 'caution']);
-    if (withModel && o.model) tags.push([o.model]);
-    if (Number(o.maxTurns) > 0 && Number(o.maxTurns) !== S.factory.maxTurns) tags.push([count(Number(o.maxTurns), 'step')]);
-    if (Number(o.minutes) > 0 && Number(o.minutes) !== S.factory.minutes) tags.push([count(Number(o.minutes), 'minute')]);
-    if (o.stepAside === false) tags.push(['Stays in front']);
-    return tags.map(([text, cls]) => h('span', { class: `tag ${cls || ''}`, text }));
-  }
+  const tag = (text, title, cls = '') => h('span', { class: `tag ${cls}`, text, title });
+  // What is not as usual about a run or a job, in a few words each; with `all`, what is usual as well.
+  const tagsOf = (f, all) => [
+    f.every && tag(`Every ${f.every}`),
+    f.each && tag(`Every row of ${f.each.startsWith('/') ? f.each.split('/').pop() : f.each}`, tilde(f.each)),
+    f.readOnly ? tag('Only reads', 'It is told to change nothing on any site') : f.autoApprove ? tag('Auto-approve', 'It goes ahead without asking', 'caution') : all && tag('Asks first'),
+    f.signedIn === false ? tag('A private window') : all && tag('Your signed-in windows'),
+    all && tag(f.images ? 'Sees screenshots' : 'Text only'),
+    f.stepAside === false ? tag('Stays in front') : all && tag('Steps aside', 'The browser is minimized while you use the Mac, and comes back once you have been quiet'),
+    f.pauseOnUserInput === false && tag('Does not wait for you', 'It uses the mouse and keyboard even while you do', 'caution'),
+    f.model && tag(f.model),
+    !all && f.maxTurns && tag(count(Number(f.maxTurns), 'step')),
+    !all && f.minutes && tag(count(Number(f.minutes), 'minute')),
+  ].filter(Boolean);
   $('saveJob').addEventListener('click', () => {
-    complain('');
-    if (!$('goal').value.trim()) { complain('Type what the browser should do, then save it as a job.'); $('goal').focus(); return; }
-    $('jobName').value = editing || '';
+    if (!complete()) return;
+    const folder = form.folder.value.trim();
+    $('jobName').value = S.runs.some(run => run.name === folder) ? '' : folder;
     $('jobError').hidden = true;
     $('jobDialog').showModal();
     $('jobName').select();
@@ -1255,11 +1373,10 @@
   async function saveJob() {
     const name = $('jobName').value.trim();
     try {
-      const { folder, ...kept } = readForm();
-      await call('POST', '/jobs/save', { name, ...kept });
+      await call('POST', '/jobs/save', { ...readForm(), name });
       $('jobDialog').close();
-      editing = name;
-      toast(`Saved the job “${short(name, 40)}”`);
+      form.folder.value = name;
+      toast(`Saved the job ${quoted(name)}`);
       soon();
     } catch (err) { $('jobError').textContent = sentence(err.message); $('jobError').hidden = false; }
   }
@@ -1267,58 +1384,69 @@
   $('jobName').addEventListener('keydown', (e) => { if (e.key === 'Enter') saveJob(); });
   $('jobCancel').addEventListener('click', () => $('jobDialog').close());
 
+  // How a job stands: its rows in numbers, those a person has to look at, and what has changed.
+  // A run is shown with its steps when it is the one on this page, and from its folder otherwise.
+  // (Once a job has ended, what is on this page is the job, and no longer its last row's run.)
+  const addressOf = (folder) => (folder === (S.result || S).folder ? '#run' : `#run/${encodeURIComponent(folder)}`);
+  function standing(job) {
+    if (job.error) return h('div', { class: 'standing' }, h('p', { class: 'err', text: sentence(job.error) }));
+    const settled = (rows) => call('POST', '/jobs/done', { name: job.name, rows }).then(() => { toast('Counted as done'); soon(); }, sorry);
+    const facts = [...Object.entries(job.filled).map(([name, text]) => `${name}: ${text || '(empty)'}`), job.stands, job.next && `next: ${when(job.next)}`].filter(Boolean);
+    return h('div', { class: 'standing' },
+      h('p', {}, sentence(facts.join(' · ')), job.last ? [' · ', h('a', { class: 'link', href: addressOf(job.last), text: 'The last run' })] : null),
+      job.toCheck ? h('ul', {},
+        job.check.map(({ row, label, summary, folder }) => h('li', { class: 'check' },
+          h('a', { href: addressOf(folder), title: 'What this run did', text: sentence(label) }), ` may have been done: ${short(summary, 200)}`,
+          h('div', { class: 'settle' },
+            h('button', { type: 'button', class: 'link', onclick: () => settled(String(row)) }, 'It was done'),
+            h('button', { type: 'button', class: 'link', disabled: S.running, onclick: () => begin({ folder: job.name, retry: String(row) }).catch(sorry) }, 'Run it again')))),
+        job.toCheck > job.check.length ? h('li', { text: `and ${job.toCheck - job.check.length} more to check: they are in table.csv` }) : null) : null,
+      job.changes.length ? h('ul', {}, job.changes.map(({ label, column, was, now, when: at }) => h('li', {},
+        h('b', { text: sentence(label) }), `: ${column} was ${was || '(empty)'} and is ${now || '(empty)'} `, h('small', { text: when(at.replace(' ', 'T')) })))) : null);
+  }
+  // What can be done with a job now.
+  function jobButtons(job) {
+    const { each, every, readOnly } = job.form;
+    const through = !job.due && each && !readOnly;   // each row has had its run, and is not to have another
+    const word = every && !job.next ? 'Start watching' : job.due || through ? 'Run' : 'Run again';
+    const barred = job.error || (word === 'Run' && through && 'Every row has had its run');
+    return [
+      h('button', { type: 'button', class: 'btn', disabled: S.running || Boolean(barred), title: barred || null, onclick: () => begin({ folder: job.name, ...(word === 'Run again' && { again: true }) }).catch(sorry) }, icon('play'), word),
+      job.next ? h('button', { type: 'button', class: 'btn', disabled: S.running && S.options.job === job.name, onclick: () => call('POST', '/jobs/unwatch', { name: job.name }).then(soon, sorry) }, 'Stop watching') : null,
+      h('button', { type: 'button', class: 'btn ghost', title: 'Put it in the form, to change it', onclick: () => again(job.goal, { ...S.defaults, ...job.form }, job.name) }, 'Edit'),
+    ];
+  }
+
   let jobsDrawn = null;
   function drawJobs() {
-    const key = JSON.stringify(S.jobs) + S.running;
+    const key = JSON.stringify([S.jobs, S.running, S.folder]);
     if (key === jobsDrawn) return;
     jobsDrawn = key;
     $('jobsSection').hidden = !S.jobs.length;
     $('jobsCount').textContent = S.jobs.length;
-    const grid = $('jobs');
-    grid.textContent = '';
-    for (const job of S.jobs) {
-      const tags = tagsOf(job, true);
-      grid.append(h('article', { class: 'job card' },
-        h('h3', { text: job.name }),
-        h('p', { text: job.goal, title: job.goal }),
-        tags.length ? h('div', { class: 'chips' }, tags) : null,
-        h('div', { class: 'actions' },
-          h('button', { type: 'button', class: 'btn sm', disabled: S.running, onclick: () => call('POST', '/run', { job: job.name }).then(soon, err => toast(sentence(err.message))) }, icon('play'), 'Run'),
-          h('span', { class: 'grow' }),
-          // Edit puts the job in the form: change it and save under the same name to replace it.
-          h('button', { type: 'button', class: 'btn ghost sm', onclick: () => {
-            editing = job.name;
-            // As the job runs: what it leaves out is the runner's own default, which for screenshots is off.
-            fillForm({ images: false, ...job });
-            putGoal(job.goal);
-            $('options').hidden = false;
-            $('optionsToggle').setAttribute('aria-expanded', true);
-            $('composer').scrollIntoView({ behavior: 'smooth', block: 'center' });
-            $('goal').focus({ preventScroll: true });
-            toast(`Editing “${short(job.name, 40)}”. Save it as a job again to keep the changes.`);
-          } }, 'Edit'),
-          h('button', { type: 'button', class: 'btn ghost sm', onclick: async () => {
-            if (!await confirmed({ title: 'Delete this job?', text: `“${job.name}” will be gone. The runs it made stay in the runs folder.`, yes: 'Delete it' })) return;
-            call('POST', '/jobs/delete', { name: job.name }).then(soon, err => toast(sentence(err.message)));
-          } }, 'Delete'),
-        ),
-      ));
-    }
+    $('jobs').replaceChildren(...S.jobs.map(job => h('article', { class: 'job card' },
+      h('h3', { text: job.name }),
+      h('p', { text: job.goal, title: job.goal }),
+      h('div', { class: 'chips' }, tagsOf(job.form)),
+      standing(job),
+      h('div', { class: 'actions' }, jobButtons(job), h('span', { class: 'grow' }),
+        h('button', { type: 'button', class: 'btn ghost', title: 'Show its folder in the Finder', 'aria-label': 'Show its folder in the Finder', onclick: () => reveal({ folder: job.name }) }, icon('folder'))),
+    )));
+    drawForm();   // its folder may be a job's by now
   }
 
   // ——— Home: earlier runs ————————————————————————————————————————
   // How a run ended, as a face and a few words.
   function outcome(run) {
     if (run.tripwire) return { cls: 'bad', face: 'failed', title: 'Emergency stop' };
-    if (run.status === 'done') return run.success === false ? { cls: 'warn', face: 'unsure', title: 'Finished, but the goal was not met' } : { cls: 'ok', face: 'done', title: 'Done' };
+    if (run.status === 'done') return run.success === false ? { cls: 'warn', face: 'unsure', title: run.job ? 'Not every row is done yet' : 'Finished, but the goal was not met' } : { cls: 'ok', face: 'done', title: 'Done' };
     if (run.status === 'stopped') return { cls: '', face: 'stopped', title: 'Stopped' };
     if (run.status === 'failed') return { cls: 'bad', face: 'failed', title: 'Failed' };
     return { cls: '', face: 'stopped', title: 'Did not finish' };
   }
-  const reveal = (body) => call('POST', '/open', body).catch(err => toast(sentence(err.message)));
-  // Put an earlier goal back in the form: to run it again, or to carry on in its folder.
+  const reveal = (body) => call('POST', '/open', body).catch(sorry);
+  // Put a goal in the form: an earlier one to run again, or to carry on with in its folder, or a job's.
   function again(goal, options, folder) {
-    editing = null;
     if (options) fillForm(options);
     putGoal(goal, folder);
     location.hash = '';
@@ -1339,9 +1467,7 @@
     const list = $('runs');
     list.textContent = '';
     for (const run of allRuns ? S.runs : S.runs.slice(0, RUNS_FIRST)) {
-      // The run on this page is shown with its steps; any other, from its folder.
-      const here = run.name === S.folder && S.id > 0;
-      const live = here && S.running;
+      const live = run.name === S.folder && S.running;
       const how = outcome(run);
       const facts = [live ? 'Going now' : when(run.started || run.ended) || run.name,
         run.turns != null ? count(run.turns, 'step') : null,
@@ -1350,7 +1476,7 @@
         run.status ? null : live ? null : 'did not finish'].filter(Boolean);
       list.append(h('li', { class: 'run-row' },
         live ? h('span', { title: 'Going now' }, liveFace()) : h('span', { class: `mark ${how.cls}`, title: how.title }, face(how.face)),
-        h('a', { class: 'what', href: here ? '#run' : `#run/${encodeURIComponent(run.name)}` },
+        h('a', { class: 'what', href: addressOf(run.name) },
           h('span', { class: 'g', text: run.goal || run.name }),
           h('span', { class: 'm', text: facts.join(' · ') })),
         h('span', { class: 'acts' },
@@ -1374,9 +1500,12 @@
     $('setup').hidden = ready();
     $('setupSub').textContent = S.settings.model ? 'The model is set. It still needs a key.' : 'It takes a model id and, for most servers, a key.';
     $('going').hidden = !S.running;
-    $('goingGoal').textContent = S.running ? S.goal : '';
-    $('start').disabled = S.running;
+    $('goingGoal').textContent = S.running ? [rowOfJob(), S.goal].filter(Boolean).join(': ') : '';
+    $('start').disabled = $('try').disabled = S.running;
     $('start').title = S.running ? 'A run is going. One run works at a time.' : '';
+    // The tables to choose from: what runs and jobs have saved.
+    const tables = [...S.jobs, ...S.runs].flatMap(({ name, tables }) => (tables || []).map(file => `${name}/${file}`));
+    if ($('tables').childElementCount !== tables.length) $('tables').replaceChildren(...tables.map(value => h('option', { value })));
     drawJobs();
     drawRuns();
     const foot = $('foot');
@@ -1435,6 +1564,7 @@
     $('log').textContent = '';
     $('feedEmpty').hidden = false;
     $('tellNote').textContent = '';
+    $('askBox').hidden = true;
     asked = null;
     resultFor = null;
   }
@@ -1528,7 +1658,9 @@
 
   // ——— A run: the top of it ————————————————————————————————————————
   let asked = null;        // the question on the page
-  let resultFor = null;    // the run whose result is drawn
+  let resultFor = null;    // the run whose end is on the page
+  // Which row of a job's table it is on, in words: "Row 3 (Kettle), 2 of 12".
+  const rowOfJob = () => (S.options?.row ? `${sentence(S.options.row.label)}, ${S.options.row.at} of ${S.options.row.of}` : '');
   const HELD = {
     'not-frontmost': 'Its Chrome window is not in front, so it waits. It uses the real mouse and keyboard, and only in its own window.',
     'user-active': 'Waiting while you use the mouse or keyboard. It carries on when you stop.',
@@ -1555,15 +1687,8 @@
       if (chips.dataset.for !== key) {
         chips.dataset.for = key;
         chips.replaceChildren(...[
-          o.job ? h('span', { class: 'tag', text: `Job: ${o.job}` }) : null,
-          o.continued ? h('span', { class: 'tag', text: 'Continues an earlier run' }) : null,
-          h('span', { class: 'tag', text: o.signedIn ? 'Your signed-in windows' : 'A private window' }),
-          h('span', { class: `tag ${o.autoApprove ? 'caution' : ''}`, text: o.autoApprove ? 'Auto-approve' : 'Asks first' }),
-          h('span', { class: 'tag', text: o.images ? 'Sees screenshots' : 'Text only' }),
-          o.form?.stepAside ? h('span', { class: 'tag', title: 'The browser is minimized while you use the Mac, and comes back once you have been quiet', text: 'Steps aside' }) : null,
-          o.form?.pauseOnUserInput === false ? h('span', { class: 'tag caution', title: 'It uses the mouse and keyboard even while you do', text: 'Does not wait for you' }) : null,
-          o.model ? h('span', { class: 'tag', text: o.model }) : null,
-        ].filter(Boolean));
+          o.job && tag(`Job: ${o.job}`), o.row && tag(rowOfJob()), o.continued && tag('Continues an earlier run'),
+        ].filter(Boolean), ...tagsOf({ ...o.form, model: o.model }, true));
       }
       $('runFinish').textContent = S.finishLine || 'Not set yet. The model says what “finished” will mean before it starts.';
       // What it is doing right now.
@@ -1597,22 +1722,18 @@
       run.pending = null;
       $('feedEmpty').hidden = run.rows > 0;
       $('feedEmpty').textContent = 'It ended before its first step.';
+    }
+    if (done) {
       const r = S.result;
-      const view = resultView({
-        ...r, goal: S.goal, folder: r.folder || null, took: S.endedAt - S.startedAt,
-        files: (r.files || []).map(name => ({ name })), fileCount: (r.files || []).length,
-        options: S.options,
-      });
-      $('result').replaceChildren(...view);
+      showResult($('result'), { ...r, goal: S.goal, folder: r.folder || null, took: r.took ?? S.endedAt - S.startedAt, files: (r.files || []).map(name => ({ name })), fileCount: (r.files || []).length, options: S.options });
     }
     if (going) $('feedEmpty').textContent = 'Getting the browser ready…';
   }
   // The clock, the count of replies and what it has cost so far.
   function tick() {
     if (!S?.running) return;
-    const o = S.options || {};
     const facts = [ticking(Date.now() - skew - S.startedAt)];
-    if (run.turn) facts.push(`step ${run.turn}${o.maxTurns ? ` of ${o.maxTurns.toLocaleString('en-US')}` : ''}`);
+    if (run.turn) facts.push(`step ${run.turn} of ${(S.options.form.maxTurns || S.limits.run.maxTurns).toLocaleString('en-US')}`);
     if (run.in + run.out) facts.push(`${tokens(run.in + run.out)} tokens`);
     if (run.cost != null) facts.push(dollars(run.cost));
     $('liveStats').textContent = facts.join(' · ');
@@ -1621,7 +1742,7 @@
 
   $('stop').addEventListener('click', () => call('POST', '/stop').then(soon));
   $('liveFolder').addEventListener('click', () => reveal({ folder: S.folder }));
-  $('front').addEventListener('click', () => call('POST', '/front').then(soon, err => toast(sentence(err.message))));
+  $('front').addEventListener('click', () => call('POST', '/front').then(soon, sorry));
   const answerIt = () => call('POST', '/answer', { text: $('answer').value }).then(soon);
   $('send').addEventListener('click', answerIt);
   $('answer').addEventListener('keydown', (e) => { if (e.key === 'Enter') answerIt(); });
@@ -1629,7 +1750,8 @@
     try {
       await call('POST', '/tell', { text: $('tell').value });
       $('tell').value = '';
-      $('tellNote').textContent = 'Passed on. It reads it before its next step.';
+      const { row } = S.options;
+      $('tellNote').textContent = `Passed on. It reads it before its next step${row && row.at < row.of ? ', and so do the rows after it' : ''}.`;
     } catch (err) { $('tellNote').textContent = sentence(err.message); }
   }
   $('tellSend').addEventListener('click', tellIt);
@@ -1687,7 +1809,15 @@
     }
     return out;
   }
-  function resultView(r) {
+  // It is drawn again when the job it is of has changed: a row was settled, say.
+  function showResult(box, r) {
+    const job = S.jobs.find(job => job.name === r.folder?.split('/')[0]);
+    const key = JSON.stringify([r, job, S.running]);
+    if (box.dataset.for === key) return;
+    box.dataset.for = key;
+    box.replaceChildren(...resultView(r, job));
+  }
+  function resultView(r, job) {
     const how = outcome(r);
     const facts = [];
     if (r.turns != null) facts.push(count(r.turns, 'step'));
@@ -1703,6 +1833,7 @@
       r.finishLine ? [h('dt', { text: 'Finish line' }), h('dd', { text: r.finishLine },
         // A line that was changed shows where it started, and why it moved.
         versions.length > 1 ? h('small', { text: `It was first: ${versions[0].line} Changed because: ${versions.at(-1).why || 'no reason was given'}` }) : null)] : null,
+      ...Object.entries(r.filled || {}).map(([name, text]) => [h('dt', { text: name }), h('dd', { text: text || '(empty)' })]),
       [h('dt', { text: 'Files' }), h('dd', {}, files.length
         ? h('div', { class: 'files' },
           files.slice(0, FILES_SHOWN).map(file => h('button', { type: 'button', class: 'file', title: `Show ${file.name} in the Finder`, disabled: !r.folder, onclick: () => reveal({ folder: r.folder, file: file.name }) }, icon('file'), h('span', { text: file.name }))),
@@ -1713,29 +1844,38 @@
     return [
       h('div', { class: 'outcome' }, face(how.face), h('div', {}, h('h2', { text: how.title }), h('span', { class: 'stats', text: facts.join(' · ') }))),
       r.summary ? h('div', { class: 'summary' }, prose(sentence(r.summary))) : null,
+      job ? standing(job) : null,
       h('dl', { class: 'kv' }, rows.flat()),
       h('div', { class: 'actions' },
         r.folder ? h('button', { type: 'button', class: 'btn primary', onclick: () => reveal({ folder: r.folder }) }, icon('folder'), 'Open the folder') : null,
-        r.folder && r.goal ? h('button', { type: 'button', class: 'btn', title: 'Carry on in the same folder, from the files it holds', onclick: () => again(r.goal, r.options?.form, r.folder) }, icon('again'), 'Continue it') : null,
-        r.goal ? h('button', { type: 'button', class: 'btn', title: 'Put the goal back in the form, for a new run', onclick: () => again(r.goal, r.options?.form) }, 'Run it again') : null,
+        job ? jobButtons(job) : null,
+        !job && r.folder && r.goal ? h('button', { type: 'button', class: 'btn', title: 'Carry on in the same folder, from the files it holds', onclick: () => again(r.goal, r.options?.form, r.folder) }, icon('again'), 'Continue it') : null,
+        !job && r.goal ? h('button', { type: 'button', class: 'btn', title: 'Put the goal back in the form, for a new run', onclick: () => again(r.goal, r.options?.form) }, 'Run it again') : null,
+        // One job's table is the next one's.
+        r.folder ? files.filter(file => /\.csv$/i.test(file.name)).slice(0, 3).map(({ name }) => h('button', { type: 'button', class: 'btn', title: 'Put this table in the form, to do something for every row of it', onclick: () => again('', { ...S.defaults, each: `${r.folder}/${name}` }) }, icon('order'), `Go through ${name}`)) : null,
         h('a', { class: 'btn ghost', href: '#' }, 'A new goal')),
     ].filter(Boolean);
   }
 
+  let earlier = null;
+  const drawEarlier = () => { if (earlier) showResult($('earlierHead'), earlier); };
   async function loadEarlier(name) {
     earlierShown = name;
     earlierTitle = '';
+    earlier = null;
     const head = $('earlierHead');
     head.replaceChildren(h('p', { class: 'empty', text: 'Reading the run’s folder…' }));
+    head.dataset.for = '';
     $('earlierLogPane').hidden = true;
     try {
-      const r = await call('GET', `/earlier?name=${encodeURIComponent(name)}`);
+      const { log, ...r } = await call('GET', `/earlier?name=${encodeURIComponent(name)}`);
       if (earlierShown !== name) return;
       const took = r.started && r.ended ? new Date(r.ended) - new Date(r.started) : 0;
-      head.replaceChildren(...resultView({ ...r, folder: r.name, took, when: when(r.started || r.ended), tokens: r.tokens ? { ...r.tokens, cached: 0 } : null }));
-      $('earlierLogPane').hidden = !r.log;
+      earlier = { ...r, folder: r.name, took, when: when(r.started || r.ended), tokens: r.tokens ? { ...r.tokens, cached: 0 } : null };
+      drawEarlier();
+      $('earlierLogPane').hidden = !log;
       $('earlierLogNote').hidden = !r.logCut;
-      $('earlierLog').textContent = r.log;
+      $('earlierLog').textContent = log;
       $('earlierLog').scrollTop = $('earlierLog').scrollHeight;
       earlierTitle = short(r.goal || name, 60);
       drawTitle();
