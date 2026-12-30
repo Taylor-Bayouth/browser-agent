@@ -759,8 +759,8 @@
 
 <script type="application/json" id="faces">{{faces}}</script>
 <script nonce="{{nonce}}">
-(() => {
-  'use strict';
+'use strict';
+{ // (A block, in which a name cannot be declared twice. In a function it could.)
 
   // ——— Small tools ————————————————————————————————————————————————
   const $ = (id) => document.getElementById(id);
@@ -1129,7 +1129,7 @@
     formChanged();
   }
   // Another goal and folder, with the options as they are.
-  function put(goal, folder = '') {
+  function putGoal(goal, folder = '') {
     $('goal').value = goal;
     form.folder.value = folder;
     grow();
@@ -1182,7 +1182,7 @@
   $('examples').addEventListener('click', (e) => {
     const example = e.target.closest('.example');
     if (!example) return;
-    put(example.dataset.goal, form.folder.value);
+    putGoal(example.dataset.goal, form.folder.value);
     $('goal').focus();
   });
 
@@ -1190,7 +1190,7 @@
     $('formError').textContent = text ? sentence(text) : '';
     $('formError').hidden = !text;
   }
-  $('continuingCancel').addEventListener('click', () => put($('goal').value));
+  $('continuingCancel').addEventListener('click', () => putGoal($('goal').value));
 
   async function start() {
     complain('');
@@ -1199,7 +1199,7 @@
     $('start').disabled = true;
     try {
       await call('POST', '/run', readForm());
-      put('');
+      putGoal('');
       soon();
     } catch (err) { complain(err.message); $('start').disabled = false; }
   }
@@ -1290,7 +1290,7 @@
             editing = job.name;
             // As the job runs: what it leaves out is the runner's own default, which for screenshots is off.
             fillForm({ images: false, ...job });
-            put(job.goal);
+            putGoal(job.goal);
             $('options').hidden = false;
             $('optionsToggle').setAttribute('aria-expanded', true);
             $('composer').scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1320,7 +1320,7 @@
   function again(goal, options, folder) {
     editing = null;
     if (options) fillForm(options);
-    put(goal, folder);
+    putGoal(goal, folder);
     location.hash = '';
     route();
     $('goal').focus();
@@ -1912,6 +1912,6 @@
   }
 
   poll();
-})();
+}
 </script>
 </html>

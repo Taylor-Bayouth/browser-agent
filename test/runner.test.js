@@ -1310,6 +1310,8 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
     assert.ok(!/\sstyle="/.test(html) && !/\son[a-z]+="/.test(html), 'no style or handler written into the markup: the page\'s policy would refuse it');
     assert.ok(!/<(?:script|link|img|iframe|source|video|audio)\b[^>]*\s(?:src|href)="(?!data:)/.test(html), 'nothing from another file or site');
     assert.strictEqual((html.match(/nonce="\{\{nonce\}\}"/g) || []).length, 2, 'its one style and its one script');
+    const [, script] = /<script nonce="\{\{nonce\}\}">([^]*?)<\/script>/.exec(html);
+    assert.doesNotThrow(() => new (require('vm').Script)(script), 'its script can be read, and declares no name twice');
 
     const dir = tmp();
     const { server, token } = createStartServer({ run: async () => { throw new Error('no run was to start'); }, runsDir: dir, env: {}, envFile: path.join(dir, '.env'), prefsFile: path.join(dir, 'page.json'), jobsFile: path.join(dir, 'jobs.json') });
