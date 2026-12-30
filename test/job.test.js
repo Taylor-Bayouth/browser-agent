@@ -780,19 +780,19 @@ async function pageWith(complete) {
     fs.mkdirSync(path.join(dir, 'runs', 'Alpha'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'runs', 'Alpha', 'mine.txt'), 'x');
     const saved = JSON.stringify([
-      { name: 'Alpha', goal: 'first', autoApprove: true }, { name: 'Prices daily', goal: 'check the prices', maxTurns: '50', minutes: '10', signedIn: false, autoApprove: false, images: true },
+      { name: 'Alpha', goal: 'first', autoApprove: true }, { name: 'Prices 24/7', goal: 'check the prices', maxTurns: '50', minutes: '10', signedIn: false, autoApprove: false, images: true },
       { name: 'broken', goal: 'x', minutes: 'soon' },
     ]);
     fs.writeFileSync(jobsFile, saved);
     const page = await startPage({ dir });
     try {
       const { jobs } = await page.state();
-      assert.deepStrictEqual(jobs.map(({ name, goal, stands }) => [name, goal, stands]), [['Alpha (2)', 'first', 'not run yet'], ['Prices daily', 'check the prices', 'not run yet']]);
+      assert.deepStrictEqual(jobs.map(({ name, goal, stands }) => [name, goal, stands]), [['Alpha (2)', 'first', 'not run yet'], ['Prices 24-7', 'check the prices', 'not run yet']]);
       assert.deepStrictEqual((({ maxTurns, minutes, signedIn, images }) => [maxTurns, minutes, signedIn, images])(jobs[1].form), [50, 10, false, true]);
       assert.deepStrictEqual([fs.existsSync(jobsFile), fs.readFileSync(`${jobsFile}.old`, 'utf8')], [false, saved]);
       const [alpha, prices, broken] = page.printed.map(line => String(line).replaceAll(dir, '')).sort();
       assert.strictEqual(alpha, 'The saved job Alpha is a folder now: /runs/Alpha (2). It asks before it changes something: to go ahead without is chosen each time');
-      assert.strictEqual(prices, 'The saved job Prices daily is a folder now: /runs/Prices daily');
+      assert.strictEqual(prices, 'The saved job Prices 24/7 is a folder now: /runs/Prices 24-7');
       assert.strictEqual(broken, 'The saved job broken could not be made into a folder: --minutes must be a number above zero. It is in /jobs.json.old');
     } finally { page.close(); }
 

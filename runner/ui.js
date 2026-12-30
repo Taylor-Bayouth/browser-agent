@@ -308,7 +308,7 @@ function createStartServer({
     const kept = unusedPath(jobsFile, '.old');
     fs.renameSync(jobsFile, kept);
     for (const job of saved) {
-      const dir = unusedPath(path.join(runsDir, safeName(job.name, 'job')));
+      const dir = unusedPath(path.join(runsDir, safeName(String(job.name ?? '').replace(/[/\\:]+/g, '-'), 'job')));
       setUp(job, path.basename(dir)).then(
         () => console.error(`The saved job ${job.name} is a folder now: ${dir}${job.autoApprove ? '. It asks before it changes something: to go ahead without is chosen each time' : ''}`),
         (err) => console.error(`The saved job ${job.name} could not be made into a folder: ${err.message}. It is in ${kept}`),
