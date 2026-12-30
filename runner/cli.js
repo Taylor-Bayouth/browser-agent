@@ -14,7 +14,7 @@ const { Writable } = require('stream');
 const { run, DEFAULTS, modelSettings, runsFolder } = require('./index');
 const job = require('./job');
 const { OPTIONS, TEXT, forRun } = require('./options');
-const { dollars, plural } = require('./words');
+const { dollars, localTime, plural } = require('./words');
 
 const USAGE = `Usage: browser-agent [options] [goal]
 
@@ -72,6 +72,14 @@ The goal for every row of a table:
   --retry <rows>      run these rows again, and no others: --retry 14,27-30
   --done <rows>       count these rows as done, since you found that they are, and
                       run nothing
+
+The same job on a clock:
+  --every <time>      keep at it: do the job again every 30m, 6h or 1d, until you
+                      press Ctrl-C. What --fill finds to be different is shown in a
+                      notification and kept in changes.csv in the job's folder. A job
+                      that changes things does not do its rows again by itself: it
+                      looks for new ones. 0 takes the job off the clock
+  --again             do all of it once more, now
 
 Input (the agent uses the real mouse and keyboard, so it waits for you):
   --no-pause-on-user-input
@@ -229,7 +237,10 @@ async function main() {
     signal: stopper.signal,
     ask: attended ? (question) => ask(`\nThe model asks: ${question}\n> `) : undefined,
   };
-  if (args.job) return reportJob(await job.runJob(args.job, options), stopper.signal.aborted);
+  if (args.job) {
+    const { rows, ended } = await job.watchJob(args.job, { ...options, onPass: reportJob });
+    process.exit(stopper.signal.aborted ? 130 : ended || rows.some(row => row.status === 'check' || row.status === 'not done') ? 1 : 0);
+  }
   const result = await run(args.goal, options);
 
   // What was asked for goes to standard output: the summary, or the texts of
@@ -249,20 +260,20 @@ async function main() {
   process.exit(result.status === 'stopped' && stopper.signal.aborted ? 130 : result.success ? 0 : 1);
 }
 
-// How a job stands. Its table goes to standard output: its path, for the next
-// command.
-function reportJob({ rows, ended, table, cost }, stopped) {
+// How a job stands, and when it goes on. Its table goes to standard output: its
+// path, for the next command.
+function reportJob({ rows, changes, ended, table, cost, next }) {
   const numbers = (status) => rows.filter(row => row.status === status).map(row => row.row);
   const words = { done: 'done', check: 'to check', 'not done': 'not done', skipped: 'skipped', waiting: 'waiting for the job before', '': 'left' };
   if (ended) console.error(`\n${ended}`);
-  console.error(`\n${Object.entries(words).map(([status, said]) => [numbers(status).length, said]).filter(([n]) => n).map(([n, said]) => `${n} ${said}`).join(', ') || 'the table has no rows'}${cost !== null ? ` · ${dollars(cost)}` : ''}`);
+  console.error(`\n${Object.entries(words).map(([status, said]) => [numbers(status).length, said]).filter(([n]) => n).map(([n, said]) => `${n} ${said}`).join(', ') || 'the table has no rows'}${changes.length ? ` · ${plural(changes.length, 'change')}, in changes.csv` : ''}${cost !== null ? ` · ${dollars(cost)}` : ''}`);
   const check = numbers('check');
   if (check.length) {
     console.error(`To check: ${job.rowRanges(check)}. These began to change something and may have been done; the table says what is known. ` +
       'Then --retry runs a row again, and --done counts it as done.');
   }
+  if (next) console.error(`Next at ${localTime(next)}. Ctrl-C ends it.`);
   console.log(table);
-  process.exit(stopped ? 130 : ended || check.length || numbers('not done').length ? 1 : 0);
 }
 
 main().catch(err => {

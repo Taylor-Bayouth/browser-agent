@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const { runJob, rowRanges, rowNumbers } = require('../runner/job');
+const { runJob, watchJob, rowRanges, rowNumbers } = require('../runner/job');
 const { readTable, tableText } = require('../runner/table');
 const { test, finished, tmp, siteBrowser, call, done } = require('./stand-ins');
 
@@ -35,9 +35,12 @@ function place(csv) {
   const table = path.join(root, 'list.csv');
   if (csv !== undefined) fs.writeFileSync(table, csv);
   const runsDir = path.join(root, 'runs');
-  const go = (name, opts = {}) => runJob(name, { runsDir, log: () => {}, browser: siteBrowser([]), complete: async () => { throw new Error('no run was expected'); }, ...opts });
+  const told = [];   // the notifications there were
+  const given = { runsDir, log: () => {}, browser: siteBrowser([]), complete: async () => { throw new Error('no run was expected'); }, notify: (...words) => told.push(words.join(': ')) };
+  const go = (name, opts = {}) => runJob(name, { ...given, ...opts });
+  const watch = (name, opts = {}) => watchJob(name, { ...given, ...opts, signal: AbortSignal.any([AbortSignal.timeout(8000), ...(opts.signal ? [opts.signal] : [])]) });
   const file = (job, name) => path.join(runsDir, job, name);
-  return { root, table, runsDir, go, file, read: (job, name = 'table.csv') => fs.readFileSync(file(job, name), 'utf8') };
+  return { root, table, runsDir, go, watch, told, file, read: (job, name = 'table.csv') => fs.readFileSync(file(job, name), 'utf8') };
 }
 const standing = (result) => result.rows.map(({ row, status }) => `${row} ${status}`.trim());
 
@@ -126,8 +129,8 @@ const standing = (result) => result.rows.map(({ row, status }) => `${row} ${stat
     const third = model(() => [click(), done('sent')]);
     assert.deepStrictEqual(standing(await go('mail', { retry: [4], complete: third.complete })), ['2 done', '3 done', '4 done', '5 done']);
     assert.deepStrictEqual(third.seen, [{ name: 'Cy' }], 'retry runs the rows it names, and no others');
-    // Bob's first run changed nothing, so it has one line; the five that did have two each.
-    assert.strictEqual(read('mail', 'rows.jsonl').trim().split('\n').length, 11, 'a line when a run began to change something, and one when it ended');
+    // One for the pass. Bob's first run changed nothing, so it has one line; the five that did have two each.
+    assert.strictEqual(read('mail', 'rows.jsonl').trim().split('\n').length, 12, 'a line when a run began to change something, and one when it ended');
     await assert.rejects(go('mail', { retry: [9] }), /there is no row 9/);
   });
 
@@ -308,6 +311,150 @@ const standing = (result) => result.rows.map(({ row, status }) => `${row} ${stat
     assert.ok(logged.some(line => line.includes('changed by hand')));
   });
 
+  await test('a job that only reads reads it all again, and says what has changed', async () => {
+    const { table, go, read, told } = place('product\nKettle\nLamp\nChair\n');
+    const prices = { Kettle: '$39', Lamp: '1,299', Chair: 'sold out' };
+    const reader = model(({ product }) => [prices[product] === null ? done('the site is down', false) : prices[product] === '?' ? call('done', { success: false, summary: 'not sure', values: { price: '$8' } }) : found({ price: prices[product] })]);
+    const first = await go('prices', { each: table, goal: 'Read the price of {{product}}', fill: ['price'], readOnly: true, every: '6h', complete: reader.complete });
+    assert.deepStrictEqual([standing(first), first.changes, told], [['2 done', '3 done', '4 done'], [], []], 'a first reading is no change');
+    assert.strictEqual(read('prices', 'changes.csv'), 'product,changed,was,now,when\n', 'there from the start, so that another job can be set up on it');
+
+    // The program was started anew: it waits for the same moment as before.
+    const restarted = await go('prices');
+    assert.deepStrictEqual([+restarted.next, restarted.next - Date.now() > 5.9 * 3600000], [+first.next, true]);
+
+    // Written another way is no change. What cannot be read keeps its last text, and is not counted as read.
+    Object.assign(prices, { Kettle: '$41', Lamp: '1299.00', Chair: null });
+    const second = await go('prices', { again: true, complete: reader.complete });
+    assert.deepStrictEqual([standing(second), second.changes, second.next], [['2 done', '3 done', '4 not done'], [{ row: 2, column: 'price', was: '$39', now: '$41' }], null]);
+    assert.deepStrictEqual(told, ['prices: row 2 (Kettle): price was $39 and is $41', 'prices: Look at row 4']);
+    assert.match(read('prices'), /^Kettle,\$41,done,.*\nLamp,1299\.00,done,.*\nChair,sold out,not done,the site is down,/m);
+    assert.match(read('prices', 'changes.csv'), /^product,changed,was,now,when\nKettle,price,\$39,\$41,\d{4}-\d\d-\d\d \d\d:\d\d\n$/);
+
+    // It is held against the last time it was read, also when that was two passes ago, and not against what a run was not sure of.
+    prices.Chair = '?';
+    assert.deepStrictEqual((await go('prices', { complete: reader.complete })).changes, []);
+    assert.match(read('prices'), /^Chair,\$8,not done,not sure,/m);
+    prices.Chair = '$80';
+    assert.deepStrictEqual((await go('prices', { complete: reader.complete })).changes, [{ row: 4, column: 'price', was: 'sold out', now: '$80' }]);
+    assert.strictEqual(read('prices', 'changes.csv').trim().split('\n').length, 3);
+
+    // A person can let a row be for this time: it keeps its text.
+    prices.Chair = null;
+    await go('prices', { again: true, complete: reader.complete });
+    assert.deepStrictEqual(standing(await go('prices', { done: [4] })), ['2 done', '3 done', '4 done']);
+    assert.match(read('prices'), /^Chair,\$80,done,found done by the user,/m);
+    prices.Chair = '$80';
+    await assert.rejects(go('prices', { each: 'prices/changes.csv' }), /cannot take its rows from itself/);
+
+    // A pass that is cut short is carried on with, and the rows it did not get to come first in the next.
+    const cut = await go('prices', { again: true, limit: 1, complete: reader.complete });
+    assert.deepStrictEqual([standing(cut), read('prices').includes('\nLamp,1299.00,,,\n')], [['2 done', '3', '4'], true]);
+    reader.seen.length = 0;
+    await go('prices', { again: true, limit: 2, complete: reader.complete });
+    await go('prices', { complete: reader.complete });
+    assert.deepStrictEqual(reader.seen.map(t => t.product), ['Lamp', 'Chair', 'Kettle']);
+
+    // Another product under the same number is not a change of the first one's price.
+    fs.writeFileSync(table, 'product\nTeapot\nLamp\nChair\n');
+    Object.assign(prices, { Teapot: '$12' });
+    assert.match((await go('prices', { limit: 1, complete: async () => { throw new Error('offline'); } }), read('prices')), /^Teapot,,not done,offline,/m, 'nor is it shown the first one\'s price');
+    assert.deepStrictEqual((await go('prices', { complete: reader.complete })).changes, []);
+  });
+
+  await test('the clock: a job is run again and again until it is stopped, and one that cannot start tries again', async () => {
+    const { table, watch, told, read } = place('product\nKettle\n');
+    const stopper = new AbortController();
+    const passes = [];
+    let price = 39;
+    const result = await watch('prices', {
+      each: table, goal: 'Read the price of {{product}}', fill: ['price'], readOnly: true, every: '0.001m', signal: stopper.signal,
+      complete: model(() => [found({ price: `$${price++}` })]).complete,
+      onPass: ({ ended, changes, next }) => {
+        passes.push([ended, changes.map(change => change.now).join(), next instanceof Date]);
+        if (passes.length === 2) fs.renameSync(table, `${table}.away`);
+        if (passes.length === 3) fs.renameSync(`${table}.away`, table);
+        if (passes.length === 4) stopper.abort();
+      },
+    });
+    const gone = `there is no table and no job named ${table}`;
+    assert.deepStrictEqual(passes, [[null, '', true], [null, '$40', true], [gone, '', true], [null, '$41', true]]);
+    assert.deepStrictEqual([result.ended, result.next], ['stopped by the user', null]);
+    assert.deepStrictEqual(told, ['prices: row 2 (Kettle): price was $39 and is $40', `prices: It could not start: ${gone}`, 'prices: row 2 (Kettle): price was $40 and is $41']);
+    assert.strictEqual(read('prices', 'rows.jsonl').match(/"pass":true/g).length, 3);
+    // Taken off the clock, it is a job like any other.
+    assert.strictEqual((await watch('prices', { every: '0' })).next, null);
+  });
+
+  await test('the clock does nothing twice that changes something: it looks for what is new', async () => {
+    const { table, go, watch, told, read } = place('product\nKettle\nLamp\nChair\n');
+    const prices = { Kettle: '$39', Lamp: '$20', Chair: '$80' };
+    const reading = { each: table, goal: 'Read the price of {{product}}', fill: ['Price'], readOnly: true, again: true, complete: model(({ product }) => [found({ Price: prices[product] })]).complete };
+    await go('prices', reading);
+    const writer = model(({ product }) => [click(), done('set', product !== 'Lamp')]);
+    const setting = { each: 'prices', goal: 'Set {{product}} to {{price}}', every: '1h', complete: writer.complete };
+    const first = await go('update', setting);
+    assert.deepStrictEqual([standing(first), first.next > Date.now()], [['2 done', '3 check', '4 done'], true]);
+
+    // The job before finds other prices: news for the row that was done. The one to check still waits for a person.
+    Object.assign(prices, { Kettle: '$41', Lamp: '$21', Chair: '$80.00' });
+    await go('prices', reading);
+    writer.seen.length = 0;
+    assert.deepStrictEqual(standing(await go('update', { byClock: true, complete: writer.complete })), ['2 done', '3 check', '4 done']);
+    assert.deepStrictEqual(writer.seen, [{ product: 'Kettle', Price: '$41' }]);
+    // The person says that Lamp was set to $20 after all; so now it is due for $21.
+    await go('update', { done: [3] });
+    assert.deepStrictEqual(standing(await go('update', { complete: writer.complete })), ['2 done', '3 check', '4 done']);
+    assert.deepStrictEqual(writer.seen.at(-1), { product: 'Lamp', Price: '$21' });
+    // While the job before is at it again, the rows it has not reached wait.
+    await go('prices', { ...reading, limit: 1 });
+    assert.deepStrictEqual(standing(await go('update')), ['2 done', '3 check', '4 done']);
+
+    // All of it again is for a person to say.
+    writer.seen.length = 0;
+    await go('prices', reading);
+    await go('update', { again: true, complete: writer.complete });
+    assert.deepStrictEqual(writer.seen.map(t => t.product), ['Chair', 'Kettle'], 'whose turn was longest ago comes first');
+    // A new table with it, too, but not without.
+    fs.writeFileSync(table, 'product\nKettle\nLamp\nStool\n');
+    prices.Stool = '$15';
+    await go('prices', reading);
+    await assert.rejects(go('update'), /row 4 is not what it was when it was run: product was "Chair" and is "Stool"/);
+    assert.deepStrictEqual(standing(await go('update', { again: true, complete: writer.complete })), ['2 done', '3 check', '4 done']);
+
+    // A row that was not done is not tried again by the clock, and after five the job is taken off it: someone has to look.
+    const many = `name\n${Array.from({ length: 7 }, (_, i) => `n${i}`).join('\n')}\n`;
+    fs.writeFileSync(table, many);
+    told.length = 0;
+    const offline = async () => { throw new Error('offline'); };
+    const mail = { each: table, goal: 'Write to {{name}}', every: '0.001m', complete: offline };
+    const looks = [];
+    assert.strictEqual((await watch('mail', { ...mail, onPass: result => looks.push(standing(result).filter(row => row.includes('not')).length) })).next, null);
+    assert.deepStrictEqual(looks, [5]);
+    assert.match(told.join(), /^mail: stopped, because 5 rows in a row were not done: .* offline\. Look at row 2-6$/);
+    assert.ok((await go('ages', { each: table, goal: 'Find the age of {{name}}', readOnly: true, every: '1h', complete: offline })).next, 'one that reads can go on by itself');
+    const some = model((_, n) => [done('no address', n % 2 === 0)]);
+    assert.deepStrictEqual(standing(await go('mail', { byClock: true, complete: some.complete })).slice(-2), ['7 not done', '8 done']);
+    assert.strictEqual(some.seen.length, 2, 'only the rows that had not had a turn');
+    assert.ok(!read('mail', 'job.json').includes('byClock'));
+  });
+
+  await test('a job on the changes of another acts on each of them once', async () => {
+    const { table, go } = place('product,sku\nKettle,K1\n');
+    let price = '$39';
+    const read = () => go('prices', { each: table, goal: 'Read the price of {{product}}', fill: ['price'], readOnly: true, every: '1h', again: true, complete: model(() => [found({ price })]).complete });
+    await read();
+    const teller = model(() => [click(), done('told')]);
+    const telling = { each: 'prices/changes.csv', goal: 'Tell the team that {{sku}} went from {{was}} to {{now}}', complete: teller.complete };
+    // It can be set up before there is any change: the clock's file is there from the start.
+    await go('prices', { every: '1h' });
+    assert.deepStrictEqual(standing(await go('tell', telling)), []);
+    for (price of ['$41', '$39', '$41']) await read();
+    assert.deepStrictEqual(standing(await go('tell', { complete: teller.complete })), ['2 done', '3 done', '4 done'], 'the third is not taken for the first');
+    assert.deepStrictEqual(teller.seen.map(t => t.now), ['$41', '$39', '$41']);
+    assert.deepStrictEqual(teller.seen[0], { sku: 'K1', was: '$39', now: '$41' });
+  });
+
   await test('without a table, the goal is done once', async () => {
     const { go } = place();
     const { complete, seen } = model(() => [click(), done('posted')]);
@@ -315,12 +462,20 @@ const standing = (result) => result.rows.map(({ row, status }) => `${row} ${stat
     assert.deepStrictEqual(result.rows.map(row => [row.status, row.summary]), [['done', 'posted']]);
     await go('standup', { complete });
     assert.strictEqual(seen.length, 1);
+    // On the clock it is wanted each time; but one that may have been done is left for a person.
+    const { watch, told } = place();
+    const ends = [done('checked in'), done('no button', false), done('it hung', false)];
+    const looks = [];
+    const stopper = new AbortController();
+    const daily = model((_, n) => (n === 2 ? [ends[1]] : [click(), ends[n - 1]]));
+    await watch('daily', { goal: 'Check in', every: '0.001m', signal: stopper.signal, complete: daily.complete, onPass: (result) => { looks.push(result.rows[0].status); if (looks.length === 5) stopper.abort(); } });
+    assert.deepStrictEqual([looks, daily.seen.length, told], [['done', 'not done', 'check', 'check', 'check'], 3, ['daily: Look at row 2']]);
   });
 
   await test('the command: job flags are checked, and how a job stands is told', async () => {
     const { table, go, runsDir, file } = place('name\nAda\nBob\nCy\n');
     const cli = (...args) => spawnSync(process.execPath, [path.join(__dirname, '..', 'runner', 'cli.js'), ...args], { encoding: 'utf8', env: { ...process.env, OPENAI_MODEL: 'm', OPENAI_API_KEY: 'k', OPENAI_BASE_URL: '' }, cwd: runsDir.replace(/runs$/, '') });
-    for (const [args, why] of [[['--each', 'list.csv', 'goal'], /--each is for a job/], [['--job', 'x', '--out', 'y', 'goal'], /leave out --out/], [['--job', 'x', '--retry', '5-3'], /--retry must name rows by their numbers/]]) {
+    for (const [args, why] of [[['--each', 'list.csv', 'goal'], /--each is for a job/], [['--again', 'goal'], /--again is for a job/], [['--job', 'x', '--every', 'now'], /--every must be a time such as 30m, 6h or 1d/], [['--job', 'x', '--out', 'y', 'goal'], /leave out --out/], [['--job', 'x', '--retry', '5-3'], /--retry must name rows by their numbers/]]) {
       const result = cli(...args);
       assert.deepStrictEqual([result.status, why.test(result.stderr)], [2, true], args.join(' '));
     }
@@ -330,7 +485,13 @@ const standing = (result) => result.rows.map(({ row, status }) => `${row} ${stat
     assert.match(marked.stderr, /\n2 done, 1 to check\nTo check: 2\. .*--retry runs a row again/);
     assert.strictEqual(marked.status, 1);
     assert.strictEqual(cli('--job', 'mail', '--done', '2', '--runs-dir', runsDir).status, 0);
-    assert.match(cli('--help').stderr, /--each <table>[^]*--job <name>[^]*--retry <rows>/);
+    assert.match(cli('--help').stderr, /--each <table>[^]*--job <name>[^]*--retry <rows>[^]*--every <time>[^]*--again/);
+    // On the clock the command stays until Ctrl-C, and says when it goes on.
+    const child = require('child_process').spawn(process.execPath, [path.join(__dirname, '..', 'runner', 'cli.js'), '--job', 'mail', '--every', '2h', '--runs-dir', runsDir], { env: { ...process.env, OPENAI_MODEL: 'm', OPENAI_API_KEY: 'k' } });
+    let words = '';
+    for await (const chunk of child.stderr) { words += chunk; if (words.includes('Ctrl-C ends it')) child.kill('SIGINT'); }
+    assert.match(words, /3 done\nNext at \d{4}-\d\d-\d\d \d\d:\d\d\. Ctrl-C ends it\./);
+    assert.strictEqual(child.exitCode ?? await new Promise(resolve => child.on('exit', resolve)), 130);
   });
 
   finished();

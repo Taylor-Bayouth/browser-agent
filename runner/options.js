@@ -29,6 +29,15 @@ const ABOVE = { read: above, must: 'be a number above zero' };
 const COUNT = { read: (value) => (above(value) ? Math.ceil(above(value)) : undefined), must: ABOVE.must };
 const MS = { read: wait, must: 'be a number of milliseconds, 0 or more' };
 const SECONDS = { read: wait, must: 'be a number of seconds, 0 or more' };
+// A distance in time, in milliseconds: "30m", "6 hours", "1d", or 0 for none.
+const UNITS = { m: 1, min: 1, minute: 1, minutes: 1, h: 60, hour: 60, hours: 60, d: 1440, day: 1440, days: 1440 };
+function spanOf(text) {
+  if (/^\s*0?\s*$/.test(text ?? '')) return 0;
+  const [, n, unit] = /^\s*(\d+(?:\.\d+)?)\s*([a-z]+)\s*$/i.exec(text) || [];
+  const span = n * UNITS[unit?.toLowerCase()] * 60000;
+  return Number.isFinite(span) ? span : undefined;
+}
+const SPAN = { read: (value) => (spanOf(value) === undefined ? undefined : String(value).trim()), must: 'be a time such as 30m, 6h or 1d, or 0 for not again' };
 const ROWS = { read: (value) => { try { return rowNumbers(value); } catch { return undefined; } }, must: 'name rows by their numbers, such as 14,27-30' };
 
 const OPTIONS = {
@@ -42,6 +51,8 @@ const OPTIONS = {
   fill: { flag: '--fill', ...NAMES, kept: true },
   proof: { flag: '--proof', ...TEXT, kept: true },
   each: { flag: '--each', ...TEXT, job: true, kept: true },
+  every: { flag: '--every', ...SPAN, job: true, kept: true },
+  again: { flag: '--again', sets: true, ...SWITCH, job: true },
   limit: { flag: '--limit', ...COUNT, job: true },
   retry: { flag: '--retry', ...ROWS, job: true },
   done: { flag: '--done', ...ROWS, job: true },
@@ -66,4 +77,4 @@ function forRun(chosen) {
   return Object.keys(executor).length ? { ...options, executor } : options;
 }
 
-module.exports = { OPTIONS, TEXT, forRun };
+module.exports = { OPTIONS, TEXT, forRun, spanOf };

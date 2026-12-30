@@ -348,6 +348,40 @@ which in some chat boxes sends the message.
 `--read-only`, `--fill` and `--proof` work for a single run as well. With
 `--fill` its answer goes to standard output as JSON.
 
+### The same job on a clock
+
+```bash
+browser-agent --job prices --every 6h
+```
+
+`--every` keeps at a job until you press Ctrl-C: it reads the whole table again
+every `30m`, `6h` or `1d`, and tells you what it found to be different, in a
+notification and in `changes.csv` in the job's folder (which column, what it was,
+what it is now, and when). A price that is only written another way (`$39.00` for
+`$39`) is no change, and a page that could not be read keeps its last text.
+Started again, it goes on where it was.
+
+The clock never repeats a job that changes things on a site. On one like `update`
+above it looks for what is new: rows that were added, and rows for which the job
+before has found something else. So these two, each in a terminal of its own, keep
+the shop in step with the prices:
+
+```bash
+browser-agent --job prices --every 6h
+browser-agent --job update --every 10m
+```
+
+To do something about each change instead, once, such as telling someone, take the
+rows from the changes: `--each prices/changes.csv`, with a goal that names `{{was}}`
+and `{{now}}`. Without `--each` the goal is one thing that you want each time ("check
+in at …"), so it is done each time. And `--again` does all of a job once more, now,
+whichever kind it is: for you to say, or for launchd or cron if they hold the clock.
+
+Runs take turns, since there is one mouse: a goal you start while a job goes on
+begins after the row it is at. If a watch gets in your way, `--step-aside-seconds
+120` keeps its browser away until you have been quiet for two minutes. A Mac that
+was asleep does what was due when it wakes.
+
 ### Settings and flags
 
 | Setting | Flag | What it is |
@@ -371,6 +405,7 @@ which in some chat boxes sends the message.
 | | `--fill <names>` | What to hand back, with commas between. Printed as JSON; for a job, columns of its table. |
 | | `--proof <text>` | Count the goal as met only if this text came up on a page after the model did something. |
 | | `--job <name>`, `--each <table>` | Do the goal for [every row of a table](#one-goal-for-every-row-of-a-table). For a job, `--max-turns` and `--minutes` are for one row, and default to 100 and 15. |
+| | `--every <time>`, `--again` | For a job: keep at it [on a clock](#the-same-job-on-a-clock) (`30m`, `6h`, `1d`; `0` takes it off); do all of it once more, now. |
 | | `--limit <n>`, `--retry <rows>`, `--done <rows>` | For a job: run at most this many rows now; run these rows again (`14,27-30`) and no others; count these rows as done and run nothing. |
 | | `--no-pause-on-user-input` | The agent uses the real mouse and keyboard, so by default it waits while you use them and carries on once you stop. This turns that off. |
 | | `--user-idle-ms <n>` | How long you must be idle before the agent carries on. Default: your double-click interval. |

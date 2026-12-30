@@ -27,6 +27,9 @@ const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'ba-runner-'));
 process.on('exit', () => fs.rmSync(ROOT, { recursive: true, force: true }));
 let made = 0;
 const tmp = () => { const dir = path.join(ROOT, String(++made)); fs.mkdirSync(dir); return dir; };
+// A home folder too: what the runner keeps there (the turns of runs) is not to
+// mix with the person's own.
+process.env.HOME = tmp();
 
 // A browser that shows "page 1", "page 2", … and records the calls it is given.
 function fakeBrowser() {

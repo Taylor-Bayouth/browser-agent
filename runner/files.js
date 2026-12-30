@@ -8,7 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { safeName } = require('../lib/output');
-const { clean, oneLine, plural } = require('./words');
+const { clean, oneLine, localTime, plural } = require('./words');
 
 const LOG_NAME = 'run.log';        // the runner's own file in the folder; the model cannot touch it (see ./log.js)
 const LIST_LIMIT = 200;            // files named in one list_files answer
@@ -27,6 +27,18 @@ function replaceFile(file, text, mode = 0o600) {
   const temp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(temp, text, { mode, flush: true });
   fs.renameSync(temp, file);
+}
+
+// The process that a file was written by, if it is still running, or null. A
+// file from before the Mac was last started says nothing: the numbers begin again.
+function writerOf(file) {
+  try {
+    if (fs.statSync(file).mtimeMs < Date.now() - os.uptime() * 1000) return null;
+    const pid = Number(fs.readFileSync(file, 'utf8'));
+    if (!(pid > 0)) return null;
+    try { process.kill(pid, 0); } catch (err) { if (err.code !== 'EPERM') return null; }
+    return pid;
+  } catch { return null; }   // it is gone
 }
 
 // A path nothing has yet: "name", or "name (2)", "name (3)", …
@@ -72,11 +84,9 @@ function folderCount(names) {
 
 // A new folder for a run, under runsDir: "<date> <time> <the goal's first
 // words>", for example "2026-12-21 14.30 Book a table at Nopa". Date first so
-// the folders sort by when they ran; a dot in the time because the Finder
-// shows a colon as a slash. A name already taken gets " (2)", " (3)", …
+// the folders sort by when they ran. A name already taken gets " (2)", " (3)", …
 function newRunDir(goal, runsDir = 'runs', now = new Date()) {
-  const two = (n) => String(n).padStart(2, '0');
-  const stamp = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())} ${two(now.getHours())}.${two(now.getMinutes())}`;
+  const stamp = localTime(now, '.');
   let words = goal.replace(/[^\p{L}\p{N}'&+-]+/gu, ' ').trim();
   if (words.length > 50) words = words.slice(0, 51).replace(/\s+\S*$/, '') || words.slice(0, 50);
   return unusedPath(path.join(runsDir, words ? `${stamp} ${words}` : stamp));
@@ -242,4 +252,4 @@ function addNote(file, note) {
   return 'added to the notes';
 }
 
-module.exports = { LOG_NAME, JOB_FILE, LIST_LIMIT, SHORTENED_MARK, replaceFile, unusedPath, runsFolder, isJob, newRunDir, filesIn, folderCount, fileTools, readNotes, addNote };
+module.exports = { LOG_NAME, JOB_FILE, LIST_LIMIT, SHORTENED_MARK, replaceFile, writerOf, unusedPath, runsFolder, isJob, newRunDir, filesIn, folderCount, fileTools, readNotes, addNote };

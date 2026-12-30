@@ -27,6 +27,7 @@
 //   log.js            the run's log, written and read back
 //   standins.js       the texts and passwords the model does not write out
 //   canary.js         the secret that shows when a page has taken the model over
+//   turns.js          one run at a time, because there is one mouse
 //   model.js          the connection to the model
 //
 // This folder is the only code in the repo that talks to a model. The library
@@ -46,6 +47,7 @@ const { SYSTEM, toolsFor, keysFor, openingText, ruleOf } = require('./prompt');
 const { createConversation } = require('./conversation');
 const { createStandIns } = require('./standins');
 const { createCanary } = require('./canary');
+const { takeTurn } = require('./turns');
 const { openaiComplete, toResponsesItems, argsOf, completeBeforeDeadline, modelSettings } = require('./model');
 
 const DEFAULTS = { maxTurns: 1000, minutes: 120, contextShare: 0.5, proofSeconds: 5 };
@@ -273,6 +275,7 @@ async function run(goal, opts = {}) {
   if (opts.autoApprove) log('auto-approve: on (no asking before posting, sending or buying)');
   if (finishLine()) { mark(FINISH, finishLine()); say(`${FINISH}${finishLine()}`); }
   let browser = opts.browser;
+  let endTurn = null;
   let icon = null;
   let iconTimer = null;
   let showIcon = () => {};
@@ -282,6 +285,9 @@ async function run(goal, opts = {}) {
   try {
     checkStop();
     if (!browser) {
+      // (Waiting for another run to end is not this one's working time.)
+      const came = now();
+      try { endTurn = await takeTurn({ signal, log }); } finally { waited += now() - came; }
       browser = await require('..').openBrowser({ privateWindow: opts.signedIn === false, ownTab: opts.ownTab === true && opts.signedIn !== false, outputDir: dir, config: opts.executor ? { executor: opts.executor } : undefined });
       try { opts.onBrowser?.(browser); } catch { /* not the run's concern */ }
     }
@@ -615,6 +621,7 @@ async function run(goal, opts = {}) {
     clearInterval(iconTimer);
     icon?.close();
     if (browser && !opts.browser) await browser.close().catch(() => {});
+    endTurn?.();
   }
 }
 

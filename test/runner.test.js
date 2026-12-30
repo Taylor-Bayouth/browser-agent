@@ -1504,6 +1504,43 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
     } finally { pkg.openBrowser = real; }
   });
 
+  await test('runs take turns: one starts when those that came before it have ended', async () => {
+    const { takeTurn } = require('../runner/turns');
+    const turns = path.join(os.homedir(), '.browser-agent', 'turns');
+    const said = [], order = [];
+    const come = (name, signal) => takeTurn({ signal, log: line => said.push(line) }).then((end) => { order.push(name); return end; });
+    // What a program that was cut off left behind is passed over, also when its number has another program since the Mac was started.
+    fs.mkdirSync(turns, { recursive: true });
+    fs.writeFileSync(path.join(turns, '0-gone'), String(require('child_process').spawnSync(process.execPath, ['-e', '']).pid));
+    fs.writeFileSync(path.join(turns, '1-before'), String(process.pid));
+    fs.utimesSync(path.join(turns, '1-before'), 1, 1);
+    const endFirst = await come('first');
+    assert.deepStrictEqual([said, fs.readdirSync(turns).length], [[], 1]);
+
+    // A run waits before it opens its browser, and that is not its working time.
+    const pkg = require('..');
+    const real = pkg.openBrowser;
+    const opened = [];
+    pkg.openBrowser = async () => { opened.push([...order]); return fakeBrowser(); };
+    try {
+      const second = run('a goal', { dir: tmp(), complete: scripted([[done()]]).complete, statusIcon: false, minutes: 0.005, finishedWhen: 'x', log: line => said.push(line) });
+      await new Promise(resolve => setTimeout(resolve, 100));
+      const third = come('third');
+      const stopper = new AbortController();
+      const fourth = come('fourth', stopper.signal);
+      await new Promise(resolve => setTimeout(resolve, 300));
+      stopper.abort();
+      await assert.rejects(fourth, /abort/);
+      assert.deepStrictEqual([opened, order], [[], ['first']]);
+      assert.ok(said.some(line => line.startsWith(`waiting for another run to end (process ${process.pid})`)), said.join('\n'));
+      endFirst();
+      assert.strictEqual((await second).status, 'done');
+      (await third)();
+      assert.deepStrictEqual([opened, order], [[['first']], ['first', 'third']]);
+    } finally { pkg.openBrowser = real; }
+    assert.deepStrictEqual(fs.readdirSync(turns), [], 'nothing is left behind');
+  });
+
   await test('the menu bar icon shows what the run does, and its Stop ends the run', async () => {
     // A stand-in for `browser-input --status`: says it is ready, keeps every
     // line it is sent, and chooses Stop once it has been told about a hold.
