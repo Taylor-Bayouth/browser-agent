@@ -10,6 +10,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { replaceFile } = require('./files');
 
 // A cell a spreadsheet would run as a formula. What a job fills in comes from
 // web pages, and its table is made to be opened in a spreadsheet, so such a cell
@@ -79,6 +80,23 @@ function readTable(file) {
   return { columns, separator, rows };
 }
 
+// "14,27-30" for [14, 27, 28, 29, 30], and back.
+function rowRanges(numbers) {
+  const parts = [];
+  for (const n of [...numbers].sort((a, b) => a - b)) {
+    if (parts.at(-1)?.[1] === n - 1) parts.at(-1)[1] = n;
+    else parts.push([n, n]);
+  }
+  return parts.map(([from, to]) => (from === to ? `${from}` : `${from}-${to}`)).join(',');
+}
+function rowNumbers(ranges) {
+  return String(ranges).split(',').flatMap((part) => {
+    const [, from, to = from] = /^\s*(\d+)\s*(?:-\s*(\d+)\s*)?$/.exec(part) || [];
+    if (!from || Number(to) < Number(from)) throw new Error(`"${part.trim()}" does not name rows: use their numbers, such as 14,27-30`);
+    return Array.from({ length: to - from + 1 }, (_, i) => Number(from) + i);
+  });
+}
+
 // The text of a table: `rows` are objects with a value for each column. It
 // starts with a byte order mark when it needs one: without it Excel shows é as Ã©.
 function tableText(columns, rows, separator = ',') {
@@ -91,4 +109,12 @@ function tableText(columns, rows, separator = ',') {
   return /[^\u0000-\u007f]/.test(text) ? `\ufeff${text}` : text;
 }
 
-module.exports = { readTable, tableText };
+// Write a table that has the shape readTable gives. An empty line of the table it
+// came from keeps its place, so that a row has the same number in both.
+function writeTable(file, { columns, separator, rows }, mode) {
+  const lines = [];
+  for (const { n, values } of rows) lines[n - 2] = values;
+  replaceFile(file, tableText(columns, Array.from(lines, values => values || {}), separator), mode);
+}
+
+module.exports = { readTable, tableText, writeTable, rowRanges, rowNumbers };

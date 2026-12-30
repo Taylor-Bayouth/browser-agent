@@ -1,0 +1,69 @@
+'use strict';
+
+// What a run, or a job, can be started with: a line for each option, which the
+// command (./cli.js), the start page (./ui.js) and jobs (./job.js) go by.
+//
+//   flag    its flag on the command line. `sets` is what the flag of a switch
+//           means, and `undo` the flag that says the opposite: the default now,
+//           and kept so that older commands still work
+//   read    what a text, a field or a value given comes to: undefined when it is
+//           not one, and then it `must` be something else
+//   page    what the start page's form starts from. An option without it is not
+//           on the page
+//   job     it is only for a job
+//   kept    a job remembers it
+//   input   its name among the input settings, which run() takes together, as
+//           `executor`. The others have the name run() or runJob() knows them by
+
+const { DEFAULTS } = require('./index');
+const { rowNumbers } = require('./table');
+
+const number = (value) => (Number.isFinite(Number(value)) && /\d/.test(value) ? Number(value) : undefined);
+const above = (value) => (number(value) > 0 ? number(value) : undefined);
+const wait = (value) => (number(value) >= 0 ? number(value) : undefined);
+
+const SWITCH = { read: (value) => (typeof value === 'boolean' ? value : undefined) };
+const TEXT = { read: (value) => String(value).trim(), must: 'be a text' };
+const NAMES = { read: (value) => String(value).split(',').map(name => name.trim()).filter(Boolean), must: 'be names, with commas between' };
+const ABOVE = { read: above, must: 'be a number above zero' };
+const COUNT = { read: (value) => (above(value) ? Math.ceil(above(value)) : undefined), must: ABOVE.must };
+const MS = { read: wait, must: 'be a number of milliseconds, 0 or more' };
+const SECONDS = { read: wait, must: 'be a number of seconds, 0 or more' };
+const ROWS = { read: (value) => { try { return rowNumbers(value); } catch { return undefined; } }, must: 'name rows by their numbers, such as 14,27-30' };
+
+const OPTIONS = {
+  signedIn: { flag: '--private', sets: false, undo: '--signed-in', ...SWITCH, page: true, kept: true },
+  autoApprove: { flag: '--auto-approve', sets: true, ...SWITCH, page: false },
+  images: { flag: '--images', sets: true, ...SWITCH, page: true, kept: true },
+  statusIcon: { flag: '--no-status-icon', sets: false, ...SWITCH, page: true },
+  maxTurns: { flag: '--max-turns', ...COUNT, page: DEFAULTS.maxTurns, kept: true },
+  minutes: { flag: '--minutes', ...ABOVE, page: DEFAULTS.minutes, kept: true },
+  readOnly: { flag: '--read-only', sets: true, ...SWITCH, kept: true },
+  fill: { flag: '--fill', ...NAMES, kept: true },
+  proof: { flag: '--proof', ...TEXT, kept: true },
+  each: { flag: '--each', ...TEXT, job: true, kept: true },
+  limit: { flag: '--limit', ...COUNT, job: true },
+  retry: { flag: '--retry', ...ROWS, job: true },
+  done: { flag: '--done', ...ROWS, job: true },
+  pauseOnUserInput: { flag: '--no-pause-on-user-input', sets: false, ...SWITCH, page: true, input: 'pauseOnUserInput' },
+  userIdleMs: { flag: '--user-idle-ms', ...MS, page: '', input: 'userIdleMs' },
+  frontmostTimeoutMs: { flag: '--frontmost-timeout-ms', ...MS, page: '', input: 'frontmostTimeoutMs' },
+  stepAside: { flag: '--no-step-aside', sets: false, undo: '--step-aside', ...SWITCH, page: true, input: 'stepAsideOnUserInput' },
+  stepAsideSeconds: { flag: '--step-aside-seconds', ...SECONDS, page: '', input: 'stepAsideResumeSeconds' },
+};
+
+// Some options, by those names, as run() and runJob() take them. What is left
+// out, or is not a value, is not there: then theirs counts.
+function forRun(chosen) {
+  const options = {};
+  const executor = {};
+  for (const [name, { read, input }] of Object.entries(OPTIONS)) {
+    const value = chosen[name] == null ? undefined : read(chosen[name]);
+    if (value !== undefined) (input ? executor : options)[input || name] = value;
+  }
+  // A browser that does not step aside has no wait to come back after.
+  if (executor.stepAsideOnUserInput === false) delete executor.stepAsideResumeSeconds;
+  return Object.keys(executor).length ? { ...options, executor } : options;
+}
+
+module.exports = { OPTIONS, TEXT, forRun };

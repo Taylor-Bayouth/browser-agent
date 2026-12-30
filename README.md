@@ -311,7 +311,8 @@ browser-agent --job update --each prices --proof "Product saved" \
 
 `{{product}}` stands for the row's text in that column. The first job reads and
 fills in two columns. The second takes its rows from the first: `--each` is a
-CSV file or the name of another job, whose finished rows are ready for it.
+CSV file or the name of another job, whose finished rows are ready for it. To
+leave some out, take them out of a copy of its `table.csv` and give that.
 
 A job is a folder in the runs folder. `table.csv` in it is your table with what
 the runs filled in and, for each row, how it stands, a summary and the folder of

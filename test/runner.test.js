@@ -1224,6 +1224,9 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
     const dir = tmp();
     const runsDir = path.join(dir, 'runs');
     const prefsFile = path.join(dir, 'page.json');
+    // A job is not among the earlier runs: it has a folder of its own, and its runs are in there.
+    fs.mkdirSync(path.join(runsDir, 'prices', 'runs'), { recursive: true });
+    fs.writeFileSync(path.join(runsDir, 'prices', 'job.json'), '{}');
     // An earlier run, as the runner leaves one.
     await go([[call('write_file', { name: 'notes.md', text: 'found it' })], [done('It is in notes.md.')]], { dir: path.join(runsDir, 'An earlier run'), goal: 'find it' });
     const browser = { held: { reason: 'not-frontmost' }, raised: 0, holdState() { return this.held; }, async toFront() { this.raised++; this.held = null; return true; } };
@@ -1251,8 +1254,8 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
     const idle = async () => { while ((await api('GET', '/state')).body.running) await new Promise(r => setTimeout(r, 5)); };
     try {
       // The list says how each ended; one run is read whole from its folder.
-      const [listed] = (await api('GET', '/state')).body.runs;
-      assert.deepStrictEqual([listed.name, listed.goal, listed.status, listed.success, listed.turns, listed.files], ['An earlier run', 'find it', 'done', true, 2, 1]);
+      const [listed, ...others] = (await api('GET', '/state')).body.runs;
+      assert.deepStrictEqual([listed.name, listed.goal, listed.status, listed.success, listed.turns, listed.files, others], ['An earlier run', 'find it', 'done', true, 2, 1, []]);
       const one = (await api('GET', `/earlier?name=${encodeURIComponent('An earlier run')}`)).body;
       assert.deepStrictEqual([one.goal, one.status, one.summary, one.files, one.fileCount, one.logCut], ['find it', 'done', 'It is in notes.md.', [{ name: 'notes.md', size: 8 }], 1, false]);
       assert.ok(one.log.includes('\ngoal: find it\n') && one.log.trimEnd().endsWith('20 in / 4 out'));
@@ -1383,6 +1386,25 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
       assert.deepStrictEqual([state.running, state.defaults.signedIn, state.defaults.stepAside, state.factory.stepAside, state.defaults.maxTurns, state.settings.model, state.where.runsDir, state.runs, state.jobs],
         [false, false, false, true, 7, 'flag-model', runsDir, [], []]);
     } finally { child.removeAllListeners('exit'); child.kill(); }
+  });
+
+  await test('an option is told about wherever it can be given, and takes only what it can be', () => {
+    const { OPTIONS, forRun } = require('../runner/options');
+    const cli = path.join(__dirname, '..', 'runner', 'cli.js');
+    const help = require('child_process').spawnSync(process.execPath, [cli, '--help'], { encoding: 'utf8' }).stderr;
+    const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
+    for (const [name, { flag, read }] of Object.entries(OPTIONS)) {
+      assert.ok(help.includes(flag), `--help says nothing about ${flag}`);
+      assert.ok(readme.includes(`\`${flag}`), `the README says nothing about ${flag}`);
+      // The command reads a value to say what is wrong with it, and hands it on to be read again.
+      for (const given of [true, false, '', '0', '-1', '2.5', 'soon', '14,27-30', 'price, in stock']) {
+        const once = read(given);
+        if (once !== undefined) assert.deepStrictEqual(read(once), once, `${name}: ${given}`);
+      }
+    }
+    assert.deepStrictEqual(forRun({ maxTurns: '2.5', minutes: 'soon', images: 'yes', proof: null, fill: 'price, in stock', retry: '3,5-6', userIdleMs: '-1' }),
+      { maxTurns: 3, fill: ['price', 'in stock'], retry: [3, 5, 6] });
+    assert.deepStrictEqual(forRun({ stepAside: false, stepAsideSeconds: '5' }), { executor: { stepAsideOnUserInput: false } });
   });
 
   await test('temperature and thinking effort come from the environment, and are left out when not set', () => {

@@ -26,6 +26,9 @@ const path = require('path');
 const { execFile } = require('child_process');
 const runner = require('./index');
 const { saveSettings } = require('./envfile');
+const { LOG_NAME, isJob, replaceFile } = require('./files');
+const { toEvent } = require('./log');
+const { OPTIONS, forRun } = require('./options');
 const { qrCode } = require('./qr');
 const { safeName } = require('../lib/output');
 const { readConfig } = require('../lib/config');
@@ -38,20 +41,13 @@ const PAGE = fs.readFileSync(path.join(__dirname, 'ui.html'), 'utf8');
 const FACES = JSON.stringify({
   colors: faces.COLORS, ground: faces.GROUND, body: faces.BODY, eyes: faces.EYES, tools: faces.TOOL_FACES, noteLength: faces.NOTE_LENGTH,
 }).replaceAll('<', '\\u003c');
-const LOG_NAME = 'run.log';
 const RUNS_LISTED = 60;           // earlier runs the page is given, newest first
 const LOG_SHOWN = 262144;         // bytes of an earlier run's log the page is given: its end
-const EVENT_TEXT = 4000;          // characters of one answer the page's list of steps is given; the log has all of it
-const ARG_TEXT = 600;             // and of one argument of a step
 
 // What a run can be started with from the page, beside its goal, and what the
-// page's form starts from. (A request that leaves one out gets run()'s own
-// default, which for screenshots is off: see runOptions.)
-const FORM = {
-  signedIn: true, autoApprove: false, images: true, statusIcon: true,
-  pauseOnUserInput: true, userIdleMs: '', frontmostTimeoutMs: '', stepAside: true, stepAsideSeconds: '',
-};
-const OPTION_FIELDS = ['model', 'maxTurns', 'minutes', ...Object.keys(FORM)];
+// page's form starts from.
+const FORM = Object.fromEntries(Object.entries(OPTIONS).filter(([, { page }]) => page !== undefined).map(([name, { page }]) => [name, page]));
+const OPTION_FIELDS = ['model', ...Object.keys(FORM)];
 // What the form remembers from one start of the page to the next. Not the
 // model (Settings has the one that is used unless a run names another), and
 // never auto-approve: going ahead without asking is chosen each time.
@@ -85,93 +81,17 @@ function chromeTint() {
 // A model server's address in one spelling, to tell two apart. No address is OpenAI's.
 const serverOf = (address) => String(address ?? '').trim().replace(/\/+$/, '') || 'https://api.openai.com/v1';
 
-const cut = (text, max) => (text.length > max ? `${text.slice(0, max)}… (${text.length - max} more characters: the log has all of it)` : text);
-// A number of 0 or more that was given (an empty field was not).
-const given = (value) => value !== '' && value != null && typeof value !== 'boolean' && Number.isFinite(Number(value)) && Number(value) >= 0;
-
-// One line of a run's progress, as the runner words it for the log (see log()
-// in ./index.js), sorted into what it is, so the page can show the steps as a
-// list instead of as a terminal:
-//   { type: 'start', when, goal }
-//   { type: 'turn', turn, in, cached, out, cost }       the model replied
-//   { type: 'call', tool, args }                         a step it chose; with `skipped`
-//                                                        (the step that failed before it), not carried out
-//   { type: 'answer', ok, text }                         how the step before it went, or, with
-//                                                        no step before it, words of the model's own
-//   { type: 'finishLine', text } · { type: 'told', text } · { type: 'note', text }
-function toEvent(line) {
-  const text = String(line ?? '');
-  let m;
-  if ((m = /^(\d{4}-\d\d-\d\dT[\d:.]+Z)\ngoal: ([^]*)$/.exec(text))) return { type: 'start', when: m[1], goal: m[2] };
-  if ((m = /^\nturn (\d+)(?: · (\d+) in(?: \((\d+) cached\))? \/ (\d+) out(?: · \$([\d.]+))?)?$/.exec(text))) {
-    return { type: 'turn', turn: Number(m[1]), in: Number(m[2] || 0), cached: Number(m[3] || 0), out: Number(m[4] || 0), cost: m[5] === undefined ? null : Number(m[5]) };
-  }
-  if (text.startsWith('  → ')) {
-    const rest = text.slice(4);
-    if ((m = /^(\S+) \(not carried out: (.+) failed\)$/.exec(rest))) return { type: 'call', tool: m[1], args: {}, skipped: m[2] };
-    const space = rest.indexOf(' ');
-    const args = {};
-    if (space > 0) {
-      // Arguments that are not JSON are a model's mistake: the log shows them as they came.
-      try {
-        const parsed = JSON.parse(rest.slice(space + 1));
-        for (const [name, value] of Object.entries(parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {})) {
-          if (typeof value === 'string') args[name] = cut(value, ARG_TEXT);
-          else if (value === null || typeof value !== 'object') args[name] = value;
-          else if (Array.isArray(value) && value.length <= 8 && value.every(v => typeof v === 'string' && v.length <= 40)) args[name] = value;
-        }
-      } catch { /* shown without them */ }
-    }
-    return { type: 'call', tool: space > 0 ? rest.slice(0, space) : rest, args };
-  }
-  if (text.startsWith('  ')) return { type: 'answer', ok: !/^(error\b|✋)/.test(text.slice(2)), text: cut(text.slice(2), EVENT_TEXT) };
-  if (text.startsWith('finish line: ')) return { type: 'finishLine', text: text.slice('finish line: '.length) };
-  if (text.startsWith('the user added: ')) return { type: 'told', text: text.slice('the user added: '.length) };
-  return { type: 'note', text: cut(text.trim(), EVENT_TEXT) };
-}
-
-// The options of a run as run() takes them, from what the page (or a saved
-// job) says. What is left out is run()'s own default.
-function runOptions(body) {
-  const above = (value, fallback) => (Number(value) > 0 ? Number(value) : fallback);
-  const executor = {};
-  if (body.pauseOnUserInput === false) executor.pauseOnUserInput = false;
-  if (given(body.userIdleMs)) executor.userIdleMs = Number(body.userIdleMs);
-  if (given(body.frontmostTimeoutMs)) executor.frontmostTimeoutMs = Number(body.frontmostTimeoutMs);
-  // run() steps aside unless told not to, so "off" has to be said.
-  if (body.stepAside === false) executor.stepAsideOnUserInput = false;
-  else {
-    if (body.stepAside === true) executor.stepAsideOnUserInput = true;
-    if (given(body.stepAsideSeconds)) executor.stepAsideResumeSeconds = Number(body.stepAsideSeconds);
-  }
-  return {
-    // As run() has it: the signed-in windows, unless the page says otherwise.
-    signedIn: body.signedIn !== false,
-    autoApprove: body.autoApprove === true,
-    images: body.images === true,
-    statusIcon: body.statusIcon !== false,
-    maxTurns: Math.ceil(above(body.maxTurns, runner.DEFAULTS.maxTurns)),
-    minutes: above(body.minutes, runner.DEFAULTS.minutes),
-    executor: Object.keys(executor).length ? executor : undefined,
-  };
-}
+// The options of a run as run() takes them, from what the page (or a saved job)
+// says. What it leaves out is as run() has it, which for screenshots is off.
+const runOptions = (body) => ({ ...forRun({ ...FORM, images: false }), executor: undefined, ...forRun(body) });
 
 // The other way: the page's form as it has to be filled to start a run with
 // these options again. `model` is the one the run named, empty when it used
 // the one from Settings.
-function formOf(options, model = '') {
-  const input = options.executor || {};
-  return {
-    model,
-    signedIn: options.signedIn, autoApprove: options.autoApprove, images: options.images, statusIcon: options.statusIcon,
-    maxTurns: options.maxTurns, minutes: options.minutes,
-    pauseOnUserInput: input.pauseOnUserInput !== false,
-    userIdleMs: input.userIdleMs ?? '',
-    frontmostTimeoutMs: input.frontmostTimeoutMs ?? '',
-    stepAside: input.stepAsideOnUserInput !== false,
-    stepAsideSeconds: input.stepAsideResumeSeconds ?? '',
-  };
-}
+const formOf = (options, model = '') => ({
+  model,
+  ...Object.fromEntries(Object.entries(FORM).map(([name, page]) => [name, (OPTIONS[name].input ? options.executor?.[OPTIONS[name].input] : options[name]) ?? page])),
+});
 
 // The page for watching from a phone (./view.js), served on `port` to the
 // local network. Resolves to { address, close } once it listens.
@@ -258,7 +178,7 @@ function createStartServer({
     try { names = fs.readdirSync(runsDir, { withFileTypes: true }).filter(e => e.isDirectory() && !e.name.startsWith('.')).map(e => e.name); } catch { /* none yet */ }
     const logs = names.map(name => {
       try { return { name, log: fs.statSync(path.join(runsDir, name, LOG_NAME)) }; } catch { return { name, log: null }; }
-    });
+    }).filter(({ name, log }) => log || !isJob(path.join(runsDir, name)));   // a job is not a run: its runs are inside it
     // By when each was last worked in; a folder with no log (yet), by its name.
     logs.sort((a, b) => (b.log?.mtimeMs ?? 0) - (a.log?.mtimeMs ?? 0) || (a.name < b.name ? 1 : -1));
     return logs.slice(0, RUNS_LISTED).map(({ name, log }) => {
@@ -486,8 +406,8 @@ function createStartServer({
         hold: (state.running && !state.question && browser?.holdState?.()) || null,
         lines, next: state.lines.length,
         events: lines.map((line, i) => ({ at: state.times[from + i], ...toEvent(line) })),
-        defaults: { model: env.OPENAI_MODEL || '', ...runner.DEFAULTS, ...FORM, ...prefs.get(), ...preset },
-        factory: { ...runner.DEFAULTS, ...FORM },
+        defaults: { model: env.OPENAI_MODEL || '', ...FORM, ...prefs.get(), ...preset },
+        factory: FORM,
         settings: settings(),
         where: { folder: process.cwd(), runsDir, envFile, home: os.homedir(), tint },
         view: shownView(), viewError,
@@ -626,13 +546,9 @@ function createStartServer({
   return { server, token, state, stop };
 }
 
-// A JSON file readable only by this account, written whole to a new file that
-// then takes the old one's place, so a crash mid-write never leaves half a file.
 function writeJson(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
-  fs.renameSync(temp, file);
+  replaceFile(file, `${JSON.stringify(value, null, 2)}\n`);
 }
 
 // Saved jobs: a goal with the options it runs with, under a name the person
@@ -712,20 +628,7 @@ function openStartPage(flags = {}) {
   if (flags.model) process.env.OPENAI_MODEL = flags.model;
   if (flags.baseUrl) process.env.OPENAI_BASE_URL = flags.baseUrl;
   if (flags.api) process.env.OPENAI_API = flags.api;
-  const preset = {};
-  if (flags.signedIn === false) preset.signedIn = false;
-  if (flags.autoApprove) preset.autoApprove = true;
-  if (flags.images) preset.images = true;
-  if (flags.statusIcon === false) preset.statusIcon = false;
-  if (flags.maxTurns) preset.maxTurns = flags.maxTurns;
-  if (flags.minutes) preset.minutes = flags.minutes;
-  const input = flags.executor || {};
-  if (input.pauseOnUserInput === false) preset.pauseOnUserInput = false;
-  if (input.userIdleMs !== undefined) preset.userIdleMs = input.userIdleMs;
-  if (input.frontmostTimeoutMs !== undefined) preset.frontmostTimeoutMs = input.frontmostTimeoutMs;
-  if (input.stepAsideOnUserInput !== undefined) preset.stepAside = input.stepAsideOnUserInput;
-  if (input.stepAsideResumeSeconds !== undefined) preset.stepAsideSeconds = input.stepAsideResumeSeconds;
-
+  const preset = Object.fromEntries(Object.keys(FORM).filter(name => flags[name] !== undefined).map(name => [name, flags[name]]));
   const { server, token, stop } = createStartServer({ preset, runsDir: flags.runsDir ? runner.runsFolder({ BROWSER_AGENT_RUNS_DIR: flags.runsDir }) : undefined });
   server.listen(0, '127.0.0.1', () => {
     const address = `http://127.0.0.1:${server.address().port}/?t=${token}`;

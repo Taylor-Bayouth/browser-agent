@@ -86,7 +86,7 @@ const standing = (result) => result.rows.map(({ row, status }) => `${row} ${stat
   });
 
   await test('a job takes its rows from another: those it has done, under the same numbers', async () => {
-    const { table, go, read } = place('product\nKettle\nLamp\nChair\n');
+    const { root, table, go, read } = place('product\nKettle\nLamp\nChair\n');
     const reader = model(({ product }) => [product === 'Lamp' ? done('no such page', false) : found({ price: `$${product.length}` })]);
     const first = { each: table, goal: 'Read the price of {{product}}', fill: ['price'], readOnly: true };
     assert.deepStrictEqual(standing(await go('prices', { ...first, complete: reader.complete })), ['2 done', '3 not done', '4 done']);
@@ -101,6 +101,12 @@ const standing = (result) => result.rows.map(({ row, status }) => `${row} ${stat
     await go('prices', { complete: model(() => [found({ price: '$4' })]).complete });
     assert.deepStrictEqual(standing(await go('update', { complete: writer.complete })), ['2 done', '3 done', '4 done']);
     assert.deepStrictEqual(writer.seen.at(-1), { product: 'Lamp', price: '$4' });
+
+    // Its table is as good as its name, and so is a copy that someone took rows out of.
+    const some = path.join(root, 'some.csv');
+    fs.writeFileSync(some, read('prices').split('\n').filter(line => !line.startsWith('Kettle')).join('\n').replace('$4,done', '$4,check'));
+    assert.deepStrictEqual(standing(await go('some', { ...second, each: some, complete: writer.complete })), ['2 waiting', '3 done']);
+    assert.deepStrictEqual(writer.seen.at(-1), { product: 'Chair', price: '$5' });
 
     await assert.rejects(go('update', { each: 'update' }), /cannot take its rows from itself/);
     await assert.rejects(go('more', { each: 'nothing', goal: 'g' }), /there is no table and no job named nothing/);
@@ -217,7 +223,7 @@ const standing = (result) => result.rows.map(({ row, status }) => `${row} ${stat
     await assert.rejects(go('other', { each: table, goal: 'Look up {{phone}}', fill: ['Phone'] }), /phone cannot be both given to the run and filled in by it/);
     await assert.rejects(go('other', { goal: 'Call {{phone}}' }), /there is no table/);
     await assert.rejects(go('other', { each: table }), /the job other needs a goal/);
-    assert.ok(!fs.existsSync(file('other', 'job.json')), 'a job that was never right is not remembered');
+    assert.ok(!fs.existsSync(file('other', '')), 'a job that was never right leaves nothing behind');
     fs.writeFileSync(table, 'name,Run Status\nAda,x\n');
     await assert.rejects(go('other', { each: table, goal: 'Call {{name}}' }), /writes a column named run status itself/);
   });
@@ -314,7 +320,7 @@ const standing = (result) => result.rows.map(({ row, status }) => `${row} ${stat
   await test('the command: job flags are checked, and how a job stands is told', async () => {
     const { table, go, runsDir, file } = place('name\nAda\nBob\nCy\n');
     const cli = (...args) => spawnSync(process.execPath, [path.join(__dirname, '..', 'runner', 'cli.js'), ...args], { encoding: 'utf8', env: { ...process.env, OPENAI_MODEL: 'm', OPENAI_API_KEY: 'k', OPENAI_BASE_URL: '' }, cwd: runsDir.replace(/runs$/, '') });
-    for (const [args, why] of [[['--each', 'list.csv', 'goal'], /--each is for a job/], [['--job', 'x', '--out', 'y', 'goal'], /leave out --out/], [['--job', 'x', '--retry', '5-3'], /--retry: "5-3" does not name rows/]]) {
+    for (const [args, why] of [[['--each', 'list.csv', 'goal'], /--each is for a job/], [['--job', 'x', '--out', 'y', 'goal'], /leave out --out/], [['--job', 'x', '--retry', '5-3'], /--retry must name rows by their numbers/]]) {
       const result = cli(...args);
       assert.deepStrictEqual([result.status, why.test(result.stderr)], [2, true], args.join(' '));
     }

@@ -6,11 +6,11 @@
 //
 // Only the lines of the settings that change are touched. Every other line, a
 // comment or a setting this program does not know, stays as it was. The file
-// is written whole to a new file that then takes the old one's place, readable
-// only by this account: it holds the API key.
+// is readable only by this account: it holds the API key.
 
 const fs = require('fs');
 const { parseEnv } = require('util');
+const { replaceFile } = require('./files');
 
 // A value as a line of the file holds it: plain when it can be, in quotes when
 // it has a space, a # or a quote in it.
@@ -63,9 +63,7 @@ function saveSettings(file, changes) {
     const value = given == null ? '' : String(given);
     if ((read[name] ?? '') !== value) throw new Error(`the value for ${name} cannot be kept in the settings file as it was typed`);
   }
-  const temp = `${target}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, next, { mode: 0o600 });
-  fs.renameSync(temp, target);
+  replaceFile(target, next);
 }
 
 module.exports = { saveSettings };

@@ -13,6 +13,8 @@ const readline = require('readline');
 const { Writable } = require('stream');
 const { run, DEFAULTS, modelSettings, runsFolder } = require('./index');
 const job = require('./job');
+const { OPTIONS, TEXT, forRun } = require('./options');
+const { dollars, plural } = require('./words');
 
 const USAGE = `Usage: browser-agent [options] [goal]
 
@@ -109,68 +111,43 @@ function usage(message) {
   process.exit(message ? 2 : 0);
 }
 
+// Every flag: those of the options, and the command's own.
+const FLAGS = {
+  ...OPTIONS,
+  model: { flag: '--model', ...TEXT },
+  baseUrl: { flag: '--base-url', ...TEXT },
+  api: { flag: '--api', read: (value) => ['chat', 'responses'].find(api => api === value), must: 'be chat or responses' },
+  runsDir: { flag: '--runs-dir', ...TEXT },
+  dir: { flag: '--out', ...TEXT },
+  job: { flag: '--job', ...TEXT },
+  open: { flag: '--no-open', sets: false },
+};
+
+// What was given, by those names, and the goal.
 function parseArgs(argv) {
-  // What a job remembers is left undefined when it is not given.
-  const args = { goal: null, model: null, baseUrl: null, api: null, dir: null, runsDir: null, autoApprove: false, statusIcon: true, executor: {} };
+  const args = {};
   const words = [];
-  const value = (i, flag) => {
-    if (argv[i + 1] === undefined || argv[i + 1].startsWith('--')) usage(`${flag} requires a value`);
-    return argv[i + 1];
-  };
-  const positive = (i, flag) => {
-    const n = Number(value(i, flag));
-    if (!(n > 0)) usage(`${flag} must be a number above zero`);
-    return n;
-  };
-  const ms = (i, flag) => {
-    const n = Number(value(i, flag));
-    if (!Number.isFinite(n) || n < 0) usage(`${flag} must be a number of milliseconds, 0 or more`);
-    return n;
-  };
-  const rows = (i, flag) => { try { return job.rowNumbers(value(i, flag)); } catch (err) { return usage(`${flag}: ${err.message}`); } };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     // Everything after a bare "--" is the goal, even words that start with "-".
     if (a === '--') { words.push(...argv.slice(i + 1)); break; }
-    if (a === '--model') args.model = value(i++, a);
-    else if (a === '--base-url') args.baseUrl = value(i++, a);
-    else if (a === '--api') args.api = value(i++, a);
-    else if (a === '--out') args.dir = value(i++, a);
-    else if (a === '--runs-dir') args.runsDir = value(i++, a);
-    else if (a === '--signed-in') args.signedIn = true;   // the default; kept so older commands still work
-    else if (a === '--private') args.signedIn = false;
-    else if (a === '--auto-approve') args.autoApprove = true;
-    else if (a === '--images') args.images = true;
-    else if (a === '--max-turns') args.maxTurns = Math.ceil(positive(i++, a));
-    else if (a === '--minutes') args.minutes = positive(i++, a);
-    else if (a === '--read-only') args.readOnly = true;
-    else if (a === '--fill') args.fill = value(i++, a).split(',').map(name => name.trim()).filter(Boolean);
-    else if (a === '--proof') args.proof = value(i++, a);
-    else if (a === '--each') args.each = value(i++, a);
-    else if (a === '--job') args.job = value(i++, a);
-    else if (a === '--limit') args.limit = Math.ceil(positive(i++, a));
-    else if (a === '--retry') args.retry = rows(i++, a);
-    else if (a === '--done') args.done = rows(i++, a);
-    else if (a === '--no-pause-on-user-input') args.executor.pauseOnUserInput = false;
-    else if (a === '--user-idle-ms') args.executor.userIdleMs = ms(i++, a);
-    else if (a === '--frontmost-timeout-ms') args.executor.frontmostTimeoutMs = ms(i++, a);
-    else if (a === '--step-aside') args.executor.stepAsideOnUserInput = true;   // the default; kept so older commands still work
-    else if (a === '--no-step-aside') args.executor.stepAsideOnUserInput = false;
-    else if (a === '--no-status-icon') args.statusIcon = false;
-    else if (a === '--no-open') args.open = false;
-    else if (a === '--step-aside-seconds') {
-      const n = Number(value(i++, a));
-      if (!Number.isFinite(n) || n < 0) usage(`${a} must be a number of seconds, 0 or more`);
-      args.executor.stepAsideOnUserInput = true;
-      args.executor.stepAsideResumeSeconds = n;
+    if (a === '--help' || a === '-h') usage();
+    const [name, option] = Object.entries(FLAGS).find(([, { flag, undo }]) => a === flag || a === undo) || [];
+    if (!option && a.startsWith('-')) usage(`unknown option: ${a}`);
+    if (!option) words.push(a);
+    else if (option.sets !== undefined) args[name] = a === option.flag ? option.sets : !option.sets;
+    else {
+      const value = argv[++i];
+      if (value === undefined || value.startsWith('--')) usage(`${a} requires a value`);
+      args[name] = option.read(value);
+      if (args[name] === undefined) usage(`${a} must ${option.must}`);
     }
-    else if (a === '--help' || a === '-h') usage();
-    else if (a.startsWith('-')) usage(`unknown option: ${a}`);
-    else words.push(a);
   }
   if (words.length) args.goal = words.join(' ');
+  if (args.stepAsideSeconds !== undefined) args.stepAside ??= true;   // how long it steps aside for says that it does
   if (args.job && args.dir) usage('a job has a folder of its own, named by --job: leave out --out');
-  for (const name of ['each', 'limit', 'retry', 'done']) if (args[name] !== undefined && !args.job) usage(`--${name} is for a job: give it a name with --job`);
+  const misplaced = Object.keys(args).find(name => FLAGS[name]?.job && !args.job);
+  if (misplaced) usage(`${FLAGS[misplaced].flag} is for a job: give it a name with --job`);
   return args;
 }
 
@@ -210,7 +187,6 @@ async function main() {
   try { process.loadEnvFile(); } catch { /* none */ }
 
   const args = parseArgs(process.argv.slice(2));
-  if (args.api && args.api !== 'chat' && args.api !== 'responses') usage('--api must be chat or responses');
   // No goal: the start page, which has a box for it and for everything else.
   // (A job has its goal from the first time.)
   if (!args.goal && !args.job) { require('./ui').openStartPage(args); return; }
@@ -245,12 +221,11 @@ async function main() {
 
   console.error(`model: ${model}${baseURL ? ` at ${baseURL}` : ''}${api === 'responses' ? ' (Responses API)' : ''}`);
   const options = {
-    ...args,
+    ...forRun(args),
     model, apiKey, baseURL, api, ...modelSettings(),
-    dir: args.dir || undefined,
-    goal: args.goal ?? undefined,
+    dir: args.dir,
+    goal: args.goal,
     runsDir: runsFolder(args.runsDir ? { BROWSER_AGENT_RUNS_DIR: args.runsDir } : process.env),
-    executor: Object.keys(args.executor).length ? args.executor : undefined,
     signal: stopper.signal,
     ask: attended ? (question) => ask(`\nThe model asks: ${question}\n> `) : undefined,
   };
@@ -269,8 +244,8 @@ async function main() {
   console.error(`\nfolder: ${result.dir}${result.files.length ? `\nfiles (${result.files.length}): ${named}` : ''}`);
   // The cached share and the cost are shown when the model's server reported them.
   const cached = result.tokens.cached ? ` (${result.tokens.cached} cached)` : '';
-  const cost = result.cost != null ? ` · $${result.cost.toFixed(4)}` : '';
-  console.error(`${result.turns} turns · ${result.tokens.in} tokens in${cached} / ${result.tokens.out} out${cost}`);
+  const cost = result.cost != null ? ` · ${dollars(result.cost)}` : '';
+  console.error(`${plural(result.turns, 'turn')} · ${result.tokens.in} tokens in${cached} / ${result.tokens.out} out${cost}`);
   process.exit(result.status === 'stopped' && stopper.signal.aborted ? 130 : result.success ? 0 : 1);
 }
 
@@ -280,7 +255,7 @@ function reportJob({ rows, ended, table, cost }, stopped) {
   const numbers = (status) => rows.filter(row => row.status === status).map(row => row.row);
   const words = { done: 'done', check: 'to check', 'not done': 'not done', skipped: 'skipped', waiting: 'waiting for the job before', '': 'left' };
   if (ended) console.error(`\n${ended}`);
-  console.error(`\n${Object.entries(words).map(([status, said]) => [numbers(status).length, said]).filter(([n]) => n).map(([n, said]) => `${n} ${said}`).join(', ') || 'the table has no rows'}${cost !== null ? ` · $${cost.toFixed(4)}` : ''}`);
+  console.error(`\n${Object.entries(words).map(([status, said]) => [numbers(status).length, said]).filter(([n]) => n).map(([n, said]) => `${n} ${said}`).join(', ') || 'the table has no rows'}${cost !== null ? ` · ${dollars(cost)}` : ''}`);
   const check = numbers('check');
   if (check.length) {
     console.error(`To check: ${job.rowRanges(check)}. These began to change something and may have been done; the table says what is known. ` +
