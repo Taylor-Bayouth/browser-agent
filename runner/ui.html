@@ -297,6 +297,7 @@
   .row .input:not(.num) { flex: 1; }
   .ask-card .input { height: 42px; font-size: 15px; }
   .ask-card .btn { height: 42px; }
+  .ask-card .hint { margin-top: 12px; }
   .tell { margin-top: 14px; display: flex; gap: 8px; align-items: center; padding: 7px 7px 7px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
   .tell:focus-within { border-color: var(--line-2); }
   .tell svg.i { color: var(--ink-3); }
@@ -543,6 +544,7 @@
   <section class="card ask-card" id="askBox" hidden>
     <div class="asks"><span id="askFace"></span><div><p class="label-caps">The model asks</p><p class="q" id="question"></p></div></div>
     <div class="row"><input class="input" id="answer" aria-label="Your answer" placeholder="Your answer" autocomplete="off"><button type="button" class="btn primary" id="send">Answer</button></div>
+    <p class="hint">Something to do in its browser first, such as signing in? <button type="button" class="link" id="askFront">Show me its browser</button>, then answer here.</p>
   </section>
 
   <div id="tellBox" hidden>
@@ -1767,7 +1769,7 @@
 
   $('stop').addEventListener('click', () => call('POST', '/stop').then(soon));
   $('liveFolder').addEventListener('click', () => reveal({ folder: S.folder }));
-  $('front').addEventListener('click', () => call('POST', '/front').then(soon, sorry));
+  for (const id of ['front', 'askFront']) $(id).addEventListener('click', () => call('POST', '/front').then(soon, sorry));
   const answerIt = () => call('POST', '/answer', { text: $('answer').value }).then(soon);
   $('send').addEventListener('click', answerIt);
   $('answer').addEventListener('keydown', (e) => { if (e.key === 'Enter') answerIt(); });

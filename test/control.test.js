@@ -1102,6 +1102,40 @@ async function osGateSuite() {
     assert.deepStrictEqual(events, ['hide', 'restore'], 'a stopped watcher checks nothing');
   });
 
+  await test('step aside: while the browser is the person\'s, nothing they do puts it away, and no quiet brings it back', async () => {
+    let quiet = 100;
+    const { aside, events } = stepAsideWith(() => quiet);
+    await aside.pause();
+    await aside.poll();
+    assert.deepStrictEqual([aside.away, events], [false, []]);
+    aside.resume();
+    await aside.poll();
+    assert.deepStrictEqual([aside.away, events], [true, ['hide']], 'and after that it steps aside as before');
+    // Put away already when it becomes theirs: it stays there, until it is asked for.
+    await aside.pause();
+    quiet = 60000;
+    await aside.poll();
+    assert.deepStrictEqual([aside.away, events], [true, ['hide']]);
+    const waiting = aside.whileAway();
+    await aside.comeBack();
+    assert.deepStrictEqual([aside.away, await waiting, events], [false, true, ['hide', 'restore']]);
+    await aside.comeBack();
+    assert.strictEqual(events.length, 2, 'it is there already');
+  });
+
+  await test('step aside: a look under way when the browser becomes the person\'s moves nothing any more', async () => {
+    let tell;
+    const { aside, events } = stepAsideWith(() => 0, { idle: () => new Promise(resolve => { tell = resolve; }) });
+    aside.poll();
+    let over = false;
+    const paused = aside.pause().then(() => { over = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.strictEqual(over, false, 'it is waited for');
+    tell({ userIdleMs: 50 });
+    await paused;
+    assert.deepStrictEqual([aside.away, events], [false, []]);
+  });
+
   await test('step aside: the input gate waits while the browser is away, and sees the input itself', async () => {
     let quiet = 100;
     const { aside, events } = stepAsideWith(() => quiet);
@@ -4213,6 +4247,40 @@ async function browserSuite() {
     assert.strictEqual(clicked, true);
     assert.deepStrictEqual(windows, ['minimized', 'restored']);
     assert.ok(driver.probes.some(op => op.op === 'raise') || driver.ops.some(op => op.op === 'raise'), 'the browser was brought back to the front');
+    await browser.close();
+  });
+
+  await test('step aside: from stepBack to the next call the browser is the person\'s, and toFront brings it back when it was away', async () => {
+    let quiet = 60000;
+    nextDriver({ idle: () => ({ userIdleMs: quiet, doubleClickMs: 500 }) });
+    const { browser, session, driver } = await openTestBrowser([makeBrief], { pageInResults: false, config: { executor: { stepAsideOnUserInput: true, stepAsideResumeSeconds: 0.3 } } });
+    const windows = [];
+    session.minimizeWindow = async () => { windows.push('minimized'); return true; };
+    session.restoreWindow = async () => { windows.push('restored'); return true; };
+    const raised = () => [...driver.probes, ...driver.ops].filter(op => op.op === 'raise').length;
+    const aside = browser._exec.backend.stepAside;
+    await browser.observe();
+    await browser.stepBack();
+    quiet = 50;   // the person signs in
+    await new Promise(r => setTimeout(r, 600));
+    assert.deepStrictEqual([aside.away, windows, browser.holdState()], [false, [], null]);
+    // The next call has the browser again: it waits for the person, who is still at it.
+    const call = browser.call(toolCall('click', { ref: '@e1' }));
+    await new Promise(r => setTimeout(r, 400));
+    assert.deepStrictEqual([aside.away, windows], [true, ['minimized']]);
+    quiet = 1000;
+    assert.strictEqual((await call).ok, true);
+    assert.deepStrictEqual(windows, ['minimized', 'restored']);
+    // It asks while it is put away: the window stays there, and comes when it is asked for.
+    quiet = 50;
+    await aside.poll();
+    await browser.stepBack();
+    quiet = 60000;
+    await new Promise(r => setTimeout(r, 600));
+    assert.deepStrictEqual([aside.away, windows], [true, ['minimized', 'restored', 'minimized']]);
+    const before = raised();
+    await browser.toFront();
+    assert.deepStrictEqual([aside.away, windows.at(-1), raised()], [false, 'restored', before + 1]);
     await browser.close();
   });
 

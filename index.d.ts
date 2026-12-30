@@ -687,15 +687,17 @@ export declare class Browser {
   call(toolCall: ResponsesToolCall): Promise<ToolResult<ResponsesToolAnswer>>;
   call(toolCall: ChatToolCall): Promise<ToolResult<ChatToolAnswer>>;
   /**
-   * Bring the browser's window back to the front, for a host that sent the
-   * person to another app. Resolves to false when it could not be done; input
+   * Bring the browser's window back to the front, also when it was put away, for
+   * a host that sent the person to another app. Resolves to false when it could not be done; input
    * then waits for the browser to be in front, as it always does.
    */
   toFront(): Promise<boolean>;
   /**
    * Give the front back to the app the browser took it from when the controller
    * was set up (usually the terminal the host runs in), if the browser is still
-   * in front. Resolves to whether it was given back.
+   * in front. Resolves to whether it was given back. Until the next call the
+   * browser is the person's: they can sign in there, and it is not put away
+   * when they touch the mouse.
    */
   stepBack(): Promise<boolean>;
   /**
