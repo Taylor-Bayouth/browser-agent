@@ -14,7 +14,7 @@ const { Writable } = require('stream');
 const { run, DEFAULTS, modelSettings, runsFolder } = require('./index');
 const job = require('./job');
 const { OPTIONS, TEXT, forRun } = require('./options');
-const { dollars, localTime, plural } = require('./words');
+const { countDown, dollars, localTime, plural } = require('./words');
 
 const USAGE = `Usage: browser-agent [options] [goal]
 
@@ -249,7 +249,7 @@ async function main() {
     process.exit(code);
   };
   if (args.job) {
-    const { rows, ended } = await job.watchJob(args.job, { ...options, run: start, onPass: reportJob });
+    const { rows, ended } = await job.watchJob(args.job, { ...options, run: start, onPass: reportJob, onWait: waitingLine(process.stderr) });
     return leave(stopper.signal.aborted ? 130 : ended || rows.some(row => row.status === 'check' || row.status === 'not done') ? 1 : 0);
   }
   const result = await start(args.goal, options);
@@ -259,6 +259,7 @@ async function main() {
   console.error(`\n${result.status}${result.status === 'done' ? (result.success ? ', goal met' : ', goal not met') : ''}:`);
   if (result.filled) console.error(result.summary);
   console.log(result.filled ? JSON.stringify(result.filled, null, 2) : result.summary);
+  if (result.success && result.proof === '') console.error('\nNothing on the page confirmed it: have a look yourself.');
   if (result.finishLine) console.error(`\nfinish line: ${result.finishLine}`);
   if (result.finishLines?.length > 1) console.error(`it was first: ${result.finishLines[0].line}\nchanged because: ${result.finishLines.at(-1).why || 'no reason was given'}`);
   // A folder of hundreds is counted, not spelled out.
@@ -274,17 +275,25 @@ async function main() {
 // How a job stands, and when it goes on. Its table goes to standard output: its
 // path, for the next command.
 function reportJob(result) {
-  const { rows, changes, ended, table, cost, next } = result;
+  const { rows, ran, proof, changes, ended, table, cost, next } = result;
   if (ended) console.error(`\n${ended}`);
-  console.error(`\n${job.tally(result)}${changes.length ? ` · ${plural(changes.length, 'change')}, in changes.csv` : ''}${cost !== null ? ` · ${dollars(cost)}` : ''}`);
+  console.error(`\n${job.tally(result)}${next && !ran.length ? ' · nothing to do yet' : ''}${changes.length ? ` · ${plural(changes.length, 'change')}, in changes.csv` : ''}${cost !== null ? ` · ${dollars(cost)}` : ''}`);
   const check = rows.filter(row => row.status === 'check').map(row => row.row);
   if (check.length) {
     console.error(`To check: ${job.rowRanges(check)}. These began to change something and may have been done; the table says what is known. ` +
       'Then --retry runs a row again, and --done counts it as done.');
   }
+  if (proof && ran.length) {
+    const { words, rows: n, others } = proof;
+    console.error(`${words ? `The page said "${words}"` : 'Nothing on the page confirmed it'} for ${plural(n, 'row')}${others.length ? `, and something else for row ${job.rowRanges(others.map(({ row }) => row))}: the table has it` : ''}.`);
+  }
   if (next) console.error(`Next at ${localTime(next)}. Ctrl-C ends it.`);
   console.log(table);
 }
+
+// While a job on the clock waits, the last line of a terminal says how long still. It
+// makes way for whatever is said next.
+const waitingLine = (out) => (out.isTTY ? (left) => out.write(`\r\x1b[K${left > 0 ? `Next pass in ${countDown(left)}` : ''}`) : undefined);
 
 main().catch(err => {
   console.error(`failed: ${err?.message || err}`);

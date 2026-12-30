@@ -322,7 +322,7 @@ runs share a table:
 browser-agent --job prices --each products.csv --read-only --fill "price, in stock" \
   "Find {{product}} on shop.example and read its price and whether it is in stock"
 
-browser-agent --job update --each prices --proof "Product saved" \
+browser-agent --job update --each prices \
   "In the admin at admin.example, set the price of {{product}} to {{price}}"
 ```
 
@@ -343,9 +343,13 @@ done twice:
   again**, also when the program was cut off in the middle. It says `check`.
   Look at it, then `--retry 14,27-30` runs it again, or `--done 14` counts it as
   done. A row that failed before it changed anything is tried again by itself.
-- **`--proof`** counts a row as done only when its text came up on a page after
-  the model did something. Choose one that shows at no other time. Without it,
-  done is the model's word.
+- **A row has to show that it worked.** When its run ends, the model quotes the
+  words on the page that say so ("Product saved"), and the runner checks that they
+  came up after the model did something, and were not there before. They are in the
+  table, under `run proof`, and rows that were told something else than most are
+  pointed out. What the words mean is yours to judge: read them after the first few
+  rows. If you know them beforehand, `--proof "Product saved"` counts a row as done
+  only with those.
 - **The model still asks** before it sends, buys or cannot undo something, for
   every row. Answer `yes to all` once the first ones look right, or start with
   `--auto-approve`.
@@ -376,7 +380,9 @@ browser-agent --job prices --every 6h
 every `30m`, `6h` or `1d`, and tells you what it found to be different, in a
 notification and in `changes.csv` in the job's folder (which column, what it was,
 what it is now, and when). A price that is only written another way (`$39.00` for
-`$39`) is no change, and a page that could not be read keeps its last text.
+`$39`) is no change, and a page that could not be read keeps its last text. A job
+that writes nothing down (no `--fill`) has nothing to compare, so it tells you each
+time what came of it. While it waits, the terminal counts down to the next time.
 Started again, it goes on where it was.
 
 The clock never repeats a job that changes things on a site. On one like `update`
@@ -424,7 +430,7 @@ was asleep does what was due when it wakes.
 | | `--max-turns <n>`, `--minutes <n>` | Defaults to 1000 turns and 120 minutes of working time. At the time limit the runner cancels a pending model request and stops starting tool calls. A tool call already underway can finish. Time spent waiting for your answer is excluded. |
 | | `--read-only` | The model is told to look things up and change nothing on any site. It is not a lock. On the start page: Only read. |
 | | `--fill <names>` | What to hand back, with commas between. Printed as JSON; for a job, columns of its table. |
-| | `--proof <text>` | Count the goal as met only if this text came up on a page after the model did something. |
+| | `--proof <text>` | When you know the words that show that it worked: count the goal as met only if they came up on a page after the model did something. Without it the model quotes what the page said, and the runner checks that it saw that come up. |
 | | `--job <name>`, `--each <table>` | Do the goal for [every row of a table](#one-goal-for-every-row-of-a-table). For a job, `--max-turns` and `--minutes` are for one row, and default to 100 and 15. |
 | | `--every <time>`, `--again` | For a job: keep at it [on a clock](#the-same-job-on-a-clock) (`30m`, `6h`, `1d`; `0` takes it off); do all of it once more, now. |
 | | `--limit <n>`, `--retry <rows>`, `--done <rows>` | For a job: run at most this many rows now (`0` sets it up and runs none); run these rows again (`14,27-30`) and no others; count these rows as done and run nothing. |
@@ -457,7 +463,7 @@ What the runner adds to the browser's own tools is small on purpose:
   `list_files` run. The line is
   written in the log and shown with the result, next to the number of files in
   the folder, so you can hold one against the other. The runner itself does not
-  check it, unless you give it a `--proof`. The model can change the line, but only with a reason, and every
+  check it: what it checks is the proof (see `done`). The model can change the line, but only with a reason, and every
   version is kept: the result, the start page and the log show the first one
   next to the one it ended with.
 - **Four file tools** (`write_file`, `append_file`, `read_file`, `list_files`) that work only
@@ -511,7 +517,10 @@ What the runner adds to the browser's own tools is small on purpose:
   conversation. They run in order; if one fails, or a field does not end up
   holding what was typed, the rest are not carried out. A step that sends, posts
   or buys is to go in a reply of its own.
-- **`done`**, which ends the run with a summary and whether the goal was met.
+- **`done`**, which ends the run with a summary and whether the goal was met. After
+  a run that did something on a site, the model also quotes the words on the page
+  that show that it worked. The runner checks that it saw them come up, and you are
+  shown them, or told that nothing on the page confirmed it.
   On success, a signed-in run closes tabs traced to its clicks or keystrokes.
   The model can keep them open for you with `leave_open`.
 

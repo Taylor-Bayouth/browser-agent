@@ -35,7 +35,8 @@ export interface JobOptions extends Omit<RunOptions, 'dir' | 'values' | 'notes' 
   minutes?: number;
   /**
    * The clock: '30m', '6h', '1d', or '0' for none. A job that only reads, or that has no table, is done all over
-   * each time; any other looks for rows that are new, or for which the job before has found something else.
+   * each time; any other looks for rows that are new, or for which the job before has found something else. A person is
+   * told of what `fill` finds to be different, or without it of what came of each time.
    */
   every?: string;
   /** Begin a new pass now: every row is due again, but those to check. */
@@ -52,6 +53,9 @@ export interface JobOptions extends Omit<RunOptions, 'dir' | 'values' | 'notes' 
   run?: (goal: string, options: RunOptions, row: { label: string; at: number; of: number }) => Promise<RunResult>;
 }
 
+/** The words that came up for most of the rows that were done ('' for nothing), for how many, and the rows for which it was something else. */
+export interface JobProof { words: string; rows: number; others: JobRow[] }
+
 export interface JobResult {
   /** The job's folder, and the table in it, as absolute paths. */
   dir: string;
@@ -59,6 +63,10 @@ export interface JobResult {
   settings: JobSettings;
   /** Every row of the table. */
   rows: JobRow[];
+  /** The numbers of the rows that were run in this call. */
+  ran: number[];
+  /** What the pages said when rows were done, or null when none said anything. */
+  proof: JobProof | null;
   /** What was filled in differently than the last time, in this call. `changes.csv` in the job's folder has all there ever were. */
   changes: Array<{ row: number; column: string; was: string; now: string }>;
   /** Why it stopped before it was through, or null. */
@@ -73,9 +81,10 @@ export interface JobResult {
 export function runJob(name: string, options?: JobOptions): Promise<JobResult>;
 /**
  * Keep at a job on its clock: run it, wait until it is due again, and so on, until it is stopped (`signal`). Without a
- * clock it is run once. `onPass` is given the result of each time; the last one is returned.
+ * clock it is run once. `onPass` is given the result of each time; the last one is returned. While it waits, `onWait`
+ * hears every second how many milliseconds are left, and then 0.
  */
-export function watchJob(name: string, options?: JobOptions & { onPass?: (result: JobResult) => void }): Promise<JobResult>;
+export function watchJob(name: string, options?: JobOptions & { onPass?: (result: JobResult) => void; onWait?: (left: number) => void }): Promise<JobResult>;
 /**
  * Run a job whose time has come, by what it has kept: `last` is what came of it the last time. Throws nothing: when it
  * cannot start, `ended` says why, and `next` is when to try again.
@@ -85,6 +94,7 @@ export function runDue(name: string, options: JobOptions, last: JobResult): Prom
 export function readJob(dir: string): {
   settings: Partial<JobSettings>;
   rows: JobRow[];
+  proof: JobProof | null;
   due: number;
   /** All there ever were, oldest first. */
   changes: Array<{ label: string; column: string; was: string; now: string; when: string }>;

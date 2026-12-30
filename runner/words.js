@@ -22,10 +22,17 @@ const sameText = (a, b) => plain(a) === plain(b);
 const two = (n) => String(n).padStart(2, '0');
 const localTime = (date, colon = ':') => `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}${colon}${two(date.getMinutes())}`;
 
+// How long is left, as a clock shows it: 1:24, 5:59:59.
+function countDown(ms) {
+  const s = Math.ceil(ms / 1000);
+  const [hours, minutes] = [Math.floor(s / 3600), Math.floor(s / 60) % 60];
+  return `${hours ? `${hours}:${two(minutes)}` : minutes}:${two(s % 60)}`;
+}
+
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 // A cost as the model's server reported it, in dollars. One reply is often a
 // fraction of a cent, so four places are kept.
 const dollars = (amount) => `$${amount.toFixed(4)}`;
 
-module.exports = { clean, oneLine, squash, sameText, localTime, plural, dollars };
+module.exports = { clean, oneLine, squash, sameText, localTime, countDown, plural, dollars };

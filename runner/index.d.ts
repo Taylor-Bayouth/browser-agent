@@ -43,7 +43,7 @@ export interface RunOptions {
   values?: Record<string, string>;
   /** What the run hands back: done has to give a text for each name, and the result has them in `filled`. */
   fill?: string[];
-  /** A text that a page shows only once the goal is met, such as "Message sent" (it may hold {{name}}). The run counts as a success only if the runner saw it come up after the run did something. */
+  /** A text that a page shows only once the goal is met, such as "Message sent" (it may hold {{name}}). The run counts as a success only if the runner saw it come up after the run did something. Without it the model quotes the words that show it, and the runner checks that it saw those. */
   proof?: string;
   /** How long done waits for the proof to come up, in seconds. Default 5. */
   proofSeconds?: number;
@@ -106,8 +106,8 @@ export interface RunResult {
   cost: number | null;
   /** What `fill` asked for, by name; null when nothing was asked for or the model never got to done. */
   filled: Record<string, string> | null;
-  /** Whether the proof was seen; null when none was asked for. */
-  proven: boolean | null;
+  /** The words that came up on a page and show that it worked, as the runner saw them: '' when the run did something and none did, null when there was nothing to show. */
+  proof: string | null;
   /** The user stopped it, in the menu bar or through `signal`: a host with more runs to do does not go on to the next. */
   stopChosen: boolean;
   /** The model left a page open for the user to finish something on. */
@@ -134,6 +134,8 @@ export interface EarlierRun {
   finishLine: string | null;
   /** What it handed back (`fill`), or null. */
   filled: Record<string, string> | null;
+  /** The words on a page that show that it worked: '' when none did, null when there was nothing to show. */
+  proof: string | null;
   turns: number | null;
   tokens: { in: number; out: number } | null;
   cost: number | null;

@@ -108,7 +108,7 @@ async function pageWith(complete) {
     const second = { each: 'prices', goal: 'Set {{product}} to {{price}}' };
     assert.deepStrictEqual(standing(await go('update', { ...second, complete: writer.complete })), ['2 done', '3 waiting', '4 done']);
     assert.deepStrictEqual(writer.seen, [{ product: 'Kettle', price: '$6' }, { product: 'Chair', price: '$5' }]);
-    assert.ok(read('update').startsWith('product,price,run status,run summary,run folder\n'), "the first job's own columns are not handed on");
+    assert.ok(read('update').startsWith('product,price,run status,run proof,run summary,run folder\n'), "the first job's own columns are not handed on");
 
     // Row 3 is found on the next try, and is the only one the second job then has left.
     await go('prices', { complete: model(() => [found({ price: '$4' })]).complete });
@@ -148,7 +148,7 @@ async function pageWith(complete) {
     const { table, go, read } = place('name\nAda\nBob\nCy\n');
     await go('mail', { each: table, goal: 'Write to {{name}}', limit: 1, complete: model(() => [click(), done('it hung', false)]).complete });
     assert.deepStrictEqual(standing(await go('mail', { done: [2, 3] })), ['2 done', '3 done', '4']);
-    assert.match(read('mail'), /^Ada,done,found done by the user,runs\/.* row 2\nBob,done,found done by the user,\nCy,,,\n$/m);
+    assert.match(read('mail'), /^Ada,done,,found done by the user,runs\/.* row 2\nBob,done,,found done by the user,\nCy,,,,\n$/m);
   });
 
   await test('a program that is cut off leaves no row to be done twice', async () => {
@@ -576,9 +576,10 @@ async function pageWith(complete) {
   });
 
   await test('without a table, the goal is done once', async () => {
-    const { go } = place();
+    const { go, told: once } = place();
     const { complete, seen } = model(() => [click(), done('posted')]);
     const result = await go('standup', { goal: 'Post the standup note', complete });
+    assert.deepStrictEqual(once, [], 'whoever starts it is there to see it');
     assert.deepStrictEqual(result.rows.map(row => [row.status, row.summary]), [['done', 'posted']]);
     await go('standup', { complete });
     assert.strictEqual(seen.length, 1);
@@ -589,7 +590,42 @@ async function pageWith(complete) {
     const stopper = new AbortController();
     const daily = model((_, n) => (n === 2 ? [ends[1]] : [click(), ends[n - 1]]));
     await watch('daily', { goal: 'Check in', every: '0.001m', signal: stopper.signal, complete: daily.complete, onPass: (result) => { looks.push(result.rows[0].status); if (looks.length === 5) stopper.abort(); } });
-    assert.deepStrictEqual([looks, daily.seen.length, told], [['done', 'not done', 'check', 'check', 'check'], 3, ['daily: check: it hung']]);
+    assert.deepStrictEqual([looks, daily.seen.length, told], [['done', 'not done', 'check', 'check', 'check'], 3, ['daily: checked in', 'daily: not done: no button', 'daily: check: it hung']],
+      'with nothing written down it says each time what came of it');
+  });
+
+  await test('a watch says how long it still waits, and with a table and nothing written down how each time went', async () => {
+    const { table, watch, told } = place('name\nAda\nBob\n');
+    const stopper = new AbortController();
+    const waits = [];
+    const reader = model((_, n) => [n === 4 ? done('no such page', false) : done('looked')]);
+    await watch('look', {
+      each: table, goal: 'Look at {{name}}', readOnly: true, every: '0.02m', signal: stopper.signal, complete: reader.complete,
+      onPass: () => { if (told.length === 2) stopper.abort(); }, onWait: (left) => waits.push(left),
+    });
+    assert.deepStrictEqual(told, ['look: 2 done', 'look: 1 done, 1 not done']);
+    assert.ok(waits[0] > 1000 && waits[0] <= 1200 && waits[1] <= 1000, `it looks once a second: ${waits}`);
+    assert.strictEqual(waits.at(-1), 0, 'and says when the wait is over');
+    const { countDown } = require('../runner/words');
+    assert.deepStrictEqual([84000, 59000, 1, 21599000, 90000000].map(countDown), ['1:24', '0:59', '0:01', '5:59:59', '25:00:00']);
+  });
+
+  await test('what the page said when a row was done is in the table, and rows that were told something else stand out', async () => {
+    const { table, go, read, runsDir } = place('name\nAda\nBob\nCy\nDi\nEve\n');
+    const says = { Ada: 'Order 1001 placed for Ada', Bob: 'Order 1002 placed for Bob', Cy: 'Out of stock', Di: '' };
+    // Each row begins on a page that says nothing.
+    const browser = siteBrowser(Object.values(says).flatMap(words => [{ shows: '' }, { shows: `[@t1] "${words}"` }]));
+    const { complete } = model(({ name }) => (name === 'Eve' ? [done('no such person', false)] : [call('navigate', { memo: 'm', url: '/' }), click(), call('done', { success: true, summary: 'ordered', proof: says[name] })]));
+    const { rows, ran, proof } = await go('orders', { each: table, goal: 'Order one for {{name}}', browser, complete });
+    assert.deepStrictEqual([ran, rows.map(row => row.proof)], [[2, 3, 4, 5, 6], [...Object.values(says), null]]);
+    const shown = ({ words, rows: n, others }) => [words, n, others.map(row => row.label)];
+    assert.deepStrictEqual(shown(proof), ['Order 1001 placed for Ada', 2, ['row 4 (Cy)', 'row 5 (Di)']], 'numbers, and what the row is about, make no difference');
+    assert.deepStrictEqual(shown(readJob(path.join(runsDir, 'orders')).proof), shown(proof));
+    assert.match(read('orders'), /^name,run status,run proof,run summary,run folder\nAda,done,Order 1001 placed for Ada,ordered,runs\//);
+    // The next job takes the table without the column, and one that only reads has none of its own.
+    await go('look', { each: 'orders', goal: 'Look at {{name}}', readOnly: true, limit: 0 });
+    assert.ok(read('look').startsWith('name,run status,run summary,run folder\n'));
+    assert.strictEqual(readJob(path.join(runsDir, 'look')).proof, null);
   });
 
   await test('on the start page a goal with a table is a job: it shows each row as it goes, and then how the job stands', async () => {
@@ -714,7 +750,7 @@ async function pageWith(complete) {
       assert.deepStrictEqual([first.jobs[0].stands, first.jobs[0].filled, first.result.filled, first.result.summary, first.options.row], ['done', { price: '20' }, { price: '20' }, 'found it', null], 'without a table it is one run, shown as any other');
       assert.ok(Date.parse(first.jobs[0].next) > 0);
       price = 18;
-      const second = await passes(2);
+      const second = await state(now => !now.running && now.jobs[0].changes.length);
       assert.deepStrictEqual(second.jobs[0].changes.map(({ label, column, was, now }) => [label, column, was, now]), [['kettle', 'price', '20', '18']]);
       assert.deepStrictEqual([told, second.jobs[0].tables], [['kettle: price was 20 and is 18'], ['changes.csv', 'table.csv']]);
       assert.strictEqual(second.jobs[0].last, second.result.folder);
@@ -728,7 +764,8 @@ async function pageWith(complete) {
       const ran = seen.length;
       await new Promise(resolve => setTimeout(resolve, 900));
       const { jobs } = await state();
-      assert.deepStrictEqual([seen.length, jobs.map(({ name, next }) => [name, next]), told.length], [ran, [['kettle', null]], 1]);
+      assert.deepStrictEqual([seen.length, jobs.map(({ name, next }) => [name, next]), told.length], [ran, [['kettle', null]], told.filter(line => line === 'mug: found it').length + 1], 'with nothing written down it says each time what came of it');
+      assert.ok(told.length > 1);
       // A run for once leaves the clock as it was: here, off.
       await api('POST', '/run', { folder: 'kettle', again: true });
       assert.deepStrictEqual([(await state()).jobs[0].next, seen.length], [null, ran + 1]);
@@ -844,8 +881,16 @@ async function pageWith(complete) {
     const child = require('child_process').spawn(process.execPath, [path.join(__dirname, '..', 'runner', 'cli.js'), '--job', 'mail', '--every', '2h', '--runs-dir', runsDir], { env: { ...process.env, OPENAI_MODEL: 'm', OPENAI_API_KEY: 'k' } });
     let words = '';
     for await (const chunk of child.stderr) { words += chunk; if (words.includes('Ctrl-C ends it')) child.kill('SIGINT'); }
-    assert.match(words, /3 done\nNext at \d{4}-\d\d-\d\d \d\d:\d\d\. Ctrl-C ends it\./);
+    assert.match(words, /\n3 done · nothing to do yet\nNext at \d{4}-\d\d-\d\d \d\d:\d\d\. Ctrl-C ends it\./);
+    assert.ok(!words.includes('Next pass in'), 'a file or a pipe gets no countdown');
     assert.strictEqual(child.exitCode ?? await new Promise(resolve => child.on('exit', resolve)), 130);
+    // In a terminal the last line counts down, and makes way for what is said next.
+    const cliFile = path.join(__dirname, '..', 'runner', 'cli.js');
+    const terminal = require('child_process').spawn(process.execPath, ['-e', `process.stderr.isTTY = true; process.argv.splice(1, 0, 'cli'); require(${JSON.stringify(cliFile)})`, '--', '--job', 'mail', '--every', '2h', '--runs-dir', runsDir], { env: { ...process.env, OPENAI_MODEL: 'm', OPENAI_API_KEY: 'k' } });
+    let screen = '';
+    for await (const chunk of terminal.stderr) { screen += chunk; if (/in 1:59:5[0-8]/.test(screen)) terminal.kill('SIGINT'); }
+    assert.match(screen, /\r\x1b\[KNext pass in 1:59:59|\r\x1b\[KNext pass in 2:00:00/);
+    assert.ok(screen.endsWith('\nstopping…\n\r\x1b[K'), JSON.stringify(screen.slice(-60)));
   });
 
   finished();

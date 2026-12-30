@@ -42,7 +42,7 @@ const { StatusIcon, iconStatus } = require('../lib/status-icon');
 const { isNote } = require('../lib/faces');
 const { clean, oneLine, squash, plural, dollars } = require('./words');
 const { SHORTENED_MARK, runsFolder, isJob, newRunDir, filesIn, folderCount, fileTools, readNotes, addNote } = require('./files');
-const { openLog, readBack, readRun, FINISH, CHANGED, TOLD, FILLED } = require('./log');
+const { openLog, readBack, readRun, FINISH, CHANGED, TOLD, FILLED, SAID } = require('./log');
 const { SYSTEM, toolsFor, keysFor, openingText, ruleOf } = require('./prompt');
 const { createConversation } = require('./conversation');
 const { createStandIns } = require('./standins');
@@ -75,6 +75,8 @@ const canChange = (name) => ACTIONS[name]?.changesPage !== false && ACTIONS[name
 // stands in a field is left out, since the run may have typed that itself.
 const FIELD_VALUE = / = "(?:\\"|[^"\n])*"/g;
 const seenOn = (page) => squash([page.title, page.dialog?.message, (page.listing ?? page.text ?? '').replace(FIELD_VALUE, '')].join('\n'));
+// Words the model has copied from a line of the listing, without the line's ref and quotes.
+const quoted = (words) => oneLine(words).replace(/^\[@\w+\]\s*/, '').replace(/^"(.*)"$/, '$1');
 
 // Where the run has been, for the status. An address counts each time the run
 // arrives at it, however long it stays. A spot on a page (its scroll position)
@@ -166,7 +168,9 @@ function createTrail() {
 //   proof      a text that a page shows only once the goal is met, such as
 //              "Message sent" (it may hold {{name}}). The run counts as a success
 //              only if the runner saw it come up after the run did something.
-//              done waits up to proofSeconds for it (default 5)
+//              Without it the model quotes the words that show it, and the runner
+//              checks that it saw those. done waits up to proofSeconds for either
+//              (default 5)
 //   notes      a file of notes that runs share: the model is given what it holds,
 //              and can add a line for the runs after it
 //   onAct      () => void, once, before the first step that can change something
@@ -197,18 +201,19 @@ function createTrail() {
 //
 // Returns { status: 'done' | 'stopped' | 'failed', success, summary, tripwire, finishLine,
 // finishLines, dir, files, turns, tokens: { in, out, cached }, cost, filled,
-// proven, stopChosen, leftOpen }. `cached` and `cost` (dollars, or null) are what the
+// proof, stopChosen, leftOpen }. `cached` and `cost` (dollars, or null) are what the
 // model's server reported, if it did. `filled` has the texts asked for with
-// fill, `proven` whether the proof was seen (each null when not asked for), and
-// `stopChosen` says that the user stopped the run, and `leftOpen` that a page was
-// left open for the user.
+// fill, or null when nothing was. `proof` has the words that came up on a page and show
+// that it worked, as the runner saw them: '' when the run did something and none did,
+// null when there was nothing to show. `stopChosen` says that the user stopped the run,
+// and `leftOpen` that a page was left open for the user.
 async function run(goal, opts = {}) {
   if (typeof goal !== 'string' || !goal.trim()) throw new Error('run() needs a goal');
   const maxTurns = opts.maxTurns ?? DEFAULTS.maxTurns;
   const minutes = opts.minutes ?? DEFAULTS.minutes;
   const standIns = createStandIns(opts.values, opts.keychain);
   standIns.withValues(goal);         // a goal that names a text there is not is refused here
-  const proof = standIns.withValues(opts.proof).trim();
+  const asked = standIns.withValues(opts.proof).trim();   // the proof the caller wants to see
   const wanted = keysFor(opts.fill); // what done has to hand back: key → name
   const complete = opts.complete || openaiComplete(opts);
   // Stop from the caller (opts.signal) or from the menu bar icon.
@@ -262,9 +267,9 @@ async function run(goal, opts = {}) {
 
   let tripwire = null;               // what stopped the run (see ./canary.js), or null
   let filled = null;                 // what was handed back (opts.fill)
-  let proven = proof ? false : null; // whether the proof was seen (opts.proof)
+  let proof = null;                  // the words that came up on a page and show that it worked
   const finish = (status, summary, success = false, leftOpen = false) => {
-    const result = { status, success, summary, tripwire, finishLine: finishLine(), finishLines: finishLines.map(version => ({ ...version })), dir, files: filesIn(dir), turns: turn, tokens, cost, filled, proven, stopChosen: signal.aborted, leftOpen };
+    const result = { status, success, summary, tripwire, finishLine: finishLine(), finishLines: finishLines.map(version => ({ ...version })), dir, files: filesIn(dir), turns: turn, tokens, cost, filled, proof, stopChosen: signal.aborted, leftOpen };
     logbook.end(result);
     return result;
   };
@@ -323,32 +328,34 @@ async function run(goal, opts = {}) {
     const conversation = createConversation(SYSTEM);
     const { messages } = conversation;
     const trail = createTrail();
-    const tools = toolsFor(browser.tools, { keys: wanted, notes: opts.notes, images: opts.images });
+    const tools = toolsFor(browser.tools, { keys: wanted, notes: opts.notes, images: opts.images, proof: !asked && !opts.readOnly });
     const written = new Map();       // the files written in this run → their line counts, newest last
     let lastSaved = 0;               // the turn of the last save
     let failing = 0;                 // steps in a row that failed
     let images = [];                 // the pictures of this turn
 
-    // The proof (opts.proof) counts when it comes up on a page after the run has
-    // done something, and was not on the page before: a notice an earlier run
-    // left, or a word that is always there, proves nothing. Nor does typing it.
+    // Words show that it worked when they came up on a page after the run had done
+    // something, and were not on the page before: a notice an earlier run left, or a
+    // word that is always there, shows nothing. Nor does typing it.
     let acted = false;
-    let shownBefore = true;
-    const lookForProof = (page, typing = false) => {
-      if (!proof || proven || !page) return;
-      const shown = seenOn(page).includes(squash(proof));
-      if (shown && !shownBefore && acted && !typing) { proven = true; log(`  seen on the page: ${JSON.stringify(proof)}`); }
-      shownBefore = shown;
+    const pages = [];                // what the pages said: the last one before the run did something, and those since
+    const took = (page, typing = false) => {
+      if (!page) return;
+      if (!acted) pages.length = 0;
+      pages.push({ text: seenOn(page), typing });
     };
+    const cameUp = (words) => pages.some(({ text, typing }, i) => i > 0 && !typing && text.includes(words) && !pages[i - 1].text.includes(words));
     // A notice can come up a moment after the model says it is done.
-    const waitForProof = async () => {
+    const waitFor = async (words) => {
       const until = Date.now() + (opts.proofSeconds ?? DEFAULTS.proofSeconds) * 1000;
-      for (;;) {
-        lookForProof(await browser.observe());
-        if (proven || signal.aborted || Date.now() >= until) return;
-        await new Promise(resolve => setTimeout(resolve, 500));
+      for (let looked = false; !cameUp(squash(words)); looked = true) {
+        if (looked && (signal.aborted || Date.now() >= until)) return false;
+        if (looked) await new Promise(resolve => setTimeout(resolve, 500));
+        took(await browser.observe());
       }
+      return true;
     };
+    let doubted = false;             // the model has quoted words that did not come up
 
     // The status. Before every model call the runner ends the conversation with a
     // short account of its own: the goal as the user typed it, the finish line,
@@ -401,7 +408,7 @@ async function run(goal, opts = {}) {
       else if (ok && PAGE_READS.has(name)) conversation.show(result.message, `${result.summary.split('\n')[0]} … (shortened since; read it again to see it)`, { kind: 'text', url: trail.here });
       else messages.push(result.message);
       trail.add(result.page, ok && name !== 'read_page');
-      lookForProof(result.page, name === 'type' && rest.submit !== true);
+      took(result.page, name === 'type' && rest.submit !== true);
       if (ok && result.openedTabId) openedTabs.add(result.openedTabId);
       images.push(...(result.image ? [result.image] : []), ...(result.images || []));
       if (result.image || result.file) lastSaved = turn;
@@ -465,24 +472,39 @@ async function run(goal, opts = {}) {
       const met = args.success === true;
       const values = args.values || {};
       if (met && [...wanted.keys()].some(key => values[key] === undefined)) return answer(call, `error: values must hold ${[...wanted.keys()].join(', ')}: what the pages show for each, or an empty text for one they do not show`);
+      let success = met;
+      if (met && asked) {
+        success = await waitFor(asked);
+        proof = success ? asked : '';
+      } else if (met && acted && !opts.readOnly) {
+        // Words that did not come up can be put right once. A page that shows nothing
+        // is no reason to go on: the person is told so.
+        const words = quoted(args.proof);
+        const seen = words !== '' && await waitFor(words);
+        if (words && !seen && !doubted) {
+          doubted = true;
+          return answer(call, `error: ${JSON.stringify(words)} did not come up on a page after you did something: no page since shows it, or it was there before. Give proof a few words exactly as one line of the page has them now. If nothing there shows that it worked, leave proof empty and say so in the summary.`);
+        }
+        proof = seen ? words : '';
+      }
+      if (proof) log(`  seen on the page: ${JSON.stringify(proof)}`);
+      if (proof !== null) mark(SAID, proof);
       if (wanted.size) {
         const text = (value) => clean(typeof value === 'string' ? value : JSON.stringify(value ?? '')).trim();
         filled = Object.fromEntries([...wanted].map(([key, name]) => [name, text(values[key] ?? '')]));
         mark(FILLED, JSON.stringify(filled));
       }
-      if (met && proven === false) await waitForProof();
-      const success = met && proven !== false;
       // A page left for the user to finish something on stays open, but not in a
       // window or tab of the run's own.
       const leftOpen = args.leave_open === true && signedIn && !opts.ownTab;
       if (opts.ownTab || (success && args.leave_open !== true)) await closeOpenedTabs();
       if (args.leave_open === true) log(!signedIn ? 'a private window cannot be left open: it is removed when the run ends' : opts.ownTab ? 'the run\'s own tab cannot be left open: it is closed when the run ends' : 'left the tabs this run opened open, for the user');
-      const unproven = met && !success ? `\n\nNot counted as done: the runner did not see ${JSON.stringify(proof)} on a page. Check it.` : '';
+      const unproven = met && !success ? `\n\nNot counted as done: the runner did not see ${JSON.stringify(asked)} on a page. Check it.` : '';
       return { ended: finish('done', `${args.summary || '(no summary given)'}${unproven}`, success, leftOpen) };
     };
 
     const opening = openingText(goal, opts, {
-      today: new Date(started), earlier, values: standIns.values, canary, finishLine: finishLine(), proof, notes: opts.notes ? readNotes(opts.notes) : null, told: before.told,
+      today: new Date(started), earlier, values: standIns.values, canary, finishLine: finishLine(), proof: asked, notes: opts.notes ? readNotes(opts.notes) : null, told: before.told,
     });
     // For whoever is watching (the phone page): what the model was given, the
     // canary hidden. A watcher's mistake never stops the run.
@@ -490,7 +512,7 @@ async function run(goal, opts = {}) {
     checkStop();
     const first = await browser.observe();
     trail.add(first, false);
-    lookForProof(first);
+    took(first);
     conversation.show({ role: 'user', content: `${opening}\n\nThe browser currently shows:\n\n${first.text}` }, opening, { kind: 'page' });
 
     let takeStatusOut = () => {};
