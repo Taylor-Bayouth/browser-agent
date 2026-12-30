@@ -914,14 +914,13 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
     };
     try {
       const idle = (await api('GET', '/state')).body;
-      assert.deepStrictEqual([idle.running, idle.defaults.model, idle.runs.length], [false, 'test-model', 1]);
+      assert.deepStrictEqual([idle.running, idle.settings.model, idle.runs.length], [false, 'test-model', 1]);
       assert.deepStrictEqual((({ name, goal, started, status, files }) => [name, goal, started, status, files])(idle.runs[0]), [earlier, 'an earlier goal', '2026-01-01T00:00:00.000Z', null, 0]);
       // A run's goal is read from its log once, not on every request.
       fs.rmSync(path.join(runsDir, earlier, 'run.log'));
       assert.deepStrictEqual((await api('GET', '/state')).body.runs, idle.runs);
 
       assert.strictEqual((await api('POST', '/run', { goal: '  ' })).body.error, 'type what the browser should do');
-      assert.strictEqual((await api('POST', '/run', { goal: 'find it', continueFrom: 'no-such-run' })).body.error, 'that earlier run is no longer there');
       assert.strictEqual((await api('POST', '/run', { goal: ' find it ' })).status, 200);
       assert.strictEqual((await api('POST', '/run', { goal: 'another' })).body.error, 'a run is already going');
       assert.deepStrictEqual([given.goal, given.opts.model, given.opts.signedIn, given.opts.autoApprove, given.opts.images, given.opts.maxTurns, given.opts.minutes],
@@ -1286,7 +1285,7 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
       assert.strictEqual((await api('POST', '/front')).body.error, 'no browser is open for a run');
 
       // An earlier run's folder continues that run.
-      await api('POST', '/run', { goal: 'go on', continueFrom: 'An earlier run' });
+      await api('POST', '/run', { goal: 'go on', folder: 'An earlier run' });
       state = (await api('GET', '/state')).body;
       assert.deepStrictEqual([given.opts.dir, state.options.continued, state.hold], [path.join(runsDir, 'An earlier run'), true, null]);
       await api('POST', '/stop');
@@ -1390,10 +1389,12 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
 
   await test('an option is told about wherever it can be given, and takes only what it can be', () => {
     const { OPTIONS, forRun } = require('../runner/options');
+    const page = fs.readFileSync(path.join(__dirname, '..', 'runner', 'ui.html'), 'utf8');
     const cli = path.join(__dirname, '..', 'runner', 'cli.js');
     const help = require('child_process').spawnSync(process.execPath, [cli, '--help'], { encoding: 'utf8' }).stderr;
     const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
-    for (const [name, { flag, read }] of Object.entries(OPTIONS)) {
+    for (const [name, { flag, read, page: starts }] of Object.entries(OPTIONS)) {
+      assert.ok(starts === undefined || page.includes(` id="${name}"`) || page.includes(`\n    ${name}: one(`), `the page has nothing to choose ${name} with`);
       assert.ok(help.includes(flag), `--help says nothing about ${flag}`);
       assert.ok(readme.includes(`\`${flag}`), `the README says nothing about ${flag}`);
       // The command reads a value to say what is wrong with it, and hands it on to be read again.

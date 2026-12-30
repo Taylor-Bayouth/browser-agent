@@ -226,6 +226,7 @@ const standing = (result) => result.rows.map(({ row, status }) => `${row} ${stat
     await assert.rejects(go('other', { each: table, goal: 'Look up {{phone}}', fill: ['Phone'] }), /phone cannot be both given to the run and filled in by it/);
     await assert.rejects(go('other', { goal: 'Call {{phone}}' }), /there is no table/);
     await assert.rejects(go('other', { each: table }), /the job other needs a goal/);
+    await assert.rejects(go('other', { goal: 'Check in', every: 'soon' }), /every must be a time such as 30m, 6h or 1d/);
     assert.ok(!fs.existsSync(file('other', '')), 'a job that was never right leaves nothing behind');
     fs.writeFileSync(table, 'name,Run Status\nAda,x\n');
     await assert.rejects(go('other', { each: table, goal: 'Call {{name}}' }), /writes a column named run status itself/);
@@ -432,7 +433,14 @@ const standing = (result) => result.rows.map(({ row, status }) => `${row} ${stat
     assert.strictEqual((await watch('mail', { ...mail, onPass: result => looks.push(standing(result).filter(row => row.includes('not')).length) })).next, null);
     assert.deepStrictEqual(looks, [5]);
     assert.match(told.join(), /^mail: stopped, because 5 rows in a row were not done: .* offline\. Look at row 2-6$/);
-    assert.ok((await go('ages', { each: table, goal: 'Find the age of {{name}}', readOnly: true, every: '1h', complete: offline })).next, 'one that reads can go on by itself');
+    const ages = { each: table, goal: 'Find the age of {{name}}', readOnly: true, every: '1h' };
+    assert.ok((await go('ages', { ...ages, complete: offline })).next, 'one that reads can go on by itself');
+    // Unless a person stopped it, be it at the very row at which it would have given up.
+    const stopper = new AbortController();
+    let tries = 0;
+    const stopped = await go('years', { ...ages, signal: stopper.signal, complete: async () => { if (++tries === 5) stopper.abort(); throw new Error('offline'); } });
+    assert.deepStrictEqual([stopped.ended, stopped.next, tries], ['stopped by the user', null, 5]);
+    assert.deepStrictEqual(standing(await go('days', { ...ages, signal: stopper.signal })), ['2', '3', '4', '5', '6', '7', '8'], 'stopped before it began');
     const some = model((_, n) => [done('no address', n % 2 === 0)]);
     assert.deepStrictEqual(standing(await go('mail', { byClock: true, complete: some.complete })).slice(-2), ['7 not done', '8 done']);
     assert.strictEqual(some.seen.length, 2, 'only the rows that had not had a turn');
@@ -469,7 +477,7 @@ const standing = (result) => result.rows.map(({ row, status }) => `${row} ${stat
     const stopper = new AbortController();
     const daily = model((_, n) => (n === 2 ? [ends[1]] : [click(), ends[n - 1]]));
     await watch('daily', { goal: 'Check in', every: '0.001m', signal: stopper.signal, complete: daily.complete, onPass: (result) => { looks.push(result.rows[0].status); if (looks.length === 5) stopper.abort(); } });
-    assert.deepStrictEqual([looks, daily.seen.length, told], [['done', 'not done', 'check', 'check', 'check'], 3, ['daily: Look at row 2']]);
+    assert.deepStrictEqual([looks, daily.seen.length, told], [['done', 'not done', 'check', 'check', 'check'], 3, ['daily: check: it hung']]);
   });
 
   await test('the command: job flags are checked, and how a job stands is told', async () => {

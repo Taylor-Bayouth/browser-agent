@@ -48,6 +48,11 @@ const LOG_SHOWN = 262144;         // bytes of an earlier run's log the page is g
 // page's form starts from.
 const FORM = Object.fromEntries(Object.entries(OPTIONS).filter(([, { page }]) => page !== undefined).map(([name, { page }]) => [name, page]));
 const OPTION_FIELDS = ['model', ...Object.keys(FORM)];
+// Their flags, which the page shows, and writes a run down as a command with.
+const FLAGS = {
+  model: { flag: '--model' }, folder: { flag: '--out' },
+  ...Object.fromEntries(Object.keys(FORM).map(name => [name, { flag: OPTIONS[name].flag, sets: OPTIONS[name].sets }])),
+};
 // What the form remembers from one start of the page to the next. Not the
 // model (Settings has the one that is used unless a run names another), and
 // never auto-approve: going ahead without asking is chosen each time.
@@ -218,19 +223,11 @@ function createStartServer({
     const body = request.job != null ? jobs.get(request.job) : request;
     const goal = String(body.goal || '').trim();
     if (!goal) throw new Error('type what the browser should do');
-    // The run's folder: an earlier run's, to continue it; one the person named
-    // (a plain name in the runs folder, continued if it is there); or a new one.
-    let dir;
-    if (body.continueFrom) {
-      dir = runFolder(body.continueFrom);
-      if (!dir) throw new Error('that earlier run is no longer there');
-    } else if (String(body.folder ?? '').trim()) {
-      const name = String(body.folder).trim();
-      if (safeName(name, '') !== name) throw new Error('a folder name is a plain name, without / or : in it, for a folder in the runs folder');
-      dir = path.join(runsDir, name);
-    } else {
-      dir = runner.newRunDir(goal, runsDir);
-    }
+    // The run's folder: one the person named, in the runs folder (an earlier run's
+    // continues that run), or a new one.
+    const folder = String(body.folder ?? '').trim();
+    if (folder && safeName(folder, '') !== folder) throw new Error('a folder name is a plain name, without / or : in it, for a folder in the runs folder');
+    const dir = folder ? path.join(runsDir, folder) : runner.newRunDir(goal, runsDir);
     const options = runOptions(body);
     const named = String(body.model || '').trim();
     const model = named || env.OPENAI_MODEL;
@@ -406,8 +403,9 @@ function createStartServer({
         hold: (state.running && !state.question && browser?.holdState?.()) || null,
         lines, next: state.lines.length,
         events: lines.map((line, i) => ({ at: state.times[from + i], ...toEvent(line) })),
-        defaults: { model: env.OPENAI_MODEL || '', ...FORM, ...prefs.get(), ...preset },
+        defaults: { ...FORM, ...prefs.get(), ...preset },
         factory: FORM,
+        flags: FLAGS,
         settings: settings(),
         where: { folder: process.cwd(), runsDir, envFile, home: os.homedir(), tint },
         view: shownView(), viewError,

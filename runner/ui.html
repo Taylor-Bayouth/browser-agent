@@ -460,7 +460,7 @@
   <section class="composer card" id="composer" aria-label="A new run">
     <div class="continuing" id="continuing" hidden>
       <svg class="i"><use href="#i-again"/></svg>
-      <span id="continuingText"></span>
+      <span id="continuingText" title="The run carries on in that folder, from the files it holds."></span>
       <button class="btn ghost sm" id="continuingCancel" type="button">Start a new one instead</button>
     </div>
     <label class="sr" for="goal">What should the browser do?</label>
@@ -492,25 +492,21 @@
             <label class="name" for="model">Model</label>
             <span class="hint">Another model for this run only.</span>
             <div class="ctl"><input class="input" id="model" spellcheck="false" autocomplete="off" autocapitalize="off"></div>
-            <code class="flag">--model</code>
           </div>
           <div class="opt stack">
             <label class="name" for="folder">Folder</label>
             <span class="hint">A name for the run's folder. An earlier run's name continues that run.</span>
             <div class="ctl"><input class="input" id="folder" spellcheck="false" autocomplete="off" placeholder="A new one, named by the date and the goal"></div>
-            <code class="flag">--out</code>
           </div>
           <div class="opt">
             <label class="name" for="maxTurns">Stop after</label>
             <span class="hint">Replies from the model. Each one is a step or a few.</span>
             <div class="ctl"><input class="input num" id="maxTurns" type="number" min="1" inputmode="numeric">steps</div>
-            <code class="flag">--max-turns</code>
           </div>
           <div class="opt">
             <label class="name" for="minutes">And after</label>
             <span class="hint">Of working time. Waiting for your answer is not counted.</span>
             <div class="ctl"><input class="input num" id="minutes" type="number" min="1" inputmode="decimal">minutes</div>
-            <code class="flag">--minutes</code>
           </div>
         </div>
         <div class="opt-group">
@@ -519,37 +515,31 @@
             <span class="name" id="lblPause">Wait while I use the mouse or keyboard</span>
             <span class="hint">It uses the real ones, so it holds off until you stop.</span>
             <div class="ctl"><button type="button" class="sw" role="switch" id="pauseOnUserInput" aria-labelledby="lblPause"><span class="knob"></span></button></div>
-            <code class="flag">--no-pause-on-user-input</code>
           </div>
           <div class="opt">
             <label class="name" for="userIdleMs">Carry on once I have been idle for</label>
             <span class="hint">Empty: your double-click interval.</span>
             <div class="ctl"><input class="input num" id="userIdleMs" type="number" min="0" inputmode="numeric" placeholder="auto">ms</div>
-            <code class="flag">--user-idle-ms</code>
           </div>
           <div class="opt">
             <span class="name" id="lblAside">Step aside when I touch the mouse or keyboard</span>
             <span class="hint">The browser is minimized and the run holds. It comes back full screen once you have been quiet.</span>
             <div class="ctl"><button type="button" class="sw" role="switch" id="stepAside" aria-labelledby="lblAside"><span class="knob"></span></button></div>
-            <code class="flag">--no-step-aside</code>
           </div>
-          <div class="opt" id="asideSecondsRow">
+          <div class="opt">
             <label class="name" for="stepAsideSeconds">Come back after I have been quiet for</label>
             <span class="hint">Empty: 10 seconds.</span>
             <div class="ctl"><input class="input num" id="stepAsideSeconds" type="number" min="0" inputmode="decimal" placeholder="10">seconds</div>
-            <code class="flag">--step-aside-seconds</code>
           </div>
           <div class="opt">
             <label class="name" for="frontmostTimeoutMs">Give up if Chrome is not in front after</label>
             <span class="hint">Empty: wait for as long as it takes.</span>
             <div class="ctl"><input class="input num" id="frontmostTimeoutMs" type="number" min="0" inputmode="numeric" placeholder="never">ms</div>
-            <code class="flag">--frontmost-timeout-ms</code>
           </div>
           <div class="opt">
             <span class="name" id="lblIcon">Show an icon in the menu bar</span>
             <span class="hint">What the run is doing, with a Stop item.</span>
             <div class="ctl"><button type="button" class="sw" role="switch" id="statusIcon" aria-labelledby="lblIcon"><span class="knob"></span></button></div>
-            <code class="flag">--no-status-icon</code>
           </div>
         </div>
       </div>
@@ -1106,49 +1096,49 @@
   }
 
   // ——— Home: the form ——————————————————————————————————————————————
+  // The controls, each under the name of its option. Which options there are, what
+  // they start from and their flags the server says; one with a field or a switch
+  // of that id on the page needs nothing more here.
+  const one = (group, value, other) => ({   // an option that is on while this is the one chosen
+    get value() { return group.value === value; },
+    set value(on) { group.value = on ? value : other; },
+  });
   const form = {
-    windows: choice($('segWindows'), formChanged),
-    approval: choice($('segApproval'), formChanged),
-    images: flip($('images'), formChanged),
-    pause: flip($('pauseOnUserInput'), formChanged),
-    aside: flip($('stepAside'), formChanged),
-    icon: flip($('statusIcon'), formChanged),
+    signedIn: one(choice($('segWindows'), formChanged), 'signedIn', 'private'),
+    autoApprove: one(choice($('segApproval'), formChanged), 'auto', 'ask'),
   };
-  let continuing = null;   // the earlier run's folder this one will continue
-  const FIELDS = ['model', 'folder', 'maxTurns', 'minutes', 'userIdleMs', 'frontmostTimeoutMs', 'stepAsideSeconds'];
-  for (const id of FIELDS) $(id).addEventListener('input', formChanged);
-
-  // What the form says: a goal and the options it runs with.
-  function readForm() {
-    return {
-      goal: $('goal').value,
-      model: $('model').value.trim(),
-      folder: continuing ? '' : $('folder').value.trim(),
-      continueFrom: continuing || '',
-      maxTurns: $('maxTurns').value, minutes: $('minutes').value,
-      signedIn: form.windows.value === 'signedIn', autoApprove: form.approval.value === 'auto', images: form.images.value,
-      statusIcon: form.icon.value, pauseOnUserInput: form.pause.value, userIdleMs: $('userIdleMs').value,
-      frontmostTimeoutMs: $('frontmostTimeoutMs').value, stepAside: form.aside.value, stepAsideSeconds: $('stepAsideSeconds').value,
-    };
+  const rowOf = (name) => $(name)?.closest('.opt');
+  function setUpForm() {
+    for (const [name, { flag }] of Object.entries(S.flags)) {
+      rowOf(name)?.append(h('code', { class: 'flag', text: flag }));
+      form[name] ??= $(name).matches('input') ? $(name) : flip($(name), formChanged);
+      $(name)?.addEventListener('input', formChanged);
+    }
   }
-  // Put options into the form: the ones it starts from, or a job's. What an
-  // option set leaves out is what the page starts from.
-  function fillForm(options, { goal, model } = {}) {
-    const o = { ...S.factory, ...options };
-    form.windows.value = o.signedIn === false ? 'private' : 'signedIn';
-    form.approval.value = o.autoApprove === true ? 'auto' : 'ask';
-    form.images.value = o.images === true;
-    form.pause.value = o.pauseOnUserInput !== false;
-    form.aside.value = o.stepAside !== false;
-    form.icon.value = o.statusIcon !== false;
-    $('maxTurns').value = o.maxTurns ?? '';
-    $('minutes').value = o.minutes ?? '';
-    $('userIdleMs').value = o.userIdleMs ?? '';
-    $('frontmostTimeoutMs').value = o.frontmostTimeoutMs ?? '';
-    $('stepAsideSeconds').value = o.stepAsideSeconds ?? '';
-    $('model').value = model ?? '';
-    if (goal !== undefined) { $('goal').value = goal; grow(); }
+
+  // What the form says: a goal and the options it runs with. One that is not shown,
+  // because another rules it out, has no say.
+  const readForm = () => ({
+    goal: $('goal').value,
+    ...Object.fromEntries(Object.entries(form).map(([name, control]) => [name, rowOf(name)?.hidden ? '' : control.value])),
+  });
+  // Put options into the form: the ones it starts from, or those of a run or a job.
+  // What they leave out is what the page starts from.
+  function fillForm(options) {
+    for (const [name, control] of Object.entries(form)) control.value = options[name] ?? S.factory[name] ?? '';
     formChanged();
+  }
+  // Another goal and folder, with the options as they are.
+  function put(goal, folder = '') {
+    $('goal').value = goal;
+    form.folder.value = folder;
+    grow();
+    formChanged();
+  }
+  // Whether an option is set to something else than the page starts from.
+  function differs(f, name) {
+    const said = String(f[name]).trim();
+    return said !== '' && said !== String(S.factory[name] ?? '');
   }
   function grow() {
     const box = $('goal');
@@ -1161,39 +1151,38 @@
   // The form in a sentence, so that nothing it will do is hidden behind a switch.
   function formChanged() {
     if (!S) return;
+    rowOf('stepAsideSeconds').hidden = !form.stepAside.value;
     const f = readForm();
-    const steps = Number(f.maxTurns) > 0 ? Math.ceil(Number(f.maxTurns)) : S.factory.maxTurns;
-    const minutes = Number(f.minutes) > 0 ? Number(f.minutes) : S.factory.minutes;
+    const limit = (name) => (Number(f[name]) > 0 ? Number(f[name]) : S.factory[name]);
     const plain = $('plain');
     plain.textContent = '';
     plain.append(
       f.signedIn ? 'Works in your signed-in windows' : 'Works in a private window', ' · ',
       f.autoApprove ? h('span', { class: 'caution', text: 'buys, sends and posts without asking' }) : 'asks before it buys, sends or posts', ' · ',
       f.images ? 'sees its screenshots' : 'reads pages as text only', ' · ',
-      `stops after ${count(steps, 'step')} or ${count(minutes, 'minute')}`,
+      `stops after ${count(Math.ceil(limit('maxTurns')), 'step')} or ${count(limit('minutes'), 'minute')}`,
       f.stepAside ? ' · steps aside when you use the Mac' : !f.pauseOnUserInput ? ' · does not wait for your mouse or keyboard' : ' · stays in front while you use the Mac',
     );
     // How many of the options under "More options" are not as the page starts with them.
-    const changed = [f.model, f.folder, f.userIdleMs, f.frontmostTimeoutMs, f.stepAside && f.stepAsideSeconds].filter(v => v !== '' && v !== false).length
-      + [steps !== S.factory.maxTurns, minutes !== S.factory.minutes, !f.pauseOnUserInput, !f.stepAside, !f.statusIcon].filter(Boolean).length;
+    const changed = Object.keys(form).filter(name => $('options').contains($(name)) && differs(f, name)).length;
     $('optionsCount').hidden = !changed;
     $('optionsCount').textContent = changed;
-    $('asideSecondsRow').hidden = !f.stepAside;
-    $('examples').hidden = Boolean($('goal').value.trim());
-    $('folder').disabled = Boolean(continuing);
+    $('examples').hidden = Boolean(f.goal.trim());
+    // A folder that is there already is an earlier run's, which this one carries on with.
+    const folder = f.folder.trim();
+    $('continuing').hidden = !S.runs.some(run => run.name === folder);
+    $('continuingText').textContent = `Continuing in ${folder}`;
   }
   $('optionsToggle').addEventListener('click', () => {
     const open = $('options').hidden;
     $('options').hidden = !open;
     $('optionsToggle').setAttribute('aria-expanded', open);
   });
-  $('resetOptions').addEventListener('click', () => { fillForm({}, {}); toast('The options are back to the defaults'); });
+  $('resetOptions').addEventListener('click', () => { fillForm({ folder: form.folder.value }); toast('The options are back to the defaults'); });
   $('examples').addEventListener('click', (e) => {
     const example = e.target.closest('.example');
     if (!example) return;
-    $('goal').value = example.dataset.goal;
-    grow();
-    formChanged();
+    put(example.dataset.goal, form.folder.value);
     $('goal').focus();
   });
 
@@ -1201,15 +1190,7 @@
     $('formError').textContent = text ? sentence(text) : '';
     $('formError').hidden = !text;
   }
-  function setContinuing(name) {
-    continuing = name || null;
-    $('continuing').hidden = !continuing;
-    $('continuingText').textContent = continuing ? `Continuing in ${continuing}` : '';
-    $('continuingText').title = continuing ? 'The run carries on in that folder, from the files it holds.' : '';
-    $('folder').value = continuing || '';
-    formChanged();
-  }
-  $('continuingCancel').addEventListener('click', () => setContinuing(null));
+  $('continuingCancel').addEventListener('click', () => put($('goal').value));
 
   async function start() {
     complain('');
@@ -1218,34 +1199,24 @@
     $('start').disabled = true;
     try {
       await call('POST', '/run', readForm());
-      $('goal').value = '';
-      grow();
-      setContinuing(null);
+      put('');
       soon();
     } catch (err) { complain(err.message); $('start').disabled = false; }
   }
   $('start').addEventListener('click', start);
 
-  // The same run as a command for the terminal.
+  // The same run as a command for the terminal: a flag for each option that is set
+  // to something else than the command starts from.
   function command(f) {
-    const q = (text) => `'${String(text).replace(/'/g, `'\\''`)}'`;
+    const q = (text) => (/^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`);
     const parts = ['browser-agent'];
-    if (f.model) parts.push('--model', q(f.model));
-    if (f.continueFrom || f.folder) parts.push('--out', q(`${S.where.runsDir}/${f.continueFrom || f.folder}`));
-    if (!f.signedIn) parts.push('--private');
-    if (f.autoApprove) parts.push('--auto-approve');
-    if (f.images) parts.push('--images');
-    if (Number(f.maxTurns) > 0 && Math.ceil(Number(f.maxTurns)) !== S.factory.maxTurns) parts.push('--max-turns', Math.ceil(Number(f.maxTurns)));
-    if (Number(f.minutes) > 0 && Number(f.minutes) !== S.factory.minutes) parts.push('--minutes', Number(f.minutes));
-    if (!f.pauseOnUserInput) parts.push('--no-pause-on-user-input');
-    if (f.userIdleMs !== '') parts.push('--user-idle-ms', Number(f.userIdleMs));
-    if (f.frontmostTimeoutMs !== '') parts.push('--frontmost-timeout-ms', Number(f.frontmostTimeoutMs));
-    if (!f.stepAside) parts.push('--no-step-aside');
-    else if (f.stepAsideSeconds !== '') parts.push('--step-aside-seconds', Number(f.stepAsideSeconds));
-    if (!f.statusIcon) parts.push('--no-status-icon');
+    for (const [name, { flag, sets }] of Object.entries(S.flags)) {
+      if (sets !== undefined) { if (f[name] === sets) parts.push(flag); }
+      else if (differs(f, name)) parts.push(flag, q(name === 'folder' ? `${S.where.runsDir}/${f.folder}` : f[name]));
+    }
     const goal = f.goal.trim() || 'your goal';
-    parts.push(goal.startsWith('-') ? `-- ${q(goal)}` : q(goal));
-    return parts.join(' ');
+    if (goal.startsWith('-')) parts.push('--');
+    return [...parts, q(goal)].join(' ');
   }
   // Put text on the clipboard; true when it is there. Where the browser will
   // not let a page do that, the text is shown, selected, to copy by hand.
@@ -1284,7 +1255,7 @@
   async function saveJob() {
     const name = $('jobName').value.trim();
     try {
-      const { continueFrom, folder, ...kept } = readForm();
+      const { folder, ...kept } = readForm();
       await call('POST', '/jobs/save', { name, ...kept });
       $('jobDialog').close();
       editing = name;
@@ -1317,9 +1288,9 @@
           // Edit puts the job in the form: change it and save under the same name to replace it.
           h('button', { type: 'button', class: 'btn ghost sm', onclick: () => {
             editing = job.name;
-            setContinuing(null);
             // As the job runs: what it leaves out is the runner's own default, which for screenshots is off.
-            fillForm({ images: false, ...job }, { goal: job.goal, model: job.model });
+            fillForm({ images: false, ...job });
+            put(job.goal);
             $('options').hidden = false;
             $('optionsToggle').setAttribute('aria-expanded', true);
             $('composer').scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1345,11 +1316,11 @@
     return { cls: '', face: 'stopped', title: 'Did not finish' };
   }
   const reveal = (body) => call('POST', '/open', body).catch(err => toast(sentence(err.message)));
-  // Put an earlier goal back in the form: to continue in its folder, or to run it again.
-  function again(goal, { folder, options, model } = {}) {
+  // Put an earlier goal back in the form: to run it again, or to carry on in its folder.
+  function again(goal, options, folder) {
     editing = null;
-    if (options) fillForm(options, { goal, model }); else { $('goal').value = goal; grow(); }
-    setContinuing(folder || null);
+    if (options) fillForm(options);
+    put(goal, folder);
     location.hash = '';
     route();
     $('goal').focus();
@@ -1383,7 +1354,7 @@
           h('span', { class: 'g', text: run.goal || run.name }),
           h('span', { class: 'm', text: facts.join(' · ') })),
         h('span', { class: 'acts' },
-          live ? null : h('button', { type: 'button', class: 'btn ghost sm', title: 'Carry on in the same folder, from the files it holds', onclick: () => again(run.goal, { folder: run.name }) }, 'Continue'),
+          live ? null : h('button', { type: 'button', class: 'btn ghost sm', title: 'Carry on in the same folder, from the files it holds', onclick: () => again(run.goal, null, run.name) }, 'Continue'),
           h('button', { type: 'button', class: 'btn ghost sm', title: 'Show its folder in the Finder', 'aria-label': 'Show its folder in the Finder', onclick: () => reveal({ folder: run.name }) }, icon('folder'))),
       ));
     }
@@ -1395,7 +1366,8 @@
   function drawHome() {
     if (!filled) {
       filled = true;
-      fillForm(S.defaults, {});
+      setUpForm();
+      fillForm(S.defaults);
       if ($('goal').value) grow();
     }
     $('model').placeholder = S.settings.model ? `${S.settings.model} (from Settings)` : 'The model in Settings';
@@ -1744,8 +1716,8 @@
       h('dl', { class: 'kv' }, rows.flat()),
       h('div', { class: 'actions' },
         r.folder ? h('button', { type: 'button', class: 'btn primary', onclick: () => reveal({ folder: r.folder }) }, icon('folder'), 'Open the folder') : null,
-        r.folder && r.goal ? h('button', { type: 'button', class: 'btn', title: 'Carry on in the same folder, from the files it holds', onclick: () => again(r.goal, { folder: r.folder, options: r.options?.form, model: r.options?.form?.model }) }, icon('again'), 'Continue it') : null,
-        r.goal ? h('button', { type: 'button', class: 'btn', title: 'Put the goal back in the form, for a new run', onclick: () => again(r.goal, { options: r.options?.form, model: r.options?.form?.model }) }, 'Run it again') : null,
+        r.folder && r.goal ? h('button', { type: 'button', class: 'btn', title: 'Carry on in the same folder, from the files it holds', onclick: () => again(r.goal, r.options?.form, r.folder) }, icon('again'), 'Continue it') : null,
+        r.goal ? h('button', { type: 'button', class: 'btn', title: 'Put the goal back in the form, for a new run', onclick: () => again(r.goal, r.options?.form) }, 'Run it again') : null,
         h('a', { class: 'btn ghost', href: '#' }, 'A new goal')),
     ].filter(Boolean);
   }

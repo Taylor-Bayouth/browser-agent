@@ -147,6 +147,7 @@ function openTable(each, runsDir) {
 function openJob(dir, opts = {}) {
   const settings = kept({ ...DEFAULTS, ...settingsOf(dir), ...kept(opts) });
   if (!settings.goal?.trim()) throw new Error(`the job ${path.basename(dir)} needs a goal`);
+  if (spanOf(settings.every) === undefined) throw new Error(`every must ${OPTIONS.every.must}`);
   const { file, each, columns, separator, rows, news, ofChanges } = openTable(settings.each, path.dirname(dir));
   if (file && path.dirname(file) === dir) throw new Error('a job cannot take its rows from itself');
   settings.each = each;
@@ -213,6 +214,11 @@ function openJob(dir, opts = {}) {
     const last = record.done.get(row.n);
     return last && !changedIn(row, last).length ? last.filled || {} : {};
   };
+  const changes = (row, filled) => {
+    const before = lastFilled(row);
+    return Object.keys(filled).filter(column => column in before && !sameText(before[column], filled[column]))
+      .map(column => ({ row: row.n, column, was: before[column], now: filled[column] }));
+  };
   const standing = (row) => {
     const entry = entryOf(row);
     const { status = '', summary = '', folder = '' } = entry || passedOver(row) || {};
@@ -232,7 +238,7 @@ function openJob(dir, opts = {}) {
   };
 
   return {
-    dir, settings, fill, rows, record, textsOf, passedOver, isDue, lastFilled, standing,
+    dir, settings, fill, rows, record, textsOf, passedOver, isDue, changes, standing,
     label: (row) => (each ? `row ${row.n}${needed.length ? ` (${oneLine(row.values[needed[0]]).slice(0, 40)})` : ''}` : path.basename(dir)),
     save(log) {
       write('table', {
@@ -319,15 +325,14 @@ async function goThrough(job, opts) {
   // pass is cut short, the next begins where it ended.
   const turn = (row) => record.tried.get(row.n) || 0;
   const queue = rows.filter(job.isDue).sort((a, b) => turn(a) - turn(b)).slice(0, opts.limit);
-  let autoApprove = opts.autoApprove;
-  let ended = null;
-  let goesOn = true;      // whether the clock still counts after this
-  let cost = null;
-  let misses = 0;
   const changes = [];
-  const left = [];        // the rows that wait for a person now
+  let { autoApprove } = opts;
+  let ended = opts.signal?.aborted ? STOPPED : null;
+  let gaveUp = false;
+  let misses = 0;
+  let cost = null;
   for (const [i, row] of queue.entries()) {
-    if (opts.signal?.aborted) { ended = STOPPED; goesOn = false; break; }
+    if (ended) break;
     log(`\n=== ${label(row)}, ${i + 1} of ${queue.length}`);
     const folder = newRunDir(settings.each ? `row ${row.n}` : '', path.join(dir, 'runs'));
     const entry = { row: row.n, folder: path.relative(dir, folder), given: job.textsOf(row) };
@@ -348,12 +353,10 @@ async function goThrough(job, opts) {
     // Of a run that did not get there, what it did find; and of one that did, what
     // has changed since the last that did.
     const filled = Object.fromEntries(Object.entries(result.filled || {}).filter(([, text]) => text || result.success));
-    const before = job.lastFilled(row);
-    const changed = Object.keys(filled).filter(column => result.success && column in before && !sameText(before[column], filled[column]))
-      .map(column => ({ row: row.n, column, was: before[column], now: filled[column] }));
+    const changed = result.success ? job.changes(row, filled) : [];
     record.keep({
       ...entry, status, summary: oneLine(result.summary), filled,
-      changes: changed.length ? changed.map(({ column, was, now }) => ({ ...row.values, changed: column, was, now, when: localTime(new Date()) })) : undefined,
+      changes: changed.map(({ column, was, now }) => ({ ...row.values, changed: column, was, now, when: localTime(new Date()) })),
     });
     job.save(log);
     log(`=== ${label(row)}: ${status}`);
@@ -365,17 +368,22 @@ async function goThrough(job, opts) {
     }
     if (result.cost !== null) cost = (cost || 0) + result.cost;
     misses = status === 'done' ? 0 : misses + 1;
-    if (status === 'check' || (status === 'not done' && !(every && repeats))) left.push(row.n);
-    if (opts.signal?.aborted || result.stopChosen) { ended = STOPPED; goesOn = false; }
-    else if (result.tripwire) { ended = result.summary; goesOn = false; }
+    if (opts.signal?.aborted || result.stopChosen) ended = STOPPED;
+    else if (result.tripwire) ended = result.summary;
     else if (misses === GIVE_UP) {
+      gaveUp = true;
       ended = `stopped, because ${GIVE_UP} rows in a row were not done: something may be wrong with all of them. The last one: ${result.summary}`;
-      goesOn = repeats;   // reading can try again by itself; for the others someone has to look
     }
-    if (ended) break;
   }
-  if (ended !== STOPPED && (ended || left.length)) tell([ended, left.length && `Look at row ${rowRanges(left)}`].filter(Boolean).join('. '));
-  return { dir, table: path.join(dir, 'table.csv'), rows: rows.map(standing), changes, ended, cost, every: settings.every, next: every && goesOn ? new Date(nextTime()) : null };
+
+  // Reading that was given up can be tried again by the clock. Anything else that
+  // ended before it was through is for a person, as are these rows.
+  const next = every && (!ended || (gaveUp && repeats)) ? new Date(nextTime()) : null;
+  const left = queue.map(standing).filter(({ status }) => status === 'check' || (status === 'not done' && !(next && repeats)));
+  if (ended !== STOPPED && (ended || left.length)) {
+    tell(settings.each ? [ended, left.length && `Look at row ${rowRanges(left.map(({ row }) => row))}`].filter(Boolean).join('. ') : `${left[0].status}: ${left[0].summary}`);
+  }
+  return { dir, table: path.join(dir, 'table.csv'), rows: rows.map(standing), changes, ended, cost, every: settings.every, next };
 }
 
 // Keep at a job that has a clock (`every`): run it, wait until it is due again,
