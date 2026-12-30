@@ -19,8 +19,9 @@ const FINISH = 'finish line: ';
 const CHANGED = 'finish line changed because: ';   // after a finish line that replaced another
 const TOLD = 'the user added: ';                   // what the user said while the run worked
 const FILLED = 'handed back: ';                    // the values it was asked for, as JSON
+const SAID = 'the page said: ';                    // the words that show that it worked, or nothing when none came up
 const OUTCOME = 'outcome: ';                       // the last line of a run: how it ended
-const MARKS = [GOAL, FINISH, CHANGED, TOLD, FILLED, OUTCOME];
+const MARKS = [GOAL, FINISH, CHANGED, TOLD, FILLED, SAID, OUTCOME];
 const EVENT_TEXT = 4000;          // characters of one answer a list of steps is given (see toEvent),
 const ARG_TEXT = 600;             // and of one argument of a step
 const READ_WHOLE = 4 * 1048576;   // a log up to this size is read whole by readRun
@@ -80,7 +81,7 @@ function readBack(dir) {
 
 // What a run folder says about the run that last used it, for whoever lists
 // earlier runs (the start page): { goal, started, status, success, tripwire,
-// summary, finishLine, filled, turns, tokens, cost, files }, or null when the folder
+// summary, finishLine, filled, proof, turns, tokens, cost, files }, or null when the folder
 // has no log. A run that never ended (it is still going, or the program was
 // ended) has no status. A log written before the outcome line existed gives its
 // status and summary, and no success.
@@ -95,12 +96,14 @@ function readRun(dir) {
   const lines = text.split('\n');
   const lastStarting = (mark, from = 0, to = lines.length) => { for (let i = to - 1; i >= from; i--) if (lines[i].startsWith(mark)) return i; return -1; };
   const at = lastStarting(GOAL);
-  const run = { goal: at < 0 ? '' : lines[at].slice(GOAL.length), started: null, status: null, success: null, tripwire: null, summary: '', finishLine: null, filled: null, turns: null, tokens: null, cost: null, files: [] };
+  const run = { goal: at < 0 ? '' : lines[at].slice(GOAL.length), started: null, status: null, success: null, tripwire: null, summary: '', finishLine: null, filled: null, proof: null, turns: null, tokens: null, cost: null, files: [] };
   if (at > 0 && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(lines[at - 1])) run.started = lines[at - 1];
   const line = lastStarting(FINISH, at + 1);
   if (line >= 0) run.finishLine = lines[line].slice(FINISH.length);
   const back = lastStarting(FILLED, at + 1);
   if (back >= 0) try { run.filled = JSON.parse(lines[back].slice(FILLED.length)); } catch { /* the program was ended while it wrote this */ }
+  const said = lastStarting(SAID, at + 1);
+  if (said >= 0) run.proof = lines[said].slice(SAID.length);
   let end = lastStarting(OUTCOME, at + 1);
   if (end >= 0) {
     const how = /^(done|stopped|failed)(?:, goal (met|not met))?(, emergency stop)?(?: · (\d+) turns?)?(?: · (\d+) in \/ (\d+) out)?(?: · \$([\d.]+))?$/.exec(lines[end].slice(OUTCOME.length));
@@ -134,6 +137,7 @@ function readRun(dir) {
 //                                                        (the step that failed before it), not carried out
 //   { type: 'answer', ok, text }                         how the step before it went, or, with
 //                                                        no step before it, words of the model's own
+//   { type: 'seen', text }                               the words that show that it worked
 //   { type: 'finishLine', text } · { type: 'told', text } · { type: 'note', text }
 function toEvent(line) {
   const text = String(line ?? '');
@@ -160,10 +164,11 @@ function toEvent(line) {
     }
     return { type: 'call', tool: space > 0 ? rest.slice(0, space) : rest, args };
   }
+  if ((m = /^ {2}seen on the page: "(.*)"$/.exec(text))) return { type: 'seen', text: m[1].replaceAll('\\"', '"') };
   if (text.startsWith('  ')) return { type: 'answer', ok: !/^(error\b|✋)/.test(text.slice(2)), text: cut(text.slice(2), EVENT_TEXT) };
   if (text.startsWith(FINISH)) return { type: 'finishLine', text: text.slice(FINISH.length) };
   if (text.startsWith(TOLD)) return { type: 'told', text: text.slice(TOLD.length) };
   return { type: 'note', text: cut(text.trim(), EVENT_TEXT) };
 }
 
-module.exports = { openLog, readBack, readRun, toEvent, FINISH, CHANGED, TOLD, FILLED };
+module.exports = { openLog, readBack, readRun, toEvent, FINISH, CHANGED, TOLD, FILLED, SAID };

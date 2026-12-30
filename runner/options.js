@@ -10,7 +10,9 @@
 //           not one, and then it `must` be something else
 //   page    what the start page's form starts from. An option without it is not
 //           on the page
-//   once    it is chosen for one goal at a time: the form does not keep it
+//   stays   the page keeps it from one goal to the next: 'form' as the form was last
+//           left, 'settings' as it is set under Settings, for every run started
+//           there. Any other is chosen for one goal at a time
 //   job     it is only for a job
 //   kept    a job remembers it
 //   input   its name among the input settings, which run() takes together, as
@@ -42,31 +44,33 @@ const HOW_MANY = { read: (value) => (wait(value) === undefined ? undefined : Mat
 const ROWS = { read: (value) => { try { return rowNumbers(value); } catch { return undefined; } }, must: 'name rows by their numbers, such as 14,27-30' };
 
 const OPTIONS = {
-  model: { flag: '--model', ...TEXT, page: '', once: true, kept: true },
-  signedIn: { flag: '--private', sets: false, undo: '--signed-in', ...SWITCH, page: true, kept: true },
-  autoApprove: { flag: '--auto-approve', sets: true, ...SWITCH, page: false, once: true },
-  images: { flag: '--images', sets: true, ...SWITCH, page: true, kept: true },
-  statusIcon: { flag: '--no-status-icon', sets: false, ...SWITCH, page: true },
+  model: { flag: '--model', ...TEXT, page: '', kept: true },
+  signedIn: { flag: '--private', sets: false, undo: '--signed-in', ...SWITCH, page: true, stays: 'form', kept: true },
+  autoApprove: { flag: '--auto-approve', sets: true, ...SWITCH, page: false },
+  images: { flag: '--images', sets: true, ...SWITCH, page: true, stays: 'settings', kept: true },
+  statusIcon: { flag: '--no-status-icon', sets: false, ...SWITCH, page: true, stays: 'settings' },
   maxTurns: { flag: '--max-turns', ...COUNT, page: '', kept: true },
   minutes: { flag: '--minutes', ...ABOVE, page: '', kept: true },
-  readOnly: { flag: '--read-only', sets: true, ...SWITCH, page: false, once: true, kept: true },
-  fill: { flag: '--fill', ...NAMES, page: '', once: true, kept: true },
-  proof: { flag: '--proof', ...TEXT, page: '', once: true, kept: true },
-  each: { flag: '--each', ...TEXT, page: '', once: true, job: true, kept: true },
-  every: { flag: '--every', ...SPAN, page: '', once: true, job: true, kept: true },
+  readOnly: { flag: '--read-only', sets: true, ...SWITCH, page: false, kept: true },
+  fill: { flag: '--fill', ...NAMES, page: '', kept: true },
+  proof: { flag: '--proof', ...TEXT, page: '', kept: true },
+  each: { flag: '--each', ...TEXT, page: '', job: true, kept: true },
+  every: { flag: '--every', ...SPAN, page: '', job: true, kept: true },
   again: { flag: '--again', sets: true, ...SWITCH, job: true },
   limit: { flag: '--limit', ...HOW_MANY, job: true },
   retry: { flag: '--retry', ...ROWS, job: true },
   done: { flag: '--done', ...ROWS, job: true },
-  pauseOnUserInput: { flag: '--no-pause-on-user-input', sets: false, ...SWITCH, page: true, input: 'pauseOnUserInput' },
+  pauseOnUserInput: { flag: '--no-pause-on-user-input', sets: false, ...SWITCH, page: true, stays: 'settings', input: 'pauseOnUserInput' },
   userIdleMs: { flag: '--user-idle-ms', ...MS, page: '', input: 'userIdleMs' },
   frontmostTimeoutMs: { flag: '--frontmost-timeout-ms', ...MS, page: '', input: 'frontmostTimeoutMs' },
-  stepAside: { flag: '--no-step-aside', sets: false, undo: '--step-aside', ...SWITCH, page: true, input: 'stepAsideOnUserInput' },
-  stepAsideSeconds: { flag: '--step-aside-seconds', ...SECONDS, page: '', input: 'stepAsideResumeSeconds' },
+  stepAside: { flag: '--no-step-aside', sets: false, undo: '--step-aside', ...SWITCH, page: true, stays: 'settings', input: 'stepAsideOnUserInput' },
+  stepAsideSeconds: { flag: '--step-aside-seconds', ...SECONDS, page: '', stays: 'settings', input: 'stepAsideResumeSeconds' },
 };
 
 const those = (test) => Object.keys(OPTIONS).filter(name => test(OPTIONS[name]));
 const KEPT = those(({ kept }) => kept);
+const STAYS = those(({ stays }) => stays);
+const USUAL = those(({ stays }) => stays === 'settings');
 const FORM = Object.fromEntries(those(({ page }) => page !== undefined).map(name => [name, OPTIONS[name].page]));   // the page's form as it starts
 
 // Some options, by those names, as run() and runJob() take them. What is left
@@ -93,4 +97,4 @@ const formOf = (options, fields = Object.keys(FORM)) => Object.fromEntries(field
   return [name, Array.isArray(value) ? value.join(', ') : value];
 }));
 
-module.exports = { OPTIONS, KEPT, FORM, TEXT, forRun, formOf, spanOf };
+module.exports = { OPTIONS, KEPT, STAYS, USUAL, FORM, TEXT, forRun, formOf, spanOf };

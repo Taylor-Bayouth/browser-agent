@@ -70,9 +70,9 @@ const tool = (name, description, properties, optional = []) => ({
 });
 const NAME = { type: 'string', description: 'A plain file name in the working folder, such as data.csv or report.md.' };
 
-// The runner's own tools. "values" (opts.fill) and add_note (opts.notes) are only
-// there for a run that has them.
-const hostTools = (keys, notes) => [
+// The runner's own tools. "values" (opts.fill), "changed" with its "proof", and add_note
+// (opts.notes) are only there for a run that has use for them.
+const hostTools = (keys, notes, proof) => [
   tool('write_file', 'Write a text file in the working folder, replacing all of it; to add, use append_file.', { name: NAME, text: { type: 'string' } }),
   tool('append_file', 'Add text to the end of a text file in the working folder, creating it if needed. The text starts on a new line, and a line break is added after it if it has none.', { name: NAME, text: { type: 'string' } }),
   tool('read_file', 'Read a text file from the working folder. A long file is shown in parts: from_line reads on from that line. version reads a version that write_file replaced.', {
@@ -96,6 +96,10 @@ const hostTools = (keys, notes) => [
   tool('done', 'End the run.', {
     success: { type: 'boolean', description: 'true if the goal was met.' },
     summary: { type: 'string', description: 'What the user should know: what was done, what is in the folder, what to check. Only what pages showed; name anything unchecked.' },
+    ...(proof && {
+      changed: { type: 'boolean', description: 'true if you changed something on a site: sent, saved, posted, booked, bought, signed up or deleted. false if you only looked things up.' },
+      proof: { type: 'string', description: 'When you changed something: the words that came up on the page and show that it worked, such as "Message sent", copied exactly from one line of the listing. The runner checks that it saw them come up, and shows them to the user. Empty when nothing on the page shows it.' },
+    }),
     ...(keys.size > 0 && {
       values: {
         type: 'object',
@@ -124,7 +128,7 @@ function keysFor(names = []) {
 // burst tools are offered only when the model sees the pictures: without them a
 // burst is 25 pictures nobody looks at.
 const SEEING_TOOLS = new Set(['capture_burst', 'keep_frame']);
-const toolsFor = (browserTools, { keys, notes, images }) => [
+const toolsFor = (browserTools, { keys, notes, images, proof }) => [
   ...browserTools.filter(t => images || !SEEING_TOOLS.has(t.function.name)).map(t => ({
     ...t,
     function: {
@@ -132,7 +136,7 @@ const toolsFor = (browserTools, { keys, notes, images }) => [
       parameters: { ...t.function.parameters, properties: { memo: MEMO, ...t.function.parameters.properties }, required: ['memo', ...t.function.parameters.required] },
     },
   })),
-  ...hostTools(keys, notes),
+  ...hostTools(keys, notes, proof),
 ];
 
 // What the options of a run add to the opening message. A text that came from a

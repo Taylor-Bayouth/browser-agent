@@ -14,16 +14,16 @@ const { Writable } = require('stream');
 const { run, DEFAULTS, modelSettings, runsFolder } = require('./index');
 const job = require('./job');
 const { OPTIONS, TEXT, forRun } = require('./options');
-const { dollars, localTime, plural } = require('./words');
+const { countDown, dollars, localTime, plural } = require('./words');
 
 const USAGE = `Usage: browser-agent [options] [goal]
 
 Gives the browser a goal. A model works toward it in a real Chrome, and what it
 produces (data, notes, downloads) is saved in a folder for the run.
 
-With no goal it opens the start page in your browser: a box for the goal, every
-option below as a switch or a field, the settings, your jobs and your earlier
-runs. Options given with it are what the page starts from.
+With no goal it opens the start page in your browser: a box for the goal, the
+settings, your jobs and your earlier runs. Options given with it are what the page
+starts from.
 With a goal it runs here in the terminal.
 
   --model <id>        model id (or OPENAI_MODEL)
@@ -57,7 +57,9 @@ What the goal is held to:
   --fill <names>      what to hand back, with commas between: --fill "price, in stock".
                       They are printed as JSON, or fill columns of a job's table
   --proof <text>      count the goal as met only if this text came up on a page
-                      after the model did something, such as "Message sent"
+                      after the model did something, such as "Message sent".
+                      Without it the model quotes what the page said, and it is
+                      checked that the page did say so
 
 The goal for every row of a table:
   --each <table>      a CSV file whose first line names the columns, or the name of
@@ -77,7 +79,8 @@ The goal for every row of a table:
 The same job on a clock:
   --every <time>      keep at it: do the job again every 30m, 6h or 1d, until you
                       press Ctrl-C. What --fill finds to be different is shown in a
-                      notification and kept in changes.csv in the job's folder. A job
+                      notification and kept in changes.csv in the job's folder;
+                      without --fill you are told each time what came of it. A job
                       that changes things does not do its rows again by itself: it
                       looks for new ones. 0 takes the job off the clock
   --again             do all of it once more, now
@@ -249,7 +252,7 @@ async function main() {
     process.exit(code);
   };
   if (args.job) {
-    const { rows, ended } = await job.watchJob(args.job, { ...options, run: start, onPass: reportJob });
+    const { rows, ended } = await job.watchJob(args.job, { ...options, run: start, onPass: reportJob, onWait: waitingLine(process.stderr) });
     return leave(stopper.signal.aborted ? 130 : ended || rows.some(row => row.status === 'check' || row.status === 'not done') ? 1 : 0);
   }
   const result = await start(args.goal, options);
@@ -259,6 +262,7 @@ async function main() {
   console.error(`\n${result.status}${result.status === 'done' ? (result.success ? ', goal met' : ', goal not met') : ''}:`);
   if (result.filled) console.error(result.summary);
   console.log(result.filled ? JSON.stringify(result.filled, null, 2) : result.summary);
+  if (result.success && result.proof === '') console.error('\nNothing on the page confirmed it: have a look yourself.');
   if (result.finishLine) console.error(`\nfinish line: ${result.finishLine}`);
   if (result.finishLines?.length > 1) console.error(`it was first: ${result.finishLines[0].line}\nchanged because: ${result.finishLines.at(-1).why || 'no reason was given'}`);
   // A folder of hundreds is counted, not spelled out.
@@ -274,17 +278,25 @@ async function main() {
 // How a job stands, and when it goes on. Its table goes to standard output: its
 // path, for the next command.
 function reportJob(result) {
-  const { rows, changes, ended, table, cost, next } = result;
+  const { rows, ran, proof, changes, ended, table, cost, next } = result;
   if (ended) console.error(`\n${ended}`);
-  console.error(`\n${job.tally(result)}${changes.length ? ` · ${plural(changes.length, 'change')}, in changes.csv` : ''}${cost !== null ? ` · ${dollars(cost)}` : ''}`);
+  console.error(`\n${job.tally(result)}${next && !ran.length ? ' · nothing to do yet' : ''}${changes.length ? ` · ${plural(changes.length, 'change')}, in changes.csv` : ''}${cost !== null ? ` · ${dollars(cost)}` : ''}`);
   const check = rows.filter(row => row.status === 'check').map(row => row.row);
   if (check.length) {
     console.error(`To check: ${job.rowRanges(check)}. These began to change something and may have been done; the table says what is known. ` +
       'Then --retry runs a row again, and --done counts it as done.');
   }
+  if (proof && ran.length) {
+    const { words, rows: n, others } = proof;
+    console.error(`${words ? `The page said "${words}"` : 'Nothing on the page confirmed it'} for ${plural(n, 'row')}${others.length ? `, and something else for row ${job.rowRanges(others.map(({ row }) => row))}: the table has it` : ''}.`);
+  }
   if (next) console.error(`Next at ${localTime(next)}. Ctrl-C ends it.`);
   console.log(table);
 }
+
+// While a job on the clock waits, the last line of a terminal says how long still. It
+// makes way for whatever is said next.
+const waitingLine = (out) => (out.isTTY ? (left) => out.write(`\r\x1b[K${left > 0 ? `Next pass in ${countDown(left)}` : ''}`) : undefined);
 
 main().catch(err => {
   console.error(`failed: ${err?.message || err}`);

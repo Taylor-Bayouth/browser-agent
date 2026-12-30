@@ -3,10 +3,10 @@
 
 // The start page: the runner (./index.js) behind a page in the browser. It is
 // what `browser-agent` opens when it is given no goal (and `npm start`): type a
-// goal, choose how it should run, press Start, and watch it work. Every option
-// the command has is on the page, the settings the command reads from .env are
-// under Settings, and the jobs (./job.js) and runs in the runs folder are listed
-// with how they stand or ended. A job is the same folder here and for the command.
+// goal, press Start, and watch it work. What can be chosen for a goal is on the
+// form, what is set once is under Settings, with the settings the command reads
+// from .env, and the jobs (./job.js) and runs in the runs folder are listed with how
+// they stand or ended. A job is the same folder here and for the command.
 //
 // A web server on this computer only, for one person: it serves one page
 // (./ui.html), starts one run at a time, and passes the run's progress, its
@@ -29,7 +29,7 @@ const { filesIn, isJob, replaceFile, unusedPath } = require('./files');
 const { DEFAULTS: ROW_LIMITS, openTable, rowNumbers, runDue, runJob, tally } = require('./job');
 const { createListing, isTable } = require('./listing');
 const { toEvent } = require('./log');
-const { OPTIONS, KEPT, FORM, forRun, formOf } = require('./options');
+const { OPTIONS, KEPT, STAYS, USUAL, FORM, forRun, formOf } = require('./options');
 const { qrCode } = require('./qr');
 const { modelsOf, saveForm, shownSettings, viewPortOf } = require('./settings');
 const { safeName } = require('../lib/output');
@@ -45,12 +45,10 @@ const FACES = JSON.stringify({
 }).replaceAll('<', '\\u003c');
 const CLOCK_MS = 500;             // how often the clock of the jobs is looked at
 
-// The flags of the form's options, which the page shows, and writes a run down as a command with.
+const EXAMPLE = path.join(__dirname, 'cities.csv');   // a table to try the page with
+
+// The flags of the form's options, which the page writes a run down as a command with.
 const FLAGS = { folder: { flag: '--out' }, ...Object.fromEntries(Object.keys(FORM).map(name => [name, { flag: OPTIONS[name].flag, sets: OPTIONS[name].sets }])) };
-// What the form remembers from one start of the page to the next. Not the
-// model (Settings has the one that is used unless a run names another), and
-// never auto-approve: going ahead without asking is chosen each time.
-const REMEMBERED = Object.keys(FORM).filter(name => !OPTIONS[name].once);
 // What the form leaves empty is taken out of a job.
 const NOTHING = Object.fromEntries(KEPT.map(name => [name, '']));
 // What a job is told for this once, which leaves its clock as it is.
@@ -65,6 +63,17 @@ function chromeTint() {
     return m ? `#${m[1]}` : null;
   } catch { return null; /* a settings file with a mistake in it: the run says so when it starts */ }
 }
+
+// The Mac's own window to choose a file, since a browser does not tell a page where a
+// file is. Resolves to its path, or to null when nothing was chosen.
+const CHOOSE = ['tell current application to activate', 'POSIX path of (choose file with prompt "Choose a table" of type {"csv", "tsv", "txt"})'];
+const chooseFile = () => new Promise((resolve, reject) => {
+  execFile('/usr/bin/osascript', CHOOSE.flatMap(line => ['-e', line]), (err, said) => {
+    if (!err) resolve(said.trim());
+    else if (err.message.includes('-128')) resolve(null);   // Cancel
+    else reject(new Error('the window to choose a file did not open: type where the file is instead'));
+  });
+});
 
 // The page for watching from a phone (./view.js), served on `port` to the
 // local network. Resolves to { address, close } once it listens.
@@ -95,12 +104,14 @@ function serveViewPage({ port, watch, stop }) {
 //   env        where the settings are read, and changed when Settings is saved
 //              (default: the environment)
 //   envFile    the file Settings is saved in (default: .env in the working folder)
-//   prefsFile  where the options last used are kept (default: page.json in
+//   prefsFile  where the options that stay are kept (default: page.json in
 //              ~/.browser-agent)
 //   jobsFile   where an earlier version kept saved jobs: they are made into folders
 //              (default: jobs.json in the working folder)
-//   preset     options the form starts from this time, over the ones last used
-//              (the command's flags)
+//   preset     options the page starts from this time, over the ones it kept (the
+//              command's flags)
+//   choose     lets the person choose a file, and gives its path (default: the Mac's
+//              own window for that)
 //   reveal     shows a folder to the person, or with `select` a file in its
 //              folder (default: in the Finder)
 //   viewPage   serves the page for watching from a phone (default: ./view.js)
@@ -116,7 +127,8 @@ function createStartServer({
   envFile = path.resolve('.env'),
   prefsFile = path.join(os.homedir(), '.browser-agent', 'page.json'),
   jobsFile = path.resolve('jobs.json'),
-  preset = {},
+  preset: given = {},
+  choose = chooseFile,
   reveal = (target, select = false) => execFile('open', select ? ['-R', target] : [target]),
   viewPage = serveViewPage,
   notify,
@@ -130,6 +142,9 @@ function createStartServer({
   // text from web pages is shown on the page, and none of it may ever run.
   const nonce = crypto.randomBytes(16).toString('base64');
   const prefs = createPrefs(prefsFile);
+  const preset = { ...given };
+  const defaults = () => ({ ...FORM, ...prefs.get(), ...preset });
+  const usual = () => Object.fromEntries(USUAL.map(name => [name, defaults()[name]]));
   const tint = chromeTint();
 
   // The run this server has going, or had last: of a job, one row's after another's.
@@ -168,15 +183,9 @@ function createStartServer({
     const dir = folder && path.join(runsDir, folder);
     const there = Boolean(dir) && isJob(dir);
     if (!goal && !there) throw new Error('type what the browser should do');
-    if (!goal) {
-      // How a job is to use the mouse is not its own to keep: that is as the form was last left.
-      const usual = Object.entries(prefs.get()).filter(([name]) => !KEPT.includes(name));
-      return goOn(folder, forRun({ ...Object.fromEntries(usual), ...body }));
-    }
-    const options = forRun(body);
-    // The form opens next time as it was left (a bare request is not the form).
-    const chosen = Object.fromEntries(REMEMBERED.filter(field => body[field] !== undefined).map(field => [field, body[field]]));
-    if (Object.keys(chosen).length) prefs.save(chosen);
+    const options = forRun({ ...usual(), ...body });
+    if (!goal) return goOn(folder, options);
+    prefs.save(body, 'form');
     const place = dir || runner.newRunDir(goal, runsDir);
     if (there || options.each || options.every) return goOn(path.basename(place), { ...NOTHING, ...options, goal });
     return carryOut((given) => follow(goal, { ...options, ...given, dir: place }), (result) => { state.result = shown(result); });
@@ -272,14 +281,16 @@ function createStartServer({
       const all = { ...options, ...given, run: follow, notify, log };
       return clock ? runDue(name, all, clock.last) : runJob(name, all);
     }, (last) => {
-      const { dir, settings, rows, ended, cost } = last;
+      const { dir, settings, rows, ran, ended, cost } = last;
       if (last.next) clocks.set(name, { options, last });
       else if (!ONCE.some(option => option in options)) clocks.delete(name);
       if (!latest) return { idle: [ended, ...said, `Nothing is due now: ${tally(last)}`].filter(Boolean).join('\n') };
       // Without a table it was one run, which is shown as any other.
+      const now = rows.filter(({ row }) => ran.includes(row));
+      const done = now.filter(({ status }) => status === 'done').length;
       state.result = !settings.each ? shown(latest) : {
         job: name, folder: name, dir, files: filesIn(dir).filter(file => isTable(file) || file === 'notes.md'), took: Date.now() - began,
-        status: ended ? 'stopped' : 'done', success: !rows.some(({ status }) => ['', 'not done', 'check'].includes(status)), tripwire: latest.tripwire,
+        status: ended ? 'stopped' : 'done', success: done === now.length, ran: { rows: now.length, done }, tripwire: latest.tripwire,
         summary: [ended, ...said].filter(Boolean).join('\n\n'), turns: null, tokens: null, cost,
       };
       return null;
@@ -299,7 +310,7 @@ function createStartServer({
   // Change a job, or set one up, and run nothing (limit).
   const change = (name, options) => runJob(name, { ...options, limit: 0, runsDir, log: (line) => console.error(line) });
   // What the form says is what the job is from now on.
-  const setUp = async ({ goal, ...form }, name) => change(name, { ...NOTHING, ...forRun(form), goal: String(goal ?? '').trim() });
+  const setUp = async ({ goal, ...form }, name) => change(name, { ...NOTHING, ...forRun({ ...usual(), ...form }), goal: String(goal ?? '').trim() });
 
   // The jobs an earlier version kept in one file, each made into the folder that a job
   // is now. The file stays, under another name.
@@ -366,12 +377,13 @@ function createStartServer({
         // Why the run's input is being held back right now, if it is.
         hold: (state.running && !state.question && browser?.holdState?.()) || null,
         lines: state.lines.slice(from), events: state.events.slice(from), next: state.lines.length,
-        defaults: { ...FORM, ...prefs.get(), ...preset },
+        defaults: defaults(),
         factory: FORM,
         flags: FLAGS,
+        usual: USUAL,
         limits: { run: runner.DEFAULTS, row: ROW_LIMITS },
         settings: shownSettings(env),
-        where: { folder: process.cwd(), runsDir, envFile, home: os.homedir(), tint },
+        where: { folder: process.cwd(), runsDir, envFile, home: os.homedir(), tint, example: EXAMPLE },
         view: shownView(), viewError,
         jobs: jobs.map(job => ({ ...job, next: clocks.get(job.name)?.last.next ?? null })), runs,
       };
@@ -424,17 +436,21 @@ function createStartServer({
       const { columns, rows } = openTable(url.searchParams.get('each'), runsDir);
       return { columns, rows: rows.length };
     },
+    'POST /choose': async () => ({ file: await choose() }),
     'GET /earlier': (body, url) => listing.earlier(url.searchParams.get('name')),
     // What the model of the run on the page was given: the goal, the opening message, the standing instructions.
     'GET /prompt': () => ({ id: state.id, prompt: state.prompt }),
     'POST /settings': async (body) => {
       const was = shownSettings(env);
+      forRun(body);   // what cannot be is refused before anything is saved
       saveForm(body, env, envFile);
+      prefs.save(body, 'settings');
+      for (const name of USUAL) if (body[name] !== undefined) delete preset[name];
       const settings = shownSettings(env);
       // Where the runs are, and the phone page, follow at once when they were changed.
       if (settings.runsDir !== was.runsDir) listing = createListing(runsDir = runner.runsFolder(env));
       if (settings.viewPort !== was.viewPort || viewError) await serveView(viewPortOf(env));
-      return { settings, view: shownView(), viewError };
+      return { settings, defaults: defaults(), view: shownView(), viewError };
     },
     'POST /models': async (body) => ({ models: await modelsOf(body, env, models) }),
   };
@@ -482,28 +498,27 @@ function createStartServer({
   return { server, token, state, stop };
 }
 
-// The options the form was last started with, so that it opens as it was
-// left. A file that cannot be read or written only means it opens as new:
-// remembering is a convenience, and never stops a run.
+// The options that stay from one goal to the next. A file that cannot be read or
+// written only means that the page opens as new: remembering is a convenience, and
+// never stops a run.
 function createPrefs(file) {
-  let kept = {};
+  const kept = {};
   try {
     const read = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (read?.options && typeof read.options === 'object' && !Array.isArray(read.options)) {
-      for (const field of REMEMBERED) {
-        const value = read.options[field];
-        // (An earlier version wrote the usual limits into the form. Now that is what an empty one means.)
-        if (['string', 'number', 'boolean'].includes(typeof value) && String(value) !== String(runner.DEFAULTS[field])) kept[field] = value;
-      }
+      for (const field of STAYS) if (['string', 'number', 'boolean'].includes(typeof read.options[field])) kept[field] = read.options[field];
     }
   } catch { /* none yet */ }
   return {
     get: () => ({ ...kept }),
-    save(options) {
-      kept = options;
+    // Of what was filled in, those that stay that way (see ./options.js).
+    save(options, stays) {
+      const named = STAYS.filter(name => OPTIONS[name].stays === stays && options[name] !== undefined);
+      if (!named.length) return;
+      Object.assign(kept, Object.fromEntries(named.map(name => [name, options[name]])));
       try {
         fs.mkdirSync(path.dirname(file), { recursive: true });
-        replaceFile(file, `${JSON.stringify({ options }, null, 2)}\n`);
+        replaceFile(file, `${JSON.stringify({ options: kept }, null, 2)}\n`);
       } catch { /* not kept this time */ }
     },
   };

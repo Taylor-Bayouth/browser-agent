@@ -229,31 +229,33 @@ runs in the terminal.
 ### The start page
 
 `browser-agent` with no goal (or `npm start`) opens a page in Safari: a box for
-the goal and a Start button, with everything the command can do within reach.
-Four buttons over the goal set the form up for the kind of work it is:
+the goal and a Start button. Most goals need no more than that. Two things can be
+added to one, and four examples under the empty box show what comes of it:
 
-| Button | What it is for | On the command line |
+| Example | What it is for | On the command line |
 |---|---|---|
-| **Research** | Looks things up, and saves what it finds. | `--read-only` |
-| **Errand** | Gets one thing done for you, and asks before it buys, sends or posts. | no options |
-| **Iterate** | Does the same for [every row of a table](#one-goal-for-every-row-of-a-table). | `--job <name> --each <table>` |
-| **Watch** | Looks again [on a clock](#the-same-job-on-a-clock), and says what changed. | `--job <name> --every 6h --read-only` |
+| **Look something up** | It looks, and saves what it finds. | `--read-only` |
+| **Get something done** | It does one thing for you, and asks before it sends or buys. | no options |
+| **Go through a table** | **Use a table**: it does the same for [every row](#one-goal-for-every-row-of-a-table). | `--job <name> --each <table>` |
+| **Keep an eye on something** | **Repeat**: it looks again [on a clock](#the-same-job-on-a-clock), and says what changed. | `--job <name> --every 6h --read-only` |
 
-- **Every option is on the page.** The three you choose most often sit under
-  the goal: your signed-in windows or a private one; whether it only reads, asks
-  you first or goes ahead by itself; and whether the model sees its screenshots.
-  So do what it is to write down and what proves that it worked. **More options**
-  has the rest, each with the flag it stands for: the model for this run, the
-  folder, the two limits, and how it shares the mouse and keyboard with you. One line
-  under the form says in plain words what the run will do, and **Copy as a
-  command** gives the same run as a line for the terminal. Options given with
-  the command (`browser-agent --private --max-turns 50`) are what the form
-  starts from; otherwise it opens as you last used it, except auto-approve,
-  which is chosen each time.
-- **A table** can be a file, or one that an earlier run or job saved: the field
-  offers those. The page shows its columns, and a click puts one in the goal.
-  **Try 3 rows** runs three and stops, so that you see what comes of them before
-  the rest.
+- **What it will do stands in a sentence** under the goal: "Works in your
+  signed-in windows, asks you before it sends or buys, and stops after 2 hours."
+  Click the words you want to be different. The windows stay as you last used them.
+  Everything else is for that goal alone, going ahead without asking above all.
+- **A table** is a file you choose, or one that an earlier run or job saved. The
+  page shows its columns: a click puts one in the goal, and "a column to fill in"
+  adds one. A table that has not been tried begins with **Try 3 rows**, so that you
+  see what comes of them, and what the page said, before **Run the other 237**.
+- **Repeat** asks one thing: what it is to tell you of when it changes. Left
+  empty, it tells you every time.
+- **What is set once is under Settings**: the model and whether it can read images,
+  what the agent does when you use the mouse, the icon in the menu bar. The
+  options that few need are on the command line alone. When a job has one, the page
+  names it under the sentence, and a click takes it out.
+- **The ⋯ menu** saves a goal as a job, or copies it as a command for the
+  terminal. Options given when the page is opened (`browser-agent --private`) are
+  what it starts from.
 - **While a run goes** the page shows each step as the model takes it, in
   plain words with the model's own note, plus the time, the steps, the tokens
   and the cost so far. Beside them the logo looks back at you, and its face is
@@ -265,9 +267,10 @@ Four buttons over the goal set the form up for the kind of work it is:
   stopped and started again to add to a goal. Stop ends the run. The full log,
   and exactly what the model was told at the start, are a tab away.
 - **When it ends**, or the model has a question, the page comes back to the
-  front: how it ended, the summary, the files that were saved (a click shows
-  one in the Finder), and buttons to open the folder, continue in it, run it
-  again with the same options, or go through the rows of a table it saved.
+  front: how it ended, the summary, what the page said that shows it, the files that
+  were saved (a click shows one in the Finder), and buttons to open the folder,
+  continue in it, run it again with the same options, or go through the rows of a
+  table it saved.
 - **Jobs.** A goal with a table or a clock is a job, and **Save as a job** makes
   one of any goal, to run again with one click. Its card says how it stands: how
   many rows are done and left, what has changed, when it looks again, and which
@@ -283,7 +286,8 @@ Four buttons over the goal set the form up for the kind of work it is:
 - **Settings** has what `.env` holds, so nothing has to be edited by hand: the
   model and where it runs (OpenAI, OpenRouter, Ollama or LM Studio on this Mac,
   or any other server's address), the API key, a button that checks the
-  connection and lists the server's models, the fine tuning, the runs folder,
+  connection and lists the server's models, the fine tuning, how it works beside you
+  (kept in `~/.browser-agent/page.json`, not in `.env`), the runs folder,
   the page for a phone (with a QR code to scan), and where Chrome is if it is
   somewhere unusual. Saving writes those lines of `.env` in the folder
   the page was started in and leaves every other line as it was; the next run
@@ -322,7 +326,7 @@ runs share a table:
 browser-agent --job prices --each products.csv --read-only --fill "price, in stock" \
   "Find {{product}} on shop.example and read its price and whether it is in stock"
 
-browser-agent --job update --each prices --proof "Product saved" \
+browser-agent --job update --each prices \
   "In the admin at admin.example, set the price of {{product}} to {{price}}"
 ```
 
@@ -343,9 +347,13 @@ done twice:
   again**, also when the program was cut off in the middle. It says `check`.
   Look at it, then `--retry 14,27-30` runs it again, or `--done 14` counts it as
   done. A row that failed before it changed anything is tried again by itself.
-- **`--proof`** counts a row as done only when its text came up on a page after
-  the model did something. Choose one that shows at no other time. Without it,
-  done is the model's word.
+- **A row has to show that it worked.** When its run changed something, the model quotes the
+  words on the page that say so ("Product saved"), and the runner checks that they
+  came up after the model did something, and were not there before. They are in the
+  table, under `run proof`, and rows that were told something else than most are
+  pointed out. What the words mean is yours to judge: read them after the first few
+  rows. If you know them beforehand, `--proof "Product saved"` counts a row as done
+  only with those.
 - **The model still asks** before it sends, buys or cannot undo something, for
   every row. Answer `yes to all` once the first ones look right, or start with
   `--auto-approve`.
@@ -376,7 +384,9 @@ browser-agent --job prices --every 6h
 every `30m`, `6h` or `1d`, and tells you what it found to be different, in a
 notification and in `changes.csv` in the job's folder (which column, what it was,
 what it is now, and when). A price that is only written another way (`$39.00` for
-`$39`) is no change, and a page that could not be read keeps its last text.
+`$39`) is no change, and a page that could not be read keeps its last text. A job
+that writes nothing down (no `--fill`) has nothing to compare, so it tells you each
+time what came of it. While it waits, the terminal counts down to the next time.
 Started again, it goes on where it was.
 
 The clock never repeats a job that changes things on a site. On one like `update`
@@ -419,12 +429,12 @@ was asleep does what was due when it wakes.
 | `BROWSER_AGENT_RUNS_DIR` | `--runs-dir <folder>` | Where new run folders go. Default: `runs/` in the folder you run from. A leading `~` is your home folder. The start page uses it too. Each run's folder is named by the goal's first words, for example `Book a table at Nopa`; later runs of the same name get ` (1)`, ` (2)` and so on. The runs of a job are in the job's own folder, named by when they started. |
 | | `--out <folder>` | The run's folder. Default: a new one in the runs folder. Name the folder of an earlier run to continue it. |
 | | `--private` | Work in a private window with no sign-ins, cookies or history, removed when the run ends. By default the runner uses the agent Chrome’s signed-in windows. On success it closes only tabs Chrome and the input driver trace to this run’s clicks or keystrokes. Other tabs stay open. A failed or stopped run, or `done` with `leave_open`, keeps all tabs open. |
-| | `--auto-approve` | Do not ask before spending money, sending or posting in your name, or anything that cannot be undone: the model goes ahead when the goal calls for it and lists each such step in its summary. It still asks you to sign in and to make choices only you can make. On the start page: Auto-approve, off every time the page opens. |
-| | `--images` | Also show the model the screenshots it takes. Only for a model that can read images. `capture_burst` and `keep_frame` are offered only with it. On the start page this switch, like the signed-in one, is on by default. |
+| | `--auto-approve` | Do not ask before spending money, sending or posting in your name, or anything that cannot be undone: the model goes ahead when the goal calls for it and lists each such step in its summary. It still asks you to sign in and to make choices only you can make. On the start page: "goes ahead without asking", which is chosen for each goal. |
+| | `--images` | Also show the model the screenshots it takes. Only for a model that can read images. `capture_burst` and `keep_frame` are offered only with it. On the start page it is a switch under Settings, on by default. |
 | | `--max-turns <n>`, `--minutes <n>` | Defaults to 1000 turns and 120 minutes of working time. At the time limit the runner cancels a pending model request and stops starting tool calls. A tool call already underway can finish. Time spent waiting for your answer is excluded. |
-| | `--read-only` | The model is told to look things up and change nothing on any site. It is not a lock. On the start page: Only read. |
+| | `--read-only` | The model is told to look things up and change nothing on any site. It is not a lock. On the start page: "only looks". |
 | | `--fill <names>` | What to hand back, with commas between. Printed as JSON; for a job, columns of its table. |
-| | `--proof <text>` | Count the goal as met only if this text came up on a page after the model did something. |
+| | `--proof <text>` | When you know the words that show that it worked: count the goal as met only if they came up on a page after the model did something. Without it the model quotes what the page said, and the runner checks that it saw that come up. |
 | | `--job <name>`, `--each <table>` | Do the goal for [every row of a table](#one-goal-for-every-row-of-a-table). For a job, `--max-turns` and `--minutes` are for one row, and default to 100 and 15. |
 | | `--every <time>`, `--again` | For a job: keep at it [on a clock](#the-same-job-on-a-clock) (`30m`, `6h`, `1d`; `0` takes it off); do all of it once more, now. |
 | | `--limit <n>`, `--retry <rows>`, `--done <rows>` | For a job: run at most this many rows now (`0` sets it up and runs none); run these rows again (`14,27-30`) and no others; count these rows as done and run nothing. |
@@ -457,7 +467,7 @@ What the runner adds to the browser's own tools is small on purpose:
   `list_files` run. The line is
   written in the log and shown with the result, next to the number of files in
   the folder, so you can hold one against the other. The runner itself does not
-  check it, unless you give it a `--proof`. The model can change the line, but only with a reason, and every
+  check it: what it checks is the proof (see `done`). The model can change the line, but only with a reason, and every
   version is kept: the result, the start page and the log show the first one
   next to the one it ended with.
 - **Four file tools** (`write_file`, `append_file`, `read_file`, `list_files`) that work only
@@ -511,7 +521,10 @@ What the runner adds to the browser's own tools is small on purpose:
   conversation. They run in order; if one fails, or a field does not end up
   holding what was typed, the rest are not carried out. A step that sends, posts
   or buys is to go in a reply of its own.
-- **`done`**, which ends the run with a summary and whether the goal was met.
+- **`done`**, which ends the run with a summary and whether the goal was met. A
+  model that changed something on a site also quotes the words on the page that show
+  that it worked. The runner checks that it saw them come up, and you are shown
+  them, or told that nothing on the page confirmed it.
   On success, a signed-in run closes tabs traced to its clicks or keystrokes.
   The model can keep them open for you with `leave_open`.
 

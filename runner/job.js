@@ -59,15 +59,17 @@ const { localTime, oneLine, sameText, squash } = require('./words');
 const SETTINGS = ['goal', ...KEPT];
 const DEFAULTS = { maxTurns: 100, minutes: 15 };   // for one row of a table
 const STATUS = 'run status';                       // the columns a job adds to its table,
+const PROOF = 'run proof';                          // (of these one only when it changes things)
 const SUMMARY = 'run summary';
 const FOLDER = 'run folder';
-const ADDED = [STATUS, SUMMARY, FOLDER];
+const OWN = [STATUS, PROOF, SUMMARY, FOLDER];
+const ADDED = [STATUS, SUMMARY, FOLDER];           // what tells a table that a job has written: an earlier version had no proof
 const CHANGE = ['changed', 'was', 'now', 'when'];  // and those of changes.csv, after the table's own
 const GIVE_UP = 5;                                 // rows in a row not done: then it is not the rows
 const WORDS = { done: 'done', check: 'to check', 'not done': 'not done', skipped: 'skipped', waiting: 'waiting for the job before', '': 'left' };
 const YES_TO_ALL = /^\W*yes to all\b/i;
 const STOPPED = 'stopped by the user';
-const LOOK_MS = 60000;                             // how long a wait goes by without a look at the clock: a Mac that slept is late
+const LOOK_MS = 1000;                              // how often a wait looks at the clock: a Mac that slept is late
 
 // One process at a time works on a job: two would both take the next row.
 function takeJob(dir) {
@@ -141,7 +143,7 @@ function openTable(each, runsDir) {
   const written = ADDED.every(column => columns.includes(column));
   return {
     file, each: job || file, separator,
-    columns: columns.filter(column => !written || !ADDED.includes(column)),
+    columns: columns.filter(column => !written || !OWN.includes(column)),
     rows: rows.map(row => ({ ...row, ready: !written || row.values[STATUS] === 'done' })),
     news: settingsOf(path.dirname(file)).fill || [],
     ofChanges: CHANGE.every(column => columns.includes(column)),
@@ -160,7 +162,7 @@ function columnsNamed({ goal, proof, fill: asked = [] }, columns) {
   const fill = asked.map(text => columnOf(text) || text);
   const clash = fill.find(column => needed.includes(column));
   if (clash) throw new Error(`${clash} cannot be both given to the run and filled in by it: fill in a column of another name`);
-  const taken = ADDED.find(column => columnOf(column) || fill.some(text => squash(text) === column));
+  const taken = OWN.find(column => columnOf(column) || fill.some(text => squash(text) === column));
   if (taken) throw new Error(`the job writes a column named ${taken} itself: rename the one in the table`);
   return { needed, fill };
 }
@@ -249,19 +251,36 @@ function openJob(dir, opts = {}) {
   };
   const standing = (row) => {
     const entry = entryOf(row);
-    const { status = '', summary = '', folder = '' } = entry || passedOver(row) || {};
-    return { row: row.n, label: label(row), status, summary, folder, filled: { ...lastFilled(row), ...entry?.filled } };
+    const { status = '', summary = '', folder = '', proof = null } = entry || passedOver(row) || {};
+    return { row: row.n, label: label(row), status, summary, folder, proof, filled: { ...lastFilled(row), ...entry?.filled } };
+  };
+  // What the pages said when rows were done: the words that came up for most of them, for
+  // how many, and the rows for which it was something else, or nothing. Numbers and a row's
+  // own texts make no difference: "Order 1001 placed" and "Order 1002 placed" are the same.
+  // Null when no row changed anything. (Nor does a row count that a person found done.)
+  const proofs = () => {
+    const kinds = new Map();
+    for (const row of rows) {
+      const stands = standing(row);
+      if (stands.status !== 'done' || entryOf(row).proof === undefined) continue;
+      const own = Object.values(textsOf(row)).map(squash).filter(text => text.length > 1);
+      const kind = own.reduce((words, text) => words.replaceAll(text, '…'), squash(stands.proof)).replace(/\d+/g, '#');
+      if (!kinds.has(kind)) kinds.set(kind, []);
+      kinds.get(kind).push(stands);
+    }
+    const [most, ...others] = [...kinds.values()].sort((a, b) => b.length - a.length);
+    return [most, ...others].flat().some(row => row?.proof != null) ? { words: most[0].proof || '', rows: most.length, others: others.flat() } : null;
   };
 
   return {
-    dir, settings, fill, rows, record, textsOf, passedOver, isDue, changes, label, standing,
+    dir, settings, fill, rows, record, textsOf, passedOver, isDue, changes, label, standing, proofs,
     save(log) {
       writeOwn(dir, 'table', {
-        separator, columns: [...new Set([...columns, ...fill, ...ADDED])],
+        separator, columns: [...new Set([...columns, ...fill, ...(settings.readOnly ? ADDED : OWN)])],
         rows: rows.map((row) => {
-          const { status, summary, folder, filled } = standing(row);
+          const { status, summary, folder, proof, filled } = standing(row);
           const texts = fill.map(column => [column, row.values[column]?.trim() ? row.values[column] : filled[column]]);
-          return { n: row.n, values: { ...row.values, ...Object.fromEntries(texts), [STATUS]: status, [SUMMARY]: summary, [FOLDER]: folder } };
+          return { n: row.n, values: { ...row.values, ...Object.fromEntries(texts), [STATUS]: status, [PROOF]: proof || '', [SUMMARY]: summary, [FOLDER]: folder } };
         }),
       }, log);
       if (!record.changes.length && !(settings.every && fill.length)) return;
@@ -274,8 +293,8 @@ function openJob(dir, opts = {}) {
 // How a job stands, for whoever lists jobs (the start page). It only reads, and
 // does not throw: `error` says why the job could not start, or is null.
 //
-// Returns { settings, rows (as runJob() does), due, changes: [{ label, column, was,
-// now, when }], error }: `due` is how many rows a call would run now, and the
+// Returns { settings, rows and proof (as runJob() does), due, changes: [{ label, column,
+// was, now, when }], error }: `due` is how many rows a call would run now, and the
 // changes are all there ever were, oldest first.
 function readJob(dir) {
   let settings = {};
@@ -283,10 +302,10 @@ function readJob(dir) {
     settings = settingsOf(dir);
     const job = openJob(dir);
     return {
-      settings: job.settings, rows: job.rows.map(job.standing), due: job.rows.filter(job.isDue).length, error: null,
+      settings: job.settings, rows: job.rows.map(job.standing), proof: job.proofs(), due: job.rows.filter(job.isDue).length, error: null,
       changes: job.record.changes.map(({ row, values }) => ({ label: job.label({ n: row, values }), column: values.changed, was: values.was, now: values.now, when: values.when })),
     };
-  } catch (err) { return { settings, rows: [], due: 0, changes: [], error: err.message }; }
+  } catch (err) { return { settings, rows: [], proof: null, due: 0, changes: [], error: err.message }; }
 }
 
 // The same in a few words, of what readJob() or runJob() has returned: "12 done, 2 to
@@ -311,7 +330,9 @@ function tally({ settings, rows }) {
 //   proof, readOnly, signedIn, images, maxTurns, minutes   as for run(). With a
 //              table the limits are for one row, and lower (100 turns, 15 minutes)
 //   every      the clock, such as '6h': a call does what is due by then, and says
-//              when the next is (see watchJob). 0 takes the job off it
+//              when the next is (see watchJob). 0 takes the job off it. A person is
+//              told of what fill finds to be different, or without it of what came
+//              of each time
 //   again      begin a new pass now
 //   limit      at most this many rows now. 0 runs none: the job is there then, for
 //              another to take its table
@@ -327,10 +348,12 @@ function tally({ settings, rows }) {
 // (goal, options, { label, at, of }), the last being what the row is called, and
 // which it is of how many.
 //
-// Returns { dir, table, settings, rows: [{ row, label, status, summary, folder,
-// filled }], changes: [{ row, column, was, now }], ended, cost, next }. `ended` says
-// why it stopped before it was through, or is null; `next` is when it is due again,
-// as a Date, or null when it is not.
+// Returns { dir, table, settings, rows: [{ row, label, status, summary, folder, proof,
+// filled }], ran, proof, changes: [{ row, column, was, now }], ended, cost, next }.
+// `ran` are the numbers of the rows that were run now. `proof` is what the pages said when
+// rows were done, { words, rows, others }: the words that came up for most, for how many,
+// and the rows with something else; or null. `ended` says why it stopped before it was
+// through, or is null; `next` is when it is due again, as a Date, or null when it is not.
 async function runJob(name, opts = {}) {
   if (typeof name !== 'string' || !name.trim() || name.startsWith('.') || path.basename(name) !== name) throw new Error('a job needs a plain name, such as prices');
   const dir = path.join(path.resolve(opts.runsDir || runsFolder()), name);
@@ -374,6 +397,7 @@ async function goThrough(job, opts) {
   const turn = (row) => record.tried.get(row.n) || 0;
   const queue = rows.filter(job.isDue).sort((a, b) => turn(a) - turn(b)).slice(0, opts.limit);
   const changes = [];
+  const ran = [];
   const told = [];   // what the user has said meanwhile
   let { autoApprove } = opts;
   let ended = opts.signal?.aborted ? STOPPED : null;
@@ -406,9 +430,10 @@ async function goThrough(job, opts) {
     const filled = Object.fromEntries(Object.entries(result.filled || {}).filter(([, text]) => text || result.success));
     const changed = result.success ? job.changes(row, filled) : [];
     record.keep({
-      ...entry, status, summary: oneLine(result.summary), filled,
+      ...entry, status, summary: oneLine(result.summary), filled, proof: result.proof,
       changes: changed.map(({ column, was, now }) => ({ ...row.values, changed: column, was, now, when: localTime(new Date()) })),
     });
+    ran.push(row.n);
     job.save(log);
     const read = Object.entries(filled).map(([column, text]) => `${column}: ${oneLine(text) || '(empty)'}`).join(', ');
     log(`=== ${label(row)}: ${status}${read && ` · ${read}`}${status === 'done' ? '' : `: ${oneLine(result.summary)}`}`);
@@ -434,13 +459,19 @@ async function goThrough(job, opts) {
   const left = queue.map(standing).filter(({ status }) => status === 'check' || (status === 'not done' && !(next && repeats)));
   if (ended !== STOPPED && (ended || left.length)) {
     tell(settings.each ? [ended, left.length && `Look at row ${rowRanges(left.map(({ row }) => row))}`].filter(Boolean).join('. ') : `${left[0].status}: ${left[0].summary}`);
+  } else if (every && ran.length && !job.fill.length) {
+    // With nothing written down there is nothing to hold against the time before.
+    const now = rows.filter(({ n }) => ran.includes(n)).map(standing);
+    const how = tally({ settings, rows: now });
+    tell(settings.each ? how : how === 'done' ? now[0].summary : `${how}: ${now[0].summary}`);
   }
-  return { dir, table: path.join(dir, 'table.csv'), settings, rows: rows.map(standing), changes, ended, cost, next };
+  return { dir, table: path.join(dir, 'table.csv'), settings, rows: rows.map(standing), ran, proof: job.proofs(), changes, ended, cost, next };
 }
 
 // Keep at a job that has a clock (`every`): run it, wait until it is due again,
 // and so on, until it is stopped. Without a clock it is run once, as by runJob.
-// `onPass` is given the result of each time, and the last one is returned.
+// `onPass` is given the result of each time, and the last one is returned. While it
+// waits, `onWait` hears every second how many milliseconds are left, and then 0.
 //
 // Nothing goes on between two times: the job can be run by hand meanwhile, and
 // after a restart it waits for the same moment as before.
@@ -449,8 +480,13 @@ async function watchJob(name, opts = {}) {
   for (;;) {
     opts.onPass?.(result);
     if (!result.next) return result;
-    while (!opts.signal?.aborted && Date.now() < +result.next) await sleep(Math.min(result.next - Date.now(), LOOK_MS), null, { signal: opts.signal }).catch(() => {});
-    if (opts.signal?.aborted) return { ...result, changes: [], ended: STOPPED, next: null };
+    while (!opts.signal?.aborted && Date.now() < +result.next) {
+      const left = result.next - Date.now();
+      opts.onWait?.(left);
+      await sleep(left % LOOK_MS || LOOK_MS, null, { signal: opts.signal }).catch(() => {});
+    }
+    opts.onWait?.(0);
+    if (opts.signal?.aborted) return { ...result, ran: [], changes: [], ended: STOPPED, next: null };
     result = await runDue(name, opts, result);
   }
 }
@@ -463,7 +499,7 @@ async function watchJob(name, opts = {}) {
 async function runDue(name, opts, last) {
   try { return await runJob(name, { ...passing(opts), byClock: true }); } catch (err) {
     (opts.notify || notify)(name, `It could not start: ${err.message}`);
-    return { ...last, changes: [], ended: err.message, next: new Date(Date.now() + spanOf(last.settings.every)) };
+    return { ...last, ran: [], changes: [], ended: err.message, next: new Date(Date.now() + spanOf(last.settings.every)) };
   }
 }
 
