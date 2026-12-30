@@ -15,17 +15,31 @@ const { toolDefinitions } = require('../lib/tools');
 const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go, said, statusOf, STATUS } = require('./stand-ins');
 
 (async () => {
-  await test('a new run folder is named by when it started and the goal, and never reuses one', async () => {
+  await test('a new run folder is named by its goal, and numbered when the name is taken', async () => {
     const { newRunDir, runsFolder } = require('../runner/index');
+    const { unusedPath } = require('../runner/files');
     const root = tmp();
-    const when = new Date(2026, 11, 21, 9, 5, 30);
-    const first = newRunDir('Book a table at Nopa: 2 people, 7pm!', root, when);
-    assert.strictEqual(path.basename(first), '2026-12-21 09.05 Book a table at Nopa 2 people 7pm');
-    fs.mkdirSync(first);
-    assert.strictEqual(path.basename(newRunDir('Book a table at Nopa: 2 people, 7pm!', root, when)), '2026-12-21 09.05 Book a table at Nopa 2 people 7pm (2)');
-    const long = path.basename(newRunDir('find every review of the new cafe on the corner and save them to a file', root, when));
-    assert.strictEqual(long, '2026-12-21 09.05 find every review of the new cafe on the corner');
-    assert.strictEqual(path.basename(newRunDir('???', root, when)), '2026-12-21 09.05');
+    const next = (goal) => path.basename(newRunDir(goal, root));
+    const make = (name) => fs.mkdirSync(path.join(root, name));
+    assert.strictEqual(next('Book a table at Nopa: 2 people, 7pm!'), 'Book a table at Nopa 2 people 7pm');
+    assert.strictEqual(next('find every review of the new cafe on the corner and save them to a file'), 'find every review of the new cafe on the corner');
+    assert.strictEqual(next('Go to https://www.example.com and read it'), 'Go to example com and read it');
+    assert.strictEqual(next('???'), 'Run');
+    assert.strictEqual(newRunDir('anything', path.join(root, 'not there yet')), path.join(root, 'not there yet', 'anything'));
+
+    make('Check the prices');
+    assert.strictEqual(next('Check the prices'), 'Check the prices (1)');
+    make('Check the prices (1)');
+    make('Check the prices (4)');
+    make('Check the prices (old)');
+    make('Check the mail (9)');
+    assert.strictEqual(next('Check the prices'), 'Check the prices (5)', 'one more than the highest, so a deleted number is not used again');
+    for (const name of ['table.csv', 'table (1).csv', 'table (2).csv']) {
+      assert.strictEqual(path.basename(unusedPath(path.join(root, 'table'), '.csv')), name, 'the number comes before the extension');
+      make(name);
+    }
+    const sameToIt = fs.existsSync(path.join(root, 'CHECK THE PRICES'));   // a Mac's file system
+    assert.strictEqual(next('check the prices'), sameToIt ? 'check the prices (5)' : 'check the prices');
     assert.strictEqual(runsFolder({}), path.resolve('runs'));
     assert.strictEqual(runsFolder({ BROWSER_AGENT_RUNS_DIR: '~/agent runs' }), path.join(os.homedir(), 'agent runs'));
   });

@@ -8,7 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { safeName } = require('../lib/output');
-const { clean, oneLine, localTime, plural } = require('./words');
+const { clean, oneLine, plural } = require('./words');
 
 const LOG_NAME = 'run.log';        // the runner's own file in the folder; the model cannot touch it (see ./log.js)
 const LIST_LIMIT = 200;            // files named in one list_files answer
@@ -50,11 +50,15 @@ function writerOf(file) {
   } catch { return null; }   // it is gone
 }
 
-// A path nothing has yet: "name", or "name (2)", "name (3)", …
+// A path nothing has yet: "name", or "name (1)", "name (2)", …. The number is one more
+// than the highest there, so a higher one is later even when some were deleted. (Whether
+// a name is there is asked of the file system: to a Mac, Prices and prices are one.)
 function unusedPath(name, extension = '') {
-  let file = `${name}${extension}`;
-  for (let n = 2; fs.existsSync(file); n++) file = `${name} (${n})${extension}`;
-  return file;
+  const numbered = (n) => `${name}${n ? ` (${n})` : ''}${extension}`;
+  let there = [];
+  try { there = fs.readdirSync(path.dirname(name)); } catch { /* that folder is not there yet */ }
+  const numbers = new Set([0, ...there.map(other => Number(/ \((\d{1,9})\)(?=[^()]*$)/.exec(other)?.[1] ?? 0))]);
+  return numbered(Math.max(-1, ...[...numbers].filter(n => fs.existsSync(numbered(n)))) + 1);
 }
 
 // A path as a person writes it: a leading ~ is the home folder.
@@ -90,17 +94,12 @@ function folderCount(names) {
   return `${plural(names.length, 'file')}: ${shownTypes.join(', ')}`;
 }
 
-// A new folder for a run, under runsDir: "<date> <time> <the goal's first
-// words>", for example "2026-12-21 14.30 Book a table at Nopa". Date first so
-// the folders sort by when they ran. A name already taken gets " (2)", " (3)", …
-// A job is run more than once, so the name of its folder has no date.
-function newRunDir(goal, runsDir = 'runs', now = new Date()) {
-  return unusedPath(path.join(runsDir, `${localTime(now, '.')} ${firstWords(goal)}`.trim()));
-}
-const newJobDir = (goal, runsDir) => unusedPath(path.join(runsDir, firstWords(goal) || 'job'));
-function firstWords(goal) {
-  const words = goal.replace(/[^\p{L}\p{N}'&+-]+/gu, ' ').trim();
-  return words.length > 50 ? words.slice(0, 51).replace(/\s+\S*$/, '') || words.slice(0, 50) : words;
+// A new folder for a run or a job, under runsDir: the goal's first words, for example
+// "Book a table at Nopa". When a run was is in its log, and the start page sorts by that.
+function newRunDir(goal, runsDir = 'runs') {
+  const words = goal.replace(/\bhttps?:\/\/(www\.)?/gi, '').replace(/[^\p{L}\p{N}'&+-]+/gu, ' ').trim();
+  const name = words.length > 50 ? words.slice(0, 51).replace(/\s+\S*$/, '') || words.slice(0, 50) : words;
+  return unusedPath(path.join(runsDir, name || 'Run'));
 }
 
 const lineCount = (text) => (text ? text.replace(/\n$/, '').split('\n').length : 0);
@@ -256,4 +255,4 @@ function addNote(file, note) {
   return 'added to the notes';
 }
 
-module.exports = { LOG_NAME, JOB_FILE, LIST_LIMIT, SHORTENED_MARK, replaceFile, partOf, writerOf, unusedPath, expandHome, runsFolder, isJob, newRunDir, newJobDir, filesIn, folderCount, fileTools, readNotes, addNote };
+module.exports = { LOG_NAME, JOB_FILE, LIST_LIMIT, SHORTENED_MARK, replaceFile, partOf, writerOf, unusedPath, expandHome, runsFolder, isJob, newRunDir, filesIn, folderCount, fileTools, readNotes, addNote };

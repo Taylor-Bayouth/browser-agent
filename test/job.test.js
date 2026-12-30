@@ -491,8 +491,10 @@ async function pageWith(complete) {
     logged('first', '2026-01-02');
     logged('long', '2026-01-03', 60000);
     logged('.hidden', '2026-01-04');
-    fs.mkdirSync(path.join(runsDir, 'begun'));
-    assert.deepStrictEqual(list().runs.map(({ name, goal, status, turns }) => [name, goal, status, turns]), [['long', 'long', 'done', 900], ['first', 'first', 'done', 900], ['begun', '', undefined, undefined]]);
+    for (const name of ['no log', 'begun']) fs.mkdirSync(path.join(runsDir, name));
+    assert.deepStrictEqual(list().runs.map(({ name, goal, status, turns }) => [name, goal, status, turns]), [
+      ['long', 'long', 'done', 900], ['first', 'first', 'done', 900], ['begun', '', undefined, undefined], ['no log', '', undefined, undefined],
+    ]);
     const { log, logCut } = earlier('long');
     assert.deepStrictEqual([Buffer.byteLength(log), logCut, log.endsWith(ended)], [262144, true, true]);
   });
@@ -787,11 +789,11 @@ async function pageWith(complete) {
     const page = await startPage({ dir });
     try {
       const { jobs } = await page.state();
-      assert.deepStrictEqual(jobs.map(({ name, goal, stands }) => [name, goal, stands]), [['Alpha (2)', 'first', 'not run yet'], ['Prices 24-7', 'check the prices', 'not run yet']]);
+      assert.deepStrictEqual(jobs.map(({ name, goal, stands }) => [name, goal, stands]), [['Alpha (1)', 'first', 'not run yet'], ['Prices 24-7', 'check the prices', 'not run yet']]);
       assert.deepStrictEqual((({ maxTurns, minutes, signedIn, images }) => [maxTurns, minutes, signedIn, images])(jobs[1].form), [50, 10, false, true]);
       assert.deepStrictEqual([fs.existsSync(jobsFile), fs.readFileSync(`${jobsFile}.old`, 'utf8')], [false, saved]);
       const [alpha, prices, broken] = page.printed.map(line => String(line).replaceAll(dir, '')).sort();
-      assert.strictEqual(alpha, 'The saved job Alpha is a folder now: /runs/Alpha (2). It asks before it changes something: to go ahead without is chosen each time');
+      assert.strictEqual(alpha, 'The saved job Alpha is a folder now: /runs/Alpha (1). It asks before it changes something: to go ahead without is chosen each time');
       assert.strictEqual(prices, 'The saved job Prices 24/7 is a folder now: /runs/Prices 24-7');
       assert.strictEqual(broken, 'The saved job broken could not be made into a folder: --minutes must be a number above zero. It is in /jobs.json.old');
     } finally { page.close(); }

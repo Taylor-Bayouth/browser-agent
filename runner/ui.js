@@ -25,7 +25,7 @@ const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
 const runner = require('./index');
-const { filesIn, isJob, newJobDir, replaceFile, unusedPath } = require('./files');
+const { filesIn, isJob, replaceFile, unusedPath } = require('./files');
 const { DEFAULTS: ROW_LIMITS, openTable, rowNumbers, runDue, runJob, tally } = require('./job');
 const { createListing, isTable } = require('./listing');
 const { toEvent } = require('./log');
@@ -177,8 +177,9 @@ function createStartServer({
     // The form opens next time as it was left (a bare request is not the form).
     const chosen = Object.fromEntries(REMEMBERED.filter(field => body[field] !== undefined).map(field => [field, body[field]]));
     if (Object.keys(chosen).length) prefs.save(chosen);
-    if (there || options.each || options.every) return goOn(path.basename(dir || newJobDir(goal, runsDir)), { ...NOTHING, ...options, goal });
-    return carryOut((given) => follow(goal, { ...options, ...given, dir: dir || runner.newRunDir(goal, runsDir) }), (result) => { state.result = shown(result); });
+    const place = dir || runner.newRunDir(goal, runsDir);
+    if (there || options.each || options.every) return goOn(path.basename(place), { ...NOTHING, ...options, goal });
+    return carryOut((given) => follow(goal, { ...options, ...given, dir: place }), (result) => { state.result = shown(result); });
   }
   const shown = (result) => ({ ...result, folder: path.relative(runsDir, result.dir) });
 

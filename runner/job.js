@@ -47,7 +47,7 @@ const fs = require('fs');
 const path = require('path');
 const { setTimeout: sleep } = require('timers/promises');
 const { run } = require('./index');
-const { JOB_FILE, replaceFile, writerOf, unusedPath, expandHome, runsFolder, isJob, newRunDir } = require('./files');
+const { JOB_FILE, replaceFile, writerOf, unusedPath, expandHome, runsFolder, isJob } = require('./files');
 const { notify } = require('./notify');
 const { OPTIONS, KEPT, spanOf } = require('./options');
 const { standInsIn } = require('./standins');
@@ -382,7 +382,7 @@ async function goThrough(job, opts) {
   let cost = null;
   for (const [i, row] of queue.entries()) {
     if (ended) break;
-    const folder = newRunDir(settings.each ? `row ${row.n}` : '', path.join(dir, 'runs'));
+    const folder = unusedPath(path.join(dir, 'runs', `${localTime(new Date(), '.')}${settings.each ? ` row ${row.n}` : ''}`));
     log(`\n=== ${label(row)}, ${i + 1} of ${queue.length}`);
     const entry = { row: row.n, folder: path.relative(dir, folder), given: job.textsOf(row) };
     let acted = false;

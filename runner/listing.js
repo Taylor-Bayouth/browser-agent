@@ -71,7 +71,7 @@ function createListing(runsDir) {
     const all = names.map(name => ({ name, log: statOf(path.join(runsDir, name, LOG_NAME)) }));
     const jobs = all.filter(({ name, log }) => !log && isJob(path.join(runsDir, name)));
     // By when each was last worked in; a folder with no log (yet), by its name.
-    const runs = all.filter(one => !jobs.includes(one)).sort((a, b) => (b.log?.mtimeMs ?? 0) - (a.log?.mtimeMs ?? 0) || (a.name < b.name ? 1 : -1));
+    const runs = all.filter(one => !jobs.includes(one)).sort((a, b) => (b.log?.mtimeMs ?? 0) - (a.log?.mtimeMs ?? 0) || a.name.localeCompare(b.name));
     return { jobs: jobs.map(({ name }) => jobEntry(name)).sort((a, b) => a.name.localeCompare(b.name)), runs: runs.slice(0, RUNS_LISTED).map(runEntry) };
   }
 

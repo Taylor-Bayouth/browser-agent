@@ -8,7 +8,7 @@ export interface Completion {
 }
 
 export interface RunOptions {
-  /** The run's folder. Default: a new one in runsDir, named like "2026-12-21 14.30 Book a table". A folder an earlier run used continues that run. */
+  /** The run's folder. Default: a new one in runsDir, named like "Book a table at Nopa". A folder an earlier run used continues that run. */
   dir?: string;
   /** Where new run folders go. Default: BROWSER_AGENT_RUNS_DIR, or runs/ in the working folder. */
   runsDir?: string;
@@ -142,5 +142,5 @@ export interface EarlierRun {
 export function readRun(dir: string): EarlierRun | null;
 /** The folder new run folders go in: BROWSER_AGENT_RUNS_DIR (a leading ~ is the home folder), or runs/ in the working folder. */
 export function runsFolder(env?: Record<string, string | undefined>): string;
-/** A path for a new run folder in runsDir, named by the time and the goal ("2026-12-21 14.30 Book a table at Nopa"). The folder is not made. */
-export function newRunDir(goal: string, runsDir?: string, now?: Date): string;
+/** A path for a new run folder in runsDir, named by the goal's first words ("Book a table at Nopa"). A name already there gets " (1)", " (2)", … The folder is not made. */
+export function newRunDir(goal: string, runsDir?: string): string;
