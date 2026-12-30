@@ -8,7 +8,7 @@ export interface Completion {
 }
 
 export interface RunOptions {
-  /** The run's folder. Default: a new one in runsDir, named like "2026-12-21 14.30 Book a table". A folder an earlier run used continues that run. */
+  /** The run's folder. Default: a new one in runsDir, named like "Book a table at Nopa". A folder an earlier run used continues that run. */
   dir?: string;
   /** Where new run folders go. Default: BROWSER_AGENT_RUNS_DIR, or runs/ in the working folder. */
   runsDir?: string;
@@ -35,6 +35,22 @@ export interface RunOptions {
   executor?: ExecutorOptions;
   /** The model is told not to ask before spending, sending, posting or anything that cannot be undone. Default off. */
   autoApprove?: boolean;
+  /** The model is told to look things up and change nothing on any site: an instruction, not a lock. Default off. */
+  readOnly?: boolean;
+  /** Work in a new tab, closed when the run ends, instead of the tab used last. Default off. */
+  ownTab?: boolean;
+  /** Texts the run works with, by name. The model is shown them as information, and {{name}} in what it types or in an address it loads is replaced with the text itself. */
+  values?: Record<string, string>;
+  /** What the run hands back: done has to give a text for each name, and the result has them in `filled`. */
+  fill?: string[];
+  /** A text that a page shows only once the goal is met, such as "Message sent" (it may hold {{name}}). The run counts as a success only if the runner saw it come up after the run did something. */
+  proof?: string;
+  /** How long done waits for the proof to come up, in seconds. Default 5. */
+  proofSeconds?: number;
+  /** A file of notes that runs share: the model is given the newest, and can add a line for the runs after it. */
+  notes?: string;
+  /** Once, before the first step that can change something on a site: for a caller that must have that on record first. If it throws, the step is not carried out and the run ends. */
+  onAct?: () => void;
   /** What will be true when the goal is finished, if you already know. Without it the model sets it before it starts. */
   finishedWhen?: string;
   /** The model's context window in tokens. With it the run stops cleanly before the conversation passes contextShare of it. */
@@ -72,7 +88,7 @@ export interface RunResult {
   status: 'done' | 'stopped' | 'failed';
   /** 'canary' when the canary stopped the run; otherwise null. */
   tripwire: 'canary' | null;
-  /** true only when the model reported the goal met. */
+  /** true only when the model reported the goal met and, if a proof was asked for, the runner saw it. */
   success: boolean;
   summary: string;
   /** What "finished" means for this goal, the newest version; null when none was set. */
@@ -88,11 +104,17 @@ export interface RunResult {
   tokens: { in: number; out: number; cached: number };
   /** What the run cost in dollars, added up from what the server reported for each reply (OpenRouter does); null when it reported none. */
   cost: number | null;
+  /** What `fill` asked for, by name; null when nothing was asked for or the model never got to done. */
+  filled: Record<string, string> | null;
+  /** Whether the proof was seen; null when none was asked for. */
+  proven: boolean | null;
+  /** The user stopped it, in the menu bar or through `signal`: a host with more runs to do does not go on to the next. */
+  stopChosen: boolean;
 }
 
 export function run(goal: string, options?: RunOptions): Promise<RunResult>;
 export const SYSTEM: string;
-export const DEFAULTS: { maxTurns: number; minutes: number; contextShare: number };
+export const DEFAULTS: { maxTurns: number; minutes: number; contextShare: number; proofSeconds: number };
 /** The model settings kept in the environment (OPENAI_TEMPERATURE, OPENAI_REASONING_EFFORT, OPENAI_CONTEXT_LIMIT, OPENAI_CONTEXT_SHARE), as run() options. */
 export function modelSettings(env?: Record<string, string | undefined>): { temperature?: number; effort?: string; contextLimit?: number; contextShare?: number };
 
@@ -108,6 +130,8 @@ export interface EarlierRun {
   tripwire: 'canary' | null;
   summary: string;
   finishLine: string | null;
+  /** What it handed back (`fill`), or null. */
+  filled: Record<string, string> | null;
   turns: number | null;
   tokens: { in: number; out: number } | null;
   cost: number | null;
@@ -118,5 +142,5 @@ export interface EarlierRun {
 export function readRun(dir: string): EarlierRun | null;
 /** The folder new run folders go in: BROWSER_AGENT_RUNS_DIR (a leading ~ is the home folder), or runs/ in the working folder. */
 export function runsFolder(env?: Record<string, string | undefined>): string;
-/** A path for a new run folder in runsDir, named by the time and the goal ("2026-12-21 14.30 Book a table at Nopa"). The folder is not made. */
-export function newRunDir(goal: string, runsDir?: string, now?: Date): string;
+/** A path for a new run folder in runsDir, named by the goal's first words ("Book a table at Nopa"). A name already there gets " (1)", " (2)", … The folder is not made. */
+export function newRunDir(goal: string, runsDir?: string): string;

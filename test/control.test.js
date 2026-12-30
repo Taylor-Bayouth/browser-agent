@@ -5646,6 +5646,22 @@ async function connectSuite() {
     await assert.rejects(() => openBrowser({ session: makeFakeSession([makeBrief()]), preflight: false, privateWindow: true }), /cannot be used with a session that is passed in/);
   });
 
+  await test('ownTab: a new tab in the ordinary windows, closed with the session, wherever the session is by then', async () => {
+    await withBrowser({ tabs: [{ id: 'GMAIL', url: 'https://mail.google.com/mail/u/0/' }] }, async ({ connect }, world) => {
+      const session = await connect({ port: 9222, ownTab: true });
+      assert.deepStrictEqual([session.privateWindow, world.contextAsks], [false, undefined], 'with the sign-ins of the other tabs');
+      assert.deepStrictEqual(world.created, [{ url: 'about:blank', browserContextId: undefined, newWindow: undefined }]);
+      assert.strictEqual((await session.extract()).readFrom, 'P1');
+      assert.deepStrictEqual((await session.tabs()).map(t => t.id), ['P1', 'GMAIL']);
+      await session.switchToTab('GMAIL');
+      await session.close();
+      assert.deepStrictEqual(world.tabs.map(t => t.id), ['GMAIL'], 'only its own tab went');
+
+      await assert.rejects(() => connect({ port: 9222, ownTab: true, url: 'example.test' }), /ownTab opens a new tab.*use one or the other/);
+    });
+    await assert.rejects(() => openBrowser({ session: makeFakeSession([makeBrief()]), preflight: false, ownTab: true }), /ownTab opens a session of its own/);
+  });
+
   await test('connect attaches to the tab used most recently', async () => {
     await withBrowser({ tabs: [{ id: 'C' }, { id: 'B' }, { id: 'A' }] }, async ({ connect }) => {
       const session = await connect({ port: 9222 });

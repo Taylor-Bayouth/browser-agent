@@ -4,7 +4,7 @@
 // The start page with a pretend model and a pretend browser, for working on
 // the page (runner/ui.html) without a key, a model or a Chrome:
 //
-//   node tools/demo-page.js            a few earlier runs and jobs to look at
+//   node tools/demo-page.js            a few jobs and earlier runs to look at
 //   node tools/demo-page.js --empty    as on a first start: no model, no runs
 //
 // It prints the page's address. The runs are the real loop (runner/index.js)
@@ -12,6 +12,10 @@
 // browser, so the steps, the log and the files are what a real run makes.
 // Everything is kept in a folder of its own (DEMO_DIR, or a new temporary
 // one): no .env is read, and the settings it saves go to that folder.
+//
+// A goal that has a table, or something to write down, is done at a pretend shop,
+// whose prices are not the same each time it looks: products.csv in that folder is
+// a table to try it with. Anything else is about Hacker News.
 //
 // Words in the goal change what the pretend run does:
 //   ask      it asks a question on the way
@@ -27,6 +31,7 @@ const os = require('os');
 const path = require('path');
 const runner = require('../runner');
 const { createStartServer } = require('../runner/ui');
+const { runJob } = require('../runner/job');
 const { toolDefinitions } = require('../lib/tools');
 
 const EMPTY = process.argv.includes('--empty');
@@ -45,22 +50,40 @@ const STORIES = [
   ['Ask HN: What is your most used shell alias?', 198, 412], ['Reverse engineering a parking meter', 176, 54],
 ];
 
-// The replies of the pretend model for a goal, one a turn.
-function script(goal) {
+// The replies of the pretend model at the pretend shop. What there is to write down
+// is in the description of the tool that ends the run.
+let looks = 0;
+function shopping(goal, { values = {}, readOnly }) {
+  const what = Object.values(values)[0] || 'the kettle';
+  const notmet = /\bnotmet\b/i.test(goal);
+  const price = `$${40 + what.length * 7 - (++looks % 4 === 0 ? 5 : 0)}`;
+  return [
+    { calls: [['navigate', { memo: `Looking for ${what}.`, url: 'https://shop.example/' }]] },
+    { calls: [['type', { ref: '@e3', text: what }], ['press', { key: 'Enter' }]] },
+    ...(readOnly ? [] : [{ calls: [['click', { memo: `This is ${what}, and here is the button to save it.`, ref: '@e7' }]] }]),
+    { ends: (names) => ({
+      success: !notmet, summary: notmet ? 'The page went blank after the click on Save, and does not show whether it was saved.' : readOnly ? `shop.example has ${what} for ${price}.` : `Changed ${what} on shop.example, and the page says that it is saved.`,
+      ...(names.length && { values: Object.fromEntries(names.map(name => [name, notmet ? '' : /price|cost/i.test(name) ? price : 'yes'])) }),
+    }) },
+  ];
+}
+
+// And for a goal about Hacker News, one a turn.
+function script(goal, { finishedWhen }) {
   const wants = (word) => new RegExp(`\\b${word}\\b`, 'i').test(goal);
   const rows = (from, to) => Array.from({ length: to - from }, (_, i) => {
     const [title, points, comments] = STORIES[(from + i) % STORIES.length];
     return `"${title}",${points},${comments}`;
   }).join('\n');
   const replies = [
-    { calls: [['set_finish_line', { finished_when: 'stories.csv in the folder holds 30 rows (title, points, comments), one for each story on the Hacker News front page.' }]] },
+    !finishedWhen && { calls: [['set_finish_line', { finished_when: 'stories.csv in the folder holds 30 rows (title, points, comments), one for each story on the Hacker News front page.' }]] },
     { calls: [['navigate', { memo: 'Starting at the Hacker News front page.', url: 'https://news.ycombinator.com/' }]] },
     { calls: [['read_page', { memo: 'The front page lists 30 stories. Each has a title line, and under it a line with its points and comments.', whole: true }]] },
     { calls: [['write_file', { name: 'stories.csv', text: 'title,points,comments\n' }], ['append_file', { name: 'stories.csv', text: rows(0, 10) }]] },
     { calls: [['click', { memo: 'Rows 1 to 10 are saved. Looking at More to see whether the list goes on.', ref: '@e212' }]], fails: true },
     { said: 'The More link is not needed: all 30 stories are on this page. Carrying on with rows 11 to 30.' },
     { calls: [['append_file', { name: 'stories.csv', text: rows(10, 30) }]] },
-  ];
+  ].filter(Boolean);
   if (wants('tools')) {
     const each = [
       ['hover', { ref: '@e12' }], ['type', { ref: '@e3', text: 'fellow stagg kettle' }], ['press', { key: 'Enter' }], ['scroll', { direction: 'down' }],
@@ -93,7 +116,7 @@ function pretendBrowser(dir, speed, state) {
     scroll: (a) => `scrolled ${a.direction}`,
     read_text: (a) => `text of ${a.ref}:\nThe comments under the top story, as the page shows them.\nA second line of them, to show a long answer.\nAnd a third.`,
     take_screenshot: () => 'took a screenshot of the visible page (1440×900) and saved it as screenshot.jpg',
-    click: () => 'clicked "More"',
+    click: (a) => `clicked "${a.ref === '@e7' ? 'Save' : 'More'}"`,
     hover: () => 'moved the mouse onto "Search"',
     type: (a) => `typed "${a.text}" into "Search"`,
     press: (a) => `pressed ${a.key}`,
@@ -144,7 +167,8 @@ function pretendBrowser(dir, speed, state) {
 // `also` is more of the words above, for a run whose goal should not show them.
 function pretendRun(speed = SPEED, also = '') {
   return (goal, opts) => {
-    const replies = script(`${goal} ${also}`);
+    const atTheShop = opts.fill?.length || Object.keys(opts.values || {}).length;
+    const replies = (atTheShop ? shopping : script)(`${goal} ${also}`, opts);
     const state = { reply: null, hold: null, signal: opts.signal };
     const dir = opts.dir;
     fs.mkdirSync(dir, { recursive: true });
@@ -152,11 +176,12 @@ function pretendRun(speed = SPEED, also = '') {
     try { opts.onBrowser?.(browser); } catch { /* the page's concern */ }
     let turn = 0;
     let sent = 5200;
-    const complete = async () => {
+    const complete = async ({ tools }) => {
       await pause(900, speed);
       const reply = replies[Math.min(turn, replies.length - 1)];
       state.reply = reply;
       turn++;
+      if (reply.ends) reply.calls = [['done', reply.ends(Object.keys(tools.find(tool => tool.function.name === 'done').function.parameters.properties.values?.properties || {}))]];
       if (reply.throws) throw new Error(reply.throws);
       sent += 380;
       return {
@@ -181,7 +206,7 @@ async function seed(runsDir) {
   ];
   for (const [goal, ago, also, stopAfter] of past) {
     const at = Date.now() - ago;
-    const dir = runner.newRunDir(goal, runsDir, new Date(at));
+    const dir = runner.newRunDir(goal, runsDir);
     const stopper = new AbortController();
     let lines = 0;
     await pretendRun(0, also)(goal, { dir, now: () => at, signal: stopper.signal, log: () => { if (stopAfter && ++lines > stopAfter * 3) stopper.abort(); } });
@@ -190,15 +215,25 @@ async function seed(runsDir) {
   }
 }
 
+// And jobs: one that reads prices and has found some changed, one that goes through
+// the table of that one and has a row to check, and one that was only set up.
+async function seedJobs(runsDir) {
+  const products = path.join(DIR, 'products.csv');
+  fs.writeFileSync(products, `product,url\n${['Kettle', 'Mug', 'Coffee grinder', 'Kitchen scale', 'Paper filters', 'Tea pot'].map((name, i) => `${name},https://shop.example/${i + 1}`).join('\n')}\n`);
+  const job = (name, opts, also) => runJob(name, { ...opts, runsDir, run: pretendRun(0, also), notify: () => {}, log: () => {} });
+  await job('Prices', { goal: 'Find {{product}} on shop.example and read its price', each: products, fill: ['price', 'in stock'], readOnly: true, every: '6h' });
+  await job('Prices', { again: true });
+  await job('Price tags', { goal: 'In the back office of my shop, set the price of {{product}} to {{price}}', each: 'Prices', proof: 'Saved', limit: 0 });
+  await job('Price tags', { proof: '', limit: 2 });
+  await job('Price tags', { limit: 1 }, 'notmet');
+  await job('Front page', { goal: 'Collect the title, points and comment count of the 30 stories on the Hacker News front page into a CSV.', readOnly: true, signedIn: false, every: '1d', limit: 0 });
+}
+
 async function main() {
   const runsDir = path.join(DIR, 'runs');
-  const jobsFile = path.join(DIR, 'jobs.json');
   if (!EMPTY && !fs.existsSync(runsDir)) {
     await seed(runsDir);
-    fs.writeFileSync(jobsFile, JSON.stringify([
-      { name: 'Front page, every morning', goal: 'Collect the title, points and comment count of the 30 stories on the Hacker News front page into a CSV.', signedIn: false, images: true },
-      { name: 'Kettle prices', goal: 'Check the price of the Fellow Stagg kettle at the three shops in shops.md and add today\'s prices to prices.csv. Ask me if a shop is out of stock.', maxTurns: '60', minutes: '15', autoApprove: false, stepAside: true },
-    ], null, 2));
+    await seedJobs(runsDir);
   }
   const env = EMPTY ? {} : { OPENAI_MODEL: 'gpt-5.1', OPENAI_API_KEY: 'demo-key-that-is-not-real', OPENAI_CONTEXT_LIMIT: '400000' };
   const page = () => fs.readFileSync(path.join(__dirname, '..', 'runner', 'ui.html'), 'utf8');
@@ -208,9 +243,10 @@ async function main() {
     env,
     envFile: path.join(DIR, '.env'),
     prefsFile: path.join(DIR, 'page.json'),
-    jobsFile,
+    jobsFile: path.join(DIR, 'jobs.json'),
     token: process.env.DEMO_TOKEN || 'demo',
     page,
+    notify: (title, text) => console.error(`(a notification would say: ${title}: ${text})`),
     reveal: (target, select) => console.error(`(the Finder would ${select ? 'show the file' : 'open'} ${target})`),
     viewPage: async ({ port }) => ({ address: `http://192.168.1.23:${port}/?k=3f9a1c2e5b7d4a6f8091a2b3c4d5e6f708192a3b`, close: async () => {} }),
     models: async (url, init) => {

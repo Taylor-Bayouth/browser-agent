@@ -3,6 +3,7 @@
 
 // browser-agent: with no goal, the start page (./ui.js), opened in the browser.
 // browser-agent "<goal>": the runner (./index.js) from a terminal.
+// browser-agent --job <name> "<goal>": the goal for every row of a table (./job.js).
 //
 // For a run in the terminal it supplies what a terminal has and the loop does
 // not: flags, the model id and key (asked for when they are not set), the
@@ -11,6 +12,9 @@
 const readline = require('readline');
 const { Writable } = require('stream');
 const { run, DEFAULTS, modelSettings, runsFolder } = require('./index');
+const job = require('./job');
+const { OPTIONS, TEXT, forRun } = require('./options');
+const { dollars, localTime, plural } = require('./words');
 
 const USAGE = `Usage: browser-agent [options] [goal]
 
@@ -18,8 +22,8 @@ Gives the browser a goal. A model works toward it in a real Chrome, and what it
 produces (data, notes, downloads) is saved in a folder for the run.
 
 With no goal it opens the start page in your browser: a box for the goal, every
-option below as a switch or a field, the settings, your saved jobs and your
-earlier runs. Options given with it are what the page starts from.
+option below as a switch or a field, the settings, your jobs and your earlier
+runs. Options given with it are what the page starts from.
 With a goal it runs here in the terminal.
 
   --model <id>        model id (or OPENAI_MODEL)
@@ -46,6 +50,37 @@ With a goal it runs here in the terminal.
   --max-turns <n>     stop after this many model turns (default ${DEFAULTS.maxTurns})
   --minutes <n>       stop after this many minutes of work (default ${DEFAULTS.minutes}); the
                       time a question waits for your answer is not counted
+
+What the goal is held to:
+  --read-only         look things up and change nothing on any site (the model is
+                      told so; it is not a lock)
+  --fill <names>      what to hand back, with commas between: --fill "price, in stock".
+                      They are printed as JSON, or fill columns of a job's table
+  --proof <text>      count the goal as met only if this text came up on a page
+                      after the model did something, such as "Message sent"
+
+The goal for every row of a table:
+  --each <table>      a CSV file whose first line names the columns, or the name of
+                      another job, whose finished rows are taken from there. In the
+                      goal, {{column}} stands for the row's text. Every row is a run
+                      of its own, and --max-turns and --minutes are for one row
+                      (default ${job.DEFAULTS.maxTurns} and ${job.DEFAULTS.minutes})
+  --job <name>        a name for it, which is also its folder in the runs folder.
+                      The table with the results is there. The same name carries on
+                      where it was; the goal and the options are remembered
+  --limit <n>         run at most this many rows now, to see how it goes. 0 runs none:
+                      the job is set up, and another can take its table
+  --retry <rows>      run these rows again, and no others: --retry 14,27-30
+  --done <rows>       count these rows as done, since you found that they are, and
+                      run nothing
+
+The same job on a clock:
+  --every <time>      keep at it: do the job again every 30m, 6h or 1d, until you
+                      press Ctrl-C. What --fill finds to be different is shown in a
+                      notification and kept in changes.csv in the job's folder. A job
+                      that changes things does not do its rows again by itself: it
+                      looks for new ones. 0 takes the job off the clock
+  --again             do all of it once more, now
 
 Input (the agent uses the real mouse and keyboard, so it waits for you):
   --no-pause-on-user-input
@@ -85,56 +120,42 @@ function usage(message) {
   process.exit(message ? 2 : 0);
 }
 
+// Every flag: those of the options, and the command's own.
+const FLAGS = {
+  ...OPTIONS,
+  baseUrl: { flag: '--base-url', ...TEXT },
+  api: { flag: '--api', read: (value) => ['chat', 'responses'].find(api => api === value), must: 'be chat or responses' },
+  runsDir: { flag: '--runs-dir', ...TEXT },
+  dir: { flag: '--out', ...TEXT },
+  job: { flag: '--job', ...TEXT },
+  open: { flag: '--no-open', sets: false },
+};
+
+// What was given, by those names, and the goal.
 function parseArgs(argv) {
-  const args = { goal: null, model: null, baseUrl: null, api: null, dir: null, runsDir: null, signedIn: true, autoApprove: false, images: false, statusIcon: true, maxTurns: undefined, minutes: undefined, executor: {} };
+  const args = {};
   const words = [];
-  const value = (i, flag) => {
-    if (argv[i + 1] === undefined || argv[i + 1].startsWith('--')) usage(`${flag} requires a value`);
-    return argv[i + 1];
-  };
-  const positive = (i, flag) => {
-    const n = Number(value(i, flag));
-    if (!(n > 0)) usage(`${flag} must be a number above zero`);
-    return n;
-  };
-  const ms = (i, flag) => {
-    const n = Number(value(i, flag));
-    if (!Number.isFinite(n) || n < 0) usage(`${flag} must be a number of milliseconds, 0 or more`);
-    return n;
-  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     // Everything after a bare "--" is the goal, even words that start with "-".
     if (a === '--') { words.push(...argv.slice(i + 1)); break; }
-    if (a === '--model') args.model = value(i++, a);
-    else if (a === '--base-url') args.baseUrl = value(i++, a);
-    else if (a === '--api') args.api = value(i++, a);
-    else if (a === '--out') args.dir = value(i++, a);
-    else if (a === '--runs-dir') args.runsDir = value(i++, a);
-    else if (a === '--signed-in') args.signedIn = true;   // the default; kept so older commands still work
-    else if (a === '--private') args.signedIn = false;
-    else if (a === '--auto-approve') args.autoApprove = true;
-    else if (a === '--images') args.images = true;
-    else if (a === '--max-turns') args.maxTurns = Math.ceil(positive(i++, a));
-    else if (a === '--minutes') args.minutes = positive(i++, a);
-    else if (a === '--no-pause-on-user-input') args.executor.pauseOnUserInput = false;
-    else if (a === '--user-idle-ms') args.executor.userIdleMs = ms(i++, a);
-    else if (a === '--frontmost-timeout-ms') args.executor.frontmostTimeoutMs = ms(i++, a);
-    else if (a === '--step-aside') args.executor.stepAsideOnUserInput = true;   // the default; kept so older commands still work
-    else if (a === '--no-step-aside') args.executor.stepAsideOnUserInput = false;
-    else if (a === '--no-status-icon') args.statusIcon = false;
-    else if (a === '--no-open') args.open = false;
-    else if (a === '--step-aside-seconds') {
-      const n = Number(value(i++, a));
-      if (!Number.isFinite(n) || n < 0) usage(`${a} must be a number of seconds, 0 or more`);
-      args.executor.stepAsideOnUserInput = true;
-      args.executor.stepAsideResumeSeconds = n;
+    if (a === '--help' || a === '-h') usage();
+    const [name, option] = Object.entries(FLAGS).find(([, { flag, undo }]) => a === flag || a === undo) || [];
+    if (!option && a.startsWith('-')) usage(`unknown option: ${a}`);
+    if (!option) words.push(a);
+    else if (option.sets !== undefined) args[name] = a === option.flag ? option.sets : !option.sets;
+    else {
+      const value = argv[++i];
+      if (value === undefined || value.startsWith('--')) usage(`${a} requires a value`);
+      args[name] = option.read(value);
+      if (args[name] === undefined) usage(`${a} must ${option.must}`);
     }
-    else if (a === '--help' || a === '-h') usage();
-    else if (a.startsWith('-')) usage(`unknown option: ${a}`);
-    else words.push(a);
   }
   if (words.length) args.goal = words.join(' ');
+  if (args.stepAsideSeconds !== undefined) args.stepAside ??= true;   // how long it steps aside for says that it does
+  if (args.job && args.dir) usage('a job has a folder of its own, named by --job: leave out --out');
+  const misplaced = Object.keys(args).find(name => FLAGS[name]?.job && !args.job);
+  if (misplaced) usage(`${FLAGS[misplaced].flag} is for a job: give it a name with --job`);
   return args;
 }
 
@@ -174,16 +195,15 @@ async function main() {
   try { process.loadEnvFile(); } catch { /* none */ }
 
   const args = parseArgs(process.argv.slice(2));
-  if (args.api && args.api !== 'chat' && args.api !== 'responses') usage('--api must be chat or responses');
   // No goal: the start page, which has a box for it and for everything else.
-  if (!args.goal) { require('./ui').openStartPage(args); return; }
+  // (A job has its goal from the first time.)
+  if (!args.goal && !args.job) { require('./ui').openStartPage(args); return; }
   const attended = Boolean(process.stdin.isTTY);
   const need = (what, question, options) => {
     if (!attended) usage(`no ${what} given, and this is not a terminal to ask on. Set it in the environment or in .env`);
     return ask(question, options);
   };
 
-  const goal = args.goal;
   const baseURL = args.baseUrl || process.env.OPENAI_BASE_URL || undefined;
   const api = args.api || process.env.OPENAI_API || 'chat';
   if (api !== 'chat' && api !== 'responses') usage('--api must be chat or responses');
@@ -208,24 +228,26 @@ async function main() {
   });
 
   console.error(`model: ${model}${baseURL ? ` at ${baseURL}` : ''}${api === 'responses' ? ' (Responses API)' : ''}`);
-  const result = await run(goal, {
-    model, apiKey, baseURL, api, ...modelSettings(),
-    dir: args.dir || undefined,
+  const start = (goal, options) => run(goal, { model, apiKey, baseURL, api, ...modelSettings(), ...options });
+  const options = {
+    ...forRun(args),
+    dir: args.dir,
+    goal: args.goal,
     runsDir: runsFolder(args.runsDir ? { BROWSER_AGENT_RUNS_DIR: args.runsDir } : process.env),
-    signedIn: args.signedIn,
-    autoApprove: args.autoApprove,
-    images: args.images,
-    statusIcon: args.statusIcon,
-    maxTurns: args.maxTurns,
-    minutes: args.minutes,
-    executor: Object.keys(args.executor).length ? args.executor : undefined,
     signal: stopper.signal,
     ask: attended ? (question) => ask(`\nThe model asks: ${question}\n> `) : undefined,
-  });
+  };
+  if (args.job) {
+    const { rows, ended } = await job.watchJob(args.job, { ...options, run: start, onPass: reportJob });
+    process.exit(stopper.signal.aborted ? 130 : ended || rows.some(row => row.status === 'check' || row.status === 'not done') ? 1 : 0);
+  }
+  const result = await start(args.goal, options);
 
-  // The summary goes to standard output; everything else went to standard error.
+  // What was asked for goes to standard output: the summary, or the texts of
+  // --fill. Everything else went to standard error.
   console.error(`\n${result.status}${result.status === 'done' ? (result.success ? ', goal met' : ', goal not met') : ''}:`);
-  console.log(result.summary);
+  if (result.filled) console.error(result.summary);
+  console.log(result.filled ? JSON.stringify(result.filled, null, 2) : result.summary);
   if (result.finishLine) console.error(`\nfinish line: ${result.finishLine}`);
   if (result.finishLines?.length > 1) console.error(`it was first: ${result.finishLines[0].line}\nchanged because: ${result.finishLines.at(-1).why || 'no reason was given'}`);
   // A folder of hundreds is counted, not spelled out.
@@ -233,9 +255,24 @@ async function main() {
   console.error(`\nfolder: ${result.dir}${result.files.length ? `\nfiles (${result.files.length}): ${named}` : ''}`);
   // The cached share and the cost are shown when the model's server reported them.
   const cached = result.tokens.cached ? ` (${result.tokens.cached} cached)` : '';
-  const cost = result.cost != null ? ` · $${result.cost.toFixed(4)}` : '';
-  console.error(`${result.turns} turns · ${result.tokens.in} tokens in${cached} / ${result.tokens.out} out${cost}`);
+  const cost = result.cost != null ? ` · ${dollars(result.cost)}` : '';
+  console.error(`${plural(result.turns, 'turn')} · ${result.tokens.in} tokens in${cached} / ${result.tokens.out} out${cost}`);
   process.exit(result.status === 'stopped' && stopper.signal.aborted ? 130 : result.success ? 0 : 1);
+}
+
+// How a job stands, and when it goes on. Its table goes to standard output: its
+// path, for the next command.
+function reportJob(result) {
+  const { rows, changes, ended, table, cost, next } = result;
+  if (ended) console.error(`\n${ended}`);
+  console.error(`\n${job.tally(result)}${changes.length ? ` · ${plural(changes.length, 'change')}, in changes.csv` : ''}${cost !== null ? ` · ${dollars(cost)}` : ''}`);
+  const check = rows.filter(row => row.status === 'check').map(row => row.row);
+  if (check.length) {
+    console.error(`To check: ${job.rowRanges(check)}. These began to change something and may have been done; the table says what is known. ` +
+      'Then --retry runs a row again, and --done counts it as done.');
+  }
+  if (next) console.error(`Next at ${localTime(next)}. Ctrl-C ends it.`);
+  console.log(table);
 }
 
 main().catch(err => {
