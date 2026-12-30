@@ -434,6 +434,7 @@ was asleep does what was due when it wakes.
 | | `--no-step-aside`, `--step-aside-seconds <n>` | For working on the same Mac while a run goes, on by default: as soon as you touch the mouse or keyboard, the browser is minimized and the run holds. Once you have been quiet for `--step-aside-seconds` (default 10), it comes back full screen and carries on. `--no-step-aside` keeps the browser in front instead (the agent still waits while you use the mouse or keyboard). The time it is put away counts toward `--minutes`. |
 | | `--no-open` | With no goal: do not open the start page, only print its address. |
 | | `--no-status-icon` | Leave out the menu bar icon. By default one shows while a run goes: the face for what it is doing ([the faces](#the-faces)), or that it is waiting for you, put away with a countdown, or asking a question, with a Stop item that ends the run like Ctrl-C. The input driver draws it, so one built before the faces shows plain symbols, and one built before the icon shows none, until it is rebuilt (`bash native/macos/browser-input/build.sh`). |
+| | `--quit-chrome` | Quit the agent's Chrome at the end: after the run, or after all rows of a job. Sign-ins are kept in its profile. It stays open if it was open before, if something did not get done or a page was left for you, while another run uses it, and for a job on a clock. |
 
 All of these settings can go in a `.env` file in the folder you run from (see
 `.env.example`); Settings on the start page writes the same file. To keep

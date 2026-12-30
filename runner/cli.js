@@ -101,6 +101,9 @@ Input (the agent uses the real mouse and keyboard, so it waits for you):
   --no-status-icon    do not show the menu bar icon (by default one shows
                       while the run goes: what it is doing, and a Stop item)
 
+  --quit-chrome       quit the agent's Chrome at the end. It stays open if it was
+                      open before, if something did not get done or a page was
+                      left for you, while another run uses it, and on a clock
   --no-open           with no goal: do not open the start page; its address is
                       printed, to open in the browser you choose
 
@@ -129,6 +132,7 @@ const FLAGS = {
   dir: { flag: '--out', ...TEXT },
   job: { flag: '--job', ...TEXT },
   open: { flag: '--no-open', sets: false },
+  quitChrome: { flag: '--quit-chrome', sets: true },
 };
 
 // What was given, by those names, and the goal.
@@ -154,6 +158,7 @@ function parseArgs(argv) {
   if (words.length) args.goal = words.join(' ');
   if (args.stepAsideSeconds !== undefined) args.stepAside ??= true;   // how long it steps aside for says that it does
   if (args.job && args.dir) usage('a job has a folder of its own, named by --job: leave out --out');
+  if (args.quitChrome && !args.goal && !args.job) usage('--quit-chrome is for a goal or a job that is run here');
   const misplaced = Object.keys(args).find(name => FLAGS[name]?.job && !args.job);
   if (misplaced) usage(`${FLAGS[misplaced].flag} is for a job: give it a name with --job`);
   return args;
@@ -237,9 +242,15 @@ async function main() {
     signal: stopper.signal,
     ask: attended ? (question) => ask(`\nThe model asks: ${question}\n> `) : undefined,
   };
+  const quit = args.quitChrome && require('./quit').quitterOf();
+  const leave = async (code, allWell = code === 0) => {
+    const said = quit && await quit(allWell);
+    if (said) console.error(said);
+    process.exit(code);
+  };
   if (args.job) {
     const { rows, ended } = await job.watchJob(args.job, { ...options, run: start, onPass: reportJob });
-    process.exit(stopper.signal.aborted ? 130 : ended || rows.some(row => row.status === 'check' || row.status === 'not done') ? 1 : 0);
+    return leave(stopper.signal.aborted ? 130 : ended || rows.some(row => row.status === 'check' || row.status === 'not done') ? 1 : 0);
   }
   const result = await start(args.goal, options);
 
@@ -257,7 +268,7 @@ async function main() {
   const cached = result.tokens.cached ? ` (${result.tokens.cached} cached)` : '';
   const cost = result.cost != null ? ` · ${dollars(result.cost)}` : '';
   console.error(`${plural(result.turns, 'turn')} · ${result.tokens.in} tokens in${cached} / ${result.tokens.out} out${cost}`);
-  process.exit(result.status === 'stopped' && stopper.signal.aborted ? 130 : result.success ? 0 : 1);
+  await leave(result.status === 'stopped' && stopper.signal.aborted ? 130 : result.success ? 0 : 1, result.success && !result.leftOpen);
 }
 
 // How a job stands, and when it goes on. Its table goes to standard output: its

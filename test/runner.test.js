@@ -510,7 +510,8 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
     browser.session = { tabs: async () => tabs.map(id => ({ id })), closeTab: async (id) => { closed.push(id); tabs = tabs.filter(t => t !== id); } };
     const works = browser.call.bind(browser);
     browser.call = async (c) => { tabs.push('password-page'); return { ...await works(c), openedTabId: 'password-page' }; };
-    await go([[call('click', { memo: 'm', ref: '@e1' })], [call('done', { success: true, summary: 'Set your password on the page I left open.', leave_open: true })]], { browser, signedIn: true });
+    const { result } = await go([[call('click', { memo: 'm', ref: '@e1' })], [call('done', { success: true, summary: 'Set your password on the page I left open.', leave_open: true })]], { browser, signedIn: true });
+    assert.strictEqual(result.leftOpen, true);
     assert.deepStrictEqual(closed, [], 'the page for the user is still there');
   });
 
