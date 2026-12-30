@@ -181,7 +181,7 @@ async function seed(runsDir) {
   ];
   for (const [goal, ago, also, stopAfter] of past) {
     const at = Date.now() - ago;
-    const dir = runner.newRunDir(goal, runsDir, new Date(at));
+    const dir = runner.newRunDir(goal, runsDir);
     const stopper = new AbortController();
     let lines = 0;
     await pretendRun(0, also)(goal, { dir, now: () => at, signal: stopper.signal, log: () => { if (stopAfter && ++lines > stopAfter * 3) stopper.abort(); } });

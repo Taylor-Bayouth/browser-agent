@@ -309,7 +309,7 @@ function createStartServer({
       if (safeName(name, '') !== name) throw new Error('a folder name is a plain name, without / or : in it, for a folder in the runs folder');
       dir = path.join(runsDir, name);
     } else {
-      dir = runner.newRunDir(goal, runsDir);
+      dir = runner.newRunDir(goal, runsDir, { job: request.job != null ? body.name : undefined });
     }
     const options = runOptions(body);
     const named = String(body.model || '').trim();

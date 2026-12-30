@@ -123,17 +123,36 @@ const statusOf = (turn) => {
 };
 
 (async () => {
-  await test('a new run folder is named by when it started and the goal, and never reuses one', async () => {
+  await test('a new run folder is named by its job or its goal, and numbered when the name is taken', async () => {
     const { newRunDir, runsFolder } = require('../runner/index');
+    const { safeName } = require('../lib/output');
     const root = tmp();
-    const when = new Date(2026, 11, 21, 9, 5, 30);
-    const first = newRunDir('Book a table at Nopa: 2 people, 7pm!', root, when);
-    assert.strictEqual(path.basename(first), '2026-12-21 09.05 Book a table at Nopa 2 people 7pm');
-    fs.mkdirSync(first);
-    assert.strictEqual(path.basename(newRunDir('Book a table at Nopa: 2 people, 7pm!', root, when)), '2026-12-21 09.05 Book a table at Nopa 2 people 7pm (2)');
-    const long = path.basename(newRunDir('find every review of the new cafe on the corner and save them to a file', root, when));
-    assert.strictEqual(long, '2026-12-21 09.05 find every review of the new cafe on the corner');
-    assert.strictEqual(path.basename(newRunDir('???', root, when)), '2026-12-21 09.05');
+    const next = (goal, options) => path.basename(newRunDir(goal, root, options));
+    const make = (name) => fs.mkdirSync(path.join(root, name));
+    assert.strictEqual(next('Book a table at Nopa: 2 people, 7pm!'), 'Book a table at Nopa 2 people 7pm');
+    assert.strictEqual(next('find every review of the new cafe on the corner and save them to a file'), 'find every review of the new cafe on the corner');
+    assert.strictEqual(next('Go to https://www.example.com and read it'), 'Go to example com and read it');
+    assert.strictEqual(next('???'), 'Run');
+
+    const job = { job: 'Game Review Leads' };
+    assert.strictEqual(next('any goal', job), 'Game Review Leads', 'the job, not the goal');
+    make('Game Review Leads');
+    assert.strictEqual(next('any goal', job), 'Game Review Leads (1)');
+    make('Game Review Leads (1)');
+    make('Game Review Leads (4)');
+    make('Game Review Leads (old)');
+    assert.strictEqual(next('any goal', job), 'Game Review Leads (5)', 'one more than the highest, so a deleted number is not used again');
+    assert.strictEqual(next('any goal', { job: 'game review leads' }), 'game review leads (5)', 'case makes no other folder on a Mac');
+    assert.strictEqual(next('any goal', { job: 'Leads (US) 24/7: all' }), 'Leads (US) 24-7- all');
+    // Whatever a job is called, the page can name its folder again (see runFolder in ui.js).
+    for (const name of ['../..', '.hidden', 'a/b', '😀'.repeat(40)]) {
+      const made = next('the goal', { job: name });
+      assert.strictEqual(safeName(made, ''), made, name);
+      make(made);
+      const again = next('the goal', { job: name });
+      assert.strictEqual(safeName(again, ''), again, name);
+      assert.strictEqual(again, `${made} (1)`);
+    }
     assert.strictEqual(runsFolder({}), path.resolve('runs'));
     assert.strictEqual(runsFolder({ BROWSER_AGENT_RUNS_DIR: '~/agent runs' }), path.join(os.homedir(), 'agent runs'));
   });
@@ -1097,6 +1116,7 @@ const statusOf = (turn) => {
       const [first] = runs;
       assert.deepStrictEqual([first.goal, first.opts.model, first.opts.maxTurns, first.opts.minutes, first.opts.signedIn, first.opts.images],
         ['check the prices', 'test-model', 50, 10, false, true]);
+      assert.strictEqual(path.basename(first.opts.dir), 'Prices daily', 'its folder has the name of the job');
       assert.strictEqual((await api('POST', '/run', { job: 'nope' })).body.error, 'that job is no longer there');
 
       // Saving under the same name replaces the job; the jobs outlast the server.

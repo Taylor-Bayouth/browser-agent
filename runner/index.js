@@ -361,19 +361,34 @@ function folderCount(names) {
   return `${plural(names.length, 'file')}: ${shownTypes.join(', ')}`;
 }
 
-// A new folder for a run, under runsDir: "<date> <time> <the goal's first
-// words>", for example "2026-12-21 14.30 Book a table at Nopa". Date first so
-// the folders sort by when they ran; a dot in the time because the Finder
-// shows a colon as a slash. A name already taken gets " (2)", " (3)", …
-function newRunDir(goal, runsDir = 'runs', now = new Date()) {
-  const two = (n) => String(n).padStart(2, '0');
-  const stamp = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())} ${two(now.getHours())}.${two(now.getMinutes())}`;
-  let words = goal.replace(/[^\p{L}\p{N}'&+-]+/gu, ' ').trim();
-  if (words.length > 50) words = words.slice(0, 51).replace(/\s+\S*$/, '') || words.slice(0, 50);
-  const base = path.join(runsDir, words ? `${stamp} ${words}` : stamp);
-  let dir = base;
-  for (let n = 2; fs.existsSync(dir); n++) dir = `${base} (${n})`;
-  return dir;
+// A new folder for a run, under runsDir: the name of its job, or without one
+// the goal's first words, for example "Book a table at Nopa". The next runs of
+// the same name get " (1)", " (2)", …: always one more than the highest there
+// is, so a higher number is a later run even when some were deleted. When a run
+// was is in its log, and the start page sorts by that.
+function newRunDir(goal, runsDir = 'runs', { job } = {}) {
+  let name = '';
+  // A job's name as the person wrote it, as far as a folder can have it.
+  // (Room is left for the number.)
+  if (job) name = safeName(String(job).replace(/[/\\:]+/g, '-'), '', 12);
+  if (!name) {
+    name = goal.replace(/\bhttps?:\/\/(www\.)?/gi, '').replace(/[^\p{L}\p{N}'&+-]+/gu, ' ').trim();
+    if (name.length > 50) name = name.slice(0, 51).replace(/\s+\S*$/, '') || name.slice(0, 50);
+  }
+  name = name.trim() || 'Run';
+  // Compared without case or accent form, as a Mac's file system does.
+  const plain = (text) => text.normalize('NFC').toLowerCase();
+  let taken = [];
+  try { taken = fs.readdirSync(runsDir).map(plain); } catch { /* no runs yet */ }
+  let last = -1;
+  for (const other of taken) {
+    if (other === plain(name)) last = Math.max(last, 0);
+    else if (other.startsWith(`${plain(name)} (`)) {
+      const number = /^ \((\d{1,9})\)$/.exec(other.slice(plain(name).length));
+      if (number) last = Math.max(last, Number(number[1]));
+    }
+  }
+  return path.join(runsDir, last < 0 ? name : `${name} (${last + 1})`);
 }
 
 // The folder new runs go in: BROWSER_AGENT_RUNS_DIR, or runs/ in the working
