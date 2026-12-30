@@ -168,9 +168,9 @@ function createTrail() {
 //   proof      a text that a page shows only once the goal is met, such as
 //              "Message sent" (it may hold {{name}}). The run counts as a success
 //              only if the runner saw it come up after the run did something.
-//              Without it the model quotes the words that show it, and the runner
-//              checks that it saw those. done waits up to proofSeconds for either
-//              (default 5)
+//              Without it a model that changed something quotes the words that show
+//              it, and the runner checks that it saw those. done waits up to
+//              proofSeconds for either (default 5)
 //   notes      a file of notes that runs share: the model is given what it holds,
 //              and can add a line for the runs after it
 //   onAct      () => void, once, before the first step that can change something
@@ -204,7 +204,7 @@ function createTrail() {
 // proof, stopChosen, leftOpen }. `cached` and `cost` (dollars, or null) are what the
 // model's server reported, if it did. `filled` has the texts asked for with
 // fill, or null when nothing was. `proof` has the words that came up on a page and show
-// that it worked, as the runner saw them: '' when the run did something and none did,
+// that it worked, as the runner saw them: '' when it changed something and none did,
 // null when there was nothing to show. `stopChosen` says that the user stopped the run,
 // and `leftOpen` that a page was left open for the user.
 async function run(goal, opts = {}) {
@@ -476,7 +476,8 @@ async function run(goal, opts = {}) {
       if (met && asked) {
         success = await waitFor(asked);
         proof = success ? asked : '';
-      } else if (met && acted && !opts.readOnly) {
+      } else if (met && acted && !opts.readOnly && (args.changed ?? Boolean(args.proof))) {
+        // (A click on the way to what it looked up changes nothing that has to be shown.)
         // Words that did not come up can be put right once. A page that shows nothing
         // is no reason to go on: the person is told so.
         const words = quoted(args.proof);

@@ -39,17 +39,19 @@ function createListing(runsDir) {
     const own = [path.join(dir, JOB_FILE), path.join(dir, 'rows.jsonl')];
     return entryOf(name, own, () => {
       const job = readJob(dir);
-      const { settings, rows, due, changes, error } = job;
+      const { settings, rows, proof, due, changes, error } = job;
       const { each = '' } = settings;
       const inside = path.relative(runsDir, each);
-      const check = rows.filter(({ status }) => status === 'check').map(({ filled, ...row }) => ({ ...row, folder: row.folder && path.join(name, row.folder) }));
+      const shown = (some) => some.slice(0, ROWS_SHOWN).map(({ filled, ...row }) => ({ ...row, folder: row.folder && path.join(name, row.folder) }));
+      const check = rows.filter(({ status }) => status === 'check');
       return {
         files: each ? [...own, isJob(each) ? path.join(each, 'table.csv') : each] : own,
         entry: {
-          name, goal: settings.goal || '', error, due, stands: error ? '' : tally(job),
+          name, goal: settings.goal || '', error, due, tried: rows.some(({ status }) => ['done', 'not done', 'check'].includes(status)), stands: error ? '' : tally(job),
+          proof: proof && { ...proof, others: proof.others.length, some: shown(proof.others) },
           // Without a table there is one run at a time, which is the thing to look at.
           filled: each ? {} : rows[0]?.filled || {}, last: !each && rows[0]?.folder ? path.join(name, rows[0].folder) : null,
-          toCheck: check.length, check: check.slice(0, ROWS_SHOWN), changes: changes.slice(-ROWS_SHOWN).reverse(), tables: filesIn(dir).filter(isTable),
+          toCheck: check.length, check: shown(check), changes: changes.slice(-ROWS_SHOWN).reverse(), tables: filesIn(dir).filter(isTable),
           form: { ...formOf(settings, KEPT), each: each && !inside.startsWith('..') ? inside : each },
         },
       };

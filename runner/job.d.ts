@@ -4,7 +4,11 @@ import type { RunOptions, RunResult } from '.';
 export type RowStatus = '' | 'done' | 'not done' | 'check' | 'skipped' | 'waiting';
 
 /** A row of a job's table: by the number a spreadsheet shows beside it, and by what it is called ("row 3 (Kettle)"). */
-export interface JobRow { row: number; label: string; status: RowStatus; summary: string; folder: string; filled: Record<string, string> }
+export interface JobRow {
+  row: number; label: string; status: RowStatus; summary: string; folder: string; filled: Record<string, string>;
+  /** What the page said once it was done: see `proof` of a run's result. */
+  proof: string | null;
+}
 
 /** What a job keeps from one call to the next. An option given as nothing ('' or []) is taken out of it. */
 export interface JobSettings {

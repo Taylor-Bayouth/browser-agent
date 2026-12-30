@@ -615,13 +615,17 @@ async function pageWith(complete) {
     const says = { Ada: 'Order 1001 placed for Ada', Bob: 'Order 1002 placed for Bob', Cy: 'Out of stock', Di: '' };
     // Each row begins on a page that says nothing.
     const browser = siteBrowser(Object.values(says).flatMap(words => [{ shows: '' }, { shows: `[@t1] "${words}"` }]));
-    const { complete } = model(({ name }) => (name === 'Eve' ? [done('no such person', false)] : [call('navigate', { memo: 'm', url: '/' }), click(), call('done', { success: true, summary: 'ordered', proof: says[name] })]));
+    const { complete } = model(({ name }) => (name === 'Eve' ? [done('no such person', false)] : [call('navigate', { memo: 'm', url: '/' }), click(), call('done', { success: true, summary: 'ordered', changed: name !== 'Di', proof: says[name] })]));
     const { rows, ran, proof } = await go('orders', { each: table, goal: 'Order one for {{name}}', browser, complete });
-    assert.deepStrictEqual([ran, rows.map(row => row.proof)], [[2, 3, 4, 5, 6], [...Object.values(says), null]]);
+    assert.deepStrictEqual([ran, rows.map(row => row.proof)], [[2, 3, 4, 5, 6], [says.Ada, says.Bob, says.Cy, null, null]], 'Di was done without changing anything');
     const shown = ({ words, rows: n, others }) => [words, n, others.map(row => row.label)];
     assert.deepStrictEqual(shown(proof), ['Order 1001 placed for Ada', 2, ['row 4 (Cy)', 'row 5 (Di)']], 'numbers, and what the row is about, make no difference');
     assert.deepStrictEqual(shown(readJob(path.join(runsDir, 'orders')).proof), shown(proof));
     assert.match(read('orders'), /^name,run status,run proof,run summary,run folder\nAda,done,Order 1001 placed for Ada,ordered,runs\//);
+    // A row that a person found done says nothing, and neither do rows that all only looked.
+    assert.deepStrictEqual(shown((await go('orders', { done: [6] })).proof), shown(proof));
+    const looked = await go('looked', { each: table, goal: 'Look at {{name}}', complete: model(() => [click(), call('done', { success: true, summary: 'seen', changed: false, proof: '' })]).complete });
+    assert.deepStrictEqual([looked.rows[0].status, looked.proof], ['done', null]);
     // The next job takes the table without the column, and one that only reads has none of its own.
     await go('look', { each: 'orders', goal: 'Look at {{name}}', readOnly: true, limit: 0 });
     assert.ok(read('look').startsWith('name,run status,run summary,run folder\n'));
@@ -660,7 +664,7 @@ async function pageWith(complete) {
       await api('POST', '/answer', { text: 'small' });
       const { result, jobs: [job], id } = await state();
       const { took, dir, cost, turns, tokens, ...told } = result;
-      assert.deepStrictEqual(told, { job: job.name, folder: job.name, files: ['table.csv'], status: 'done', success: true, tripwire: null, summary: '' });
+      assert.deepStrictEqual(told, { job: job.name, folder: job.name, files: ['table.csv'], status: 'done', success: true, ran: { rows: 2, done: 2 }, tripwire: null, summary: '' });
       assert.deepStrictEqual([dir, job.stands, job.due, job.error, job.tables, job.check, job.next], [path.join(page.runsDir, job.name), '2 done', 0, null, ['table.csv'], [], null]);
       const { goal, ...chosen } = form;
       assert.deepStrictEqual(job.form, { model: '', maxTurns: '', minutes: '', proof: '', every: '', ...chosen }, 'what to fill in to change it');
@@ -707,11 +711,34 @@ async function pageWith(complete) {
       assert.strictEqual((await api('POST', '/jobs/done', { name: 'greet', rows: '9' })).body.error, 'there is no row 9 in the table');
       assert.strictEqual((await api('POST', '/jobs/done', { name: 'greet', rows: '2' })).status, 200);
       assert.deepStrictEqual([(await state()).jobs[0].stands, seen.length], ['2 done, 1 to check', 3], 'nothing was run');
-      await api('POST', '/jobs/save', { name: 'greet', goal: 'Greet {{name}}', each: table, images: false });
+      await api('POST', '/jobs/save', { name: 'greet', goal: 'Greet {{name}}', each: table });
+      await api('POST', '/settings', { images: false, stepAside: false });
       await api('POST', '/run', { folder: 'greet', retry: '3' });
       await state();
       assert.deepStrictEqual(seen.map(({ name }) => name), ['Ada', 'Bob', 'Cy', 'Bob']);
-      assert.deepStrictEqual([given[3].images, given[3].executor], [false, { stepAsideOnUserInput: false }], 'a job is run as it was set up, and uses the mouse as the form was left');
+      assert.deepStrictEqual([given[3].images, given[3].executor], [false, { pauseOnUserInput: true, stepAsideOnUserInput: false }], 'a job is run as it was set up, and as Settings has it');
+    } finally { page.close(); }
+  });
+
+  await test('on the start page three rows are tried first, and it says what the page told each', async () => {
+    const { table } = place('name\nAda\nBob\nCy\nDi\n');
+    const says = ['Saved', 'Saved', 'Saved as a draft', 'Saved'];
+    // Each row begins on a page that says nothing.
+    const browser = siteBrowser(says.flatMap(words => [{ shows: '' }, { shows: `[@t1] "${words}"` }]));
+    const { complete, seen } = model(() => [call('navigate', { memo: 'm', url: '/' }), click(), call('done', { success: true, summary: 'set', changed: true, proof: says[seen.length - 1] })]);
+    const chosen = [table, null];
+    const page = await startPage({ run: (goal, opts) => run(goal, { ...opts, complete, browser }), choose: async () => chosen.shift() });
+    const { api, state } = page;
+    try {
+      assert.deepStrictEqual([(await api('POST', '/choose')).body, (await api('POST', '/choose')).body], [{ file: table }, { file: null }], 'the Mac asks for the file, and may be told never mind');
+      await api('POST', '/jobs/save', { name: 'set', goal: 'Set {{name}}', each: table });
+      assert.deepStrictEqual((({ jobs: [job] }) => [job.tried, job.due, job.proof])(await state()), [false, 4, null]);
+      await api('POST', '/run', { folder: 'set', limit: 3 });
+      const { result, jobs: [job] } = await state();
+      assert.deepStrictEqual([result.success, result.ran, job.stands, job.tried, job.due], [true, { rows: 3, done: 3 }, '3 done, 1 left', true, 1], 'the rows that were left out do not count against it');
+      const { some, ...most } = job.proof;
+      assert.deepStrictEqual([most, some.map(({ label, proof }) => [label, proof])], [{ words: 'Saved', rows: 2, others: 1 }, [['row 4 (Cy)', 'Saved as a draft']]]);
+      assert.strictEqual((await api('GET', `/earlier?name=${encodeURIComponent(some[0].folder)}`)).body.proof, 'Saved as a draft', 'its run can be looked at');
     } finally { page.close(); }
   });
 
@@ -723,10 +750,10 @@ async function pageWith(complete) {
     try {
       const form = { goal: ' Find {{product}} ', each: table, fill: 'price, in stock', proof: 'Found', every: '6h', maxTurns: '40', signedIn: false, autoApprove: true, stepAside: false };
       assert.strictEqual((await api('POST', '/jobs/save', { name: ' prices ', ...form })).status, 200);
-      assert.deepStrictEqual(kept('prices'), { goal: 'Find {{product}}', signedIn: false, maxTurns: 40, fill: ['price', 'in stock'], proof: 'Found', each: table, every: '6h' },
+      assert.deepStrictEqual(kept('prices'), { goal: 'Find {{product}}', signedIn: false, images: true, maxTurns: 40, fill: ['price', 'in stock'], proof: 'Found', each: table, every: '6h' },
         'not to go ahead without asking, nor how to use the mouse: that is chosen each time');
       await api('POST', '/jobs/save', { name: 'prices', ...form, proof: '', every: ' ', maxTurns: '', signedIn: true });
-      assert.deepStrictEqual(kept('prices'), { goal: 'Find {{product}}', signedIn: true, fill: ['price', 'in stock'], each: table });
+      assert.deepStrictEqual(kept('prices'), { goal: 'Find {{product}}', signedIn: true, images: true, fill: ['price', 'in stock'], each: table });
       const { jobs: [job], running, id } = await state();
       assert.deepStrictEqual([job.stands, job.due, running, id], ['1 left', 1, false, 0]);
 

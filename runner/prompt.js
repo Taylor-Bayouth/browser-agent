@@ -70,8 +70,8 @@ const tool = (name, description, properties, optional = []) => ({
 });
 const NAME = { type: 'string', description: 'A plain file name in the working folder, such as data.csv or report.md.' };
 
-// The runner's own tools. "values" (opts.fill), "proof" and add_note (opts.notes) are
-// only there for a run that has use for them.
+// The runner's own tools. "values" (opts.fill), "changed" with its "proof", and add_note
+// (opts.notes) are only there for a run that has use for them.
 const hostTools = (keys, notes, proof) => [
   tool('write_file', 'Write a text file in the working folder, replacing all of it; to add, use append_file.', { name: NAME, text: { type: 'string' } }),
   tool('append_file', 'Add text to the end of a text file in the working folder, creating it if needed. The text starts on a new line, and a line break is added after it if it has none.', { name: NAME, text: { type: 'string' } }),
@@ -97,7 +97,8 @@ const hostTools = (keys, notes, proof) => [
     success: { type: 'boolean', description: 'true if the goal was met.' },
     summary: { type: 'string', description: 'What the user should know: what was done, what is in the folder, what to check. Only what pages showed; name anything unchecked.' },
     ...(proof && {
-      proof: { type: 'string', description: 'When you did something on a site: the words that came up on the page and show that it worked, such as "Message sent", copied exactly from one line of the listing. The runner checks that it saw them come up, and shows them to the user. Empty when you only looked, or when nothing on the page shows it.' },
+      changed: { type: 'boolean', description: 'true if you changed something on a site: sent, saved, posted, booked, bought, signed up or deleted. false if you only looked things up.' },
+      proof: { type: 'string', description: 'When you changed something: the words that came up on the page and show that it worked, such as "Message sent", copied exactly from one line of the listing. The runner checks that it saw them come up, and shows them to the user. Empty when nothing on the page shows it.' },
     }),
     ...(keys.size > 0 && {
       values: {

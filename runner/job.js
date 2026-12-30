@@ -257,18 +257,19 @@ function openJob(dir, opts = {}) {
   // What the pages said when rows were done: the words that came up for most of them, for
   // how many, and the rows for which it was something else, or nothing. Numbers and a row's
   // own texts make no difference: "Order 1001 placed" and "Order 1002 placed" are the same.
+  // Null when no row changed anything. (Nor does a row count that a person found done.)
   const proofs = () => {
     const kinds = new Map();
     for (const row of rows) {
       const stands = standing(row);
-      if (stands.status !== 'done' || stands.proof === null) continue;
+      if (stands.status !== 'done' || entryOf(row).proof === undefined) continue;
       const own = Object.values(textsOf(row)).map(squash).filter(text => text.length > 1);
       const kind = own.reduce((words, text) => words.replaceAll(text, '…'), squash(stands.proof)).replace(/\d+/g, '#');
       if (!kinds.has(kind)) kinds.set(kind, []);
       kinds.get(kind).push(stands);
     }
     const [most, ...others] = [...kinds.values()].sort((a, b) => b.length - a.length);
-    return most ? { words: most[0].proof, rows: most.length, others: others.flat() } : null;
+    return [most, ...others].flat().some(row => row?.proof != null) ? { words: most[0].proof || '', rows: most.length, others: others.flat() } : null;
   };
 
   return {
@@ -429,7 +430,7 @@ async function goThrough(job, opts) {
     const filled = Object.fromEntries(Object.entries(result.filled || {}).filter(([, text]) => text || result.success));
     const changed = result.success ? job.changes(row, filled) : [];
     record.keep({
-      ...entry, status, summary: oneLine(result.summary), filled, proof: result.proof ?? undefined,
+      ...entry, status, summary: oneLine(result.summary), filled, proof: result.proof,
       changes: changed.map(({ column, was, now }) => ({ ...row.values, changed: column, was, now, when: localTime(new Date()) })),
     });
     ran.push(row.n);

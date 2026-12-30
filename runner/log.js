@@ -137,6 +137,7 @@ function readRun(dir) {
 //                                                        (the step that failed before it), not carried out
 //   { type: 'answer', ok, text }                         how the step before it went, or, with
 //                                                        no step before it, words of the model's own
+//   { type: 'seen', text }                               the words that show that it worked
 //   { type: 'finishLine', text } · { type: 'told', text } · { type: 'note', text }
 function toEvent(line) {
   const text = String(line ?? '');
@@ -163,6 +164,7 @@ function toEvent(line) {
     }
     return { type: 'call', tool: space > 0 ? rest.slice(0, space) : rest, args };
   }
+  if ((m = /^ {2}seen on the page: "(.*)"$/.exec(text))) return { type: 'seen', text: m[1].replaceAll('\\"', '"') };
   if (text.startsWith('  ')) return { type: 'answer', ok: !/^(error\b|✋)/.test(text.slice(2)), text: cut(text.slice(2), EVENT_TEXT) };
   if (text.startsWith(FINISH)) return { type: 'finishLine', text: text.slice(FINISH.length) };
   if (text.startsWith(TOLD)) return { type: 'told', text: text.slice(TOLD.length) };

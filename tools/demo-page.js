@@ -14,8 +14,9 @@
 // one): no .env is read, and the settings it saves go to that folder.
 //
 // A goal that has a table, or something to write down, is done at a pretend shop,
-// whose prices are not the same each time it looks: products.csv in that folder is
-// a table to try it with. Anything else is about Hacker News.
+// whose prices are not the same each time it looks, and which saves a mug only as a
+// draft: products.csv in that folder is a table to try it with, and is what "Choose a
+// file" gives. Anything else is about Hacker News.
 //
 // Words in the goal change what the pretend run does:
 //   ask      it asks a question on the way
@@ -53,6 +54,7 @@ const STORIES = [
 // The replies of the pretend model at the pretend shop. What there is to write down
 // is in the description of the tool that ends the run.
 let looks = 0;
+const savedAs = (what) => (what === 'Mug' ? 'Saved as a draft' : 'Product saved');
 function shopping(goal, { values = {}, readOnly }) {
   const what = Object.values(values)[0] || 'the kettle';
   const notmet = /\bnotmet\b/i.test(goal);
@@ -60,9 +62,10 @@ function shopping(goal, { values = {}, readOnly }) {
   return [
     { calls: [['navigate', { memo: `Looking for ${what}.`, url: 'https://shop.example/' }]] },
     { calls: [['type', { ref: '@e3', text: what }], ['press', { key: 'Enter' }]] },
-    ...(readOnly ? [] : [{ calls: [['click', { memo: `This is ${what}, and here is the button to save it.`, ref: '@e7' }]] }]),
+    ...(readOnly ? [] : [{ calls: [['click', { memo: `This is ${what}, and here is the button to save it.`, ref: '@e7' }]], shows: savedAs(what) }]),
     { ends: (names) => ({
       success: !notmet, summary: notmet ? 'The page went blank after the click on Save, and does not show whether it was saved.' : readOnly ? `shop.example has ${what} for ${price}.` : `Changed ${what} on shop.example, and the page says that it is saved.`,
+      ...(!readOnly && !notmet && { changed: true, proof: savedAs(what) }),
       ...(names.length && { values: Object.fromEntries(names.map(name => [name, notmet ? '' : /price|cost/i.test(name) ? price : 'yes'])) }),
     }) },
   ];
@@ -104,7 +107,7 @@ function script(goal, { finishedWhen }) {
   replies.push({ calls: [['take_screenshot', { memo: 'A picture of the front page as it was read, for the record.' }], ['list_files', {}]] });
   replies.push(wants('notmet')
     ? { calls: [['done', { success: false, summary: 'Only 10 of the 30 stories could be saved: the page stopped answering after the first ten rows.\n\nstories.csv holds those 10. Run it again to get the rest.' }]] }
-    : { calls: [['done', { success: true, summary: 'Saved all 30 stories from the Hacker News front page to stories.csv, with the title, points and comment count of each.\n\n- Two of them are job posts, which have no points or comments: their cells are empty.\n- screenshot.jpg is a picture of the page as it was read.\n\nNothing was posted, sent or changed.' }]] });
+    : { calls: [['done', { success: true, summary: 'Saved all 30 stories from the Hacker News front page to stories.csv, with the title, points and comment count of each. The first three:\n\n| Story | Points | Comments |\n|---|---|---|\n| Show HN: A browser agent that uses the real mouse | 412 | 187 |\n| The unreasonable effectiveness of plain text | 356 | 204 |\n| Why your terminal is slow | 298 | 141 |\n\n- Two of them are job posts, which have no points or comments: their cells are empty.\n- screenshot.jpg is a picture of the page as it was read.\n\nNothing was posted, sent or changed.' }]] });
   return replies;
 }
 
@@ -151,7 +154,7 @@ function pretendBrowser(dir, speed, state) {
         : 'error: clicked "More" — failed: it is covered by something else on the page (a cookie notice), so the click would not reach it. Close what covers it first';
       if (name === 'take_screenshot') fs.writeFileSync(path.join(dir, 'screenshot.jpg'), Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2Q==', 'base64'));
       const changes = ok && name !== 'read_text' && name !== 'take_screenshot';
-      if (changes) page = { url: args.url || page.url, briefHash: `h${++n}`, viewport: { scrollX: 0, scrollY: name === 'scroll' ? n * 100 : 0 }, text: `URL: ${args.url || page.url}\n[@t1] Hacker News` };
+      if (changes) page = { url: args.url || page.url, briefHash: `h${++n}`, viewport: { scrollX: 0, scrollY: name === 'scroll' ? n * 100 : 0 }, text: `URL: ${args.url || page.url}\n[@t1] Hacker News${state.reply?.shows ? `\n[@t2] "${state.reply.shows}"` : ''}` };
       const content = changes ? `${summary}\n\n${page.text}` : summary;
       return { ok, name, summary, content, message: { role: 'tool', tool_call_id: toolCall.id, content }, page: changes ? page : null };
     },
@@ -223,8 +226,7 @@ async function seedJobs(runsDir) {
   const job = (name, opts, also) => runJob(name, { ...opts, runsDir, run: pretendRun(0, also), notify: () => {}, log: () => {} });
   await job('Prices', { goal: 'Find {{product}} on shop.example and read its price', each: products, fill: ['price', 'in stock'], readOnly: true, every: '6h' });
   await job('Prices', { again: true });
-  await job('Price tags', { goal: 'In the back office of my shop, set the price of {{product}} to {{price}}', each: 'Prices', proof: 'Saved', limit: 0 });
-  await job('Price tags', { proof: '', limit: 2 });
+  await job('Price tags', { goal: 'In the back office of my shop, set the price of {{product}} to {{price}}', each: 'Prices', limit: 2 });
   await job('Price tags', { limit: 1 }, 'notmet');
   await job('Front page', { goal: 'Collect the title, points and comment count of the 30 stories on the Hacker News front page into a CSV.', readOnly: true, signedIn: false, every: '1d', limit: 0 });
 }
@@ -247,6 +249,7 @@ async function main() {
     token: process.env.DEMO_TOKEN || 'demo',
     page,
     notify: (title, text) => console.error(`(a notification would say: ${title}: ${text})`),
+    choose: async () => path.join(DIR, 'products.csv'),
     reveal: (target, select) => console.error(`(the Finder would ${select ? 'show the file' : 'open'} ${target})`),
     viewPage: async ({ port }) => ({ address: `http://192.168.1.23:${port}/?k=3f9a1c2e5b7d4a6f8091a2b3c4d5e6f708192a3b`, close: async () => {} }),
     models: async (url, init) => {

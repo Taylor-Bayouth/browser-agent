@@ -21,9 +21,9 @@ const USAGE = `Usage: browser-agent [options] [goal]
 Gives the browser a goal. A model works toward it in a real Chrome, and what it
 produces (data, notes, downloads) is saved in a folder for the run.
 
-With no goal it opens the start page in your browser: a box for the goal, every
-option below as a switch or a field, the settings, your jobs and your earlier
-runs. Options given with it are what the page starts from.
+With no goal it opens the start page in your browser: a box for the goal, the
+settings, your jobs and your earlier runs. Options given with it are what the page
+starts from.
 With a goal it runs here in the terminal.
 
   --model <id>        model id (or OPENAI_MODEL)
@@ -57,7 +57,9 @@ What the goal is held to:
   --fill <names>      what to hand back, with commas between: --fill "price, in stock".
                       They are printed as JSON, or fill columns of a job's table
   --proof <text>      count the goal as met only if this text came up on a page
-                      after the model did something, such as "Message sent"
+                      after the model did something, such as "Message sent".
+                      Without it the model quotes what the page said, and it is
+                      checked that the page did say so
 
 The goal for every row of a table:
   --each <table>      a CSV file whose first line names the columns, or the name of
@@ -77,7 +79,8 @@ The goal for every row of a table:
 The same job on a clock:
   --every <time>      keep at it: do the job again every 30m, 6h or 1d, until you
                       press Ctrl-C. What --fill finds to be different is shown in a
-                      notification and kept in changes.csv in the job's folder. A job
+                      notification and kept in changes.csv in the job's folder;
+                      without --fill you are told each time what came of it. A job
                       that changes things does not do its rows again by itself: it
                       looks for new ones. 0 takes the job off the clock
   --again             do all of it once more, now

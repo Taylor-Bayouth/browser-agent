@@ -43,7 +43,7 @@ export interface RunOptions {
   values?: Record<string, string>;
   /** What the run hands back: done has to give a text for each name, and the result has them in `filled`. */
   fill?: string[];
-  /** A text that a page shows only once the goal is met, such as "Message sent" (it may hold {{name}}). The run counts as a success only if the runner saw it come up after the run did something. Without it the model quotes the words that show it, and the runner checks that it saw those. */
+  /** A text that a page shows only once the goal is met, such as "Message sent" (it may hold {{name}}). The run counts as a success only if the runner saw it come up after the run did something. Without it a model that changed something quotes the words that show it, and the runner checks that it saw those. */
   proof?: string;
   /** How long done waits for the proof to come up, in seconds. Default 5. */
   proofSeconds?: number;
@@ -106,7 +106,7 @@ export interface RunResult {
   cost: number | null;
   /** What `fill` asked for, by name; null when nothing was asked for or the model never got to done. */
   filled: Record<string, string> | null;
-  /** The words that came up on a page and show that it worked, as the runner saw them: '' when the run did something and none did, null when there was nothing to show. */
+  /** The words that came up on a page and show that it worked, as the runner saw them: '' when it changed something and none did, null when there was nothing to show. */
   proof: string | null;
   /** The user stopped it, in the menu bar or through `signal`: a host with more runs to do does not go on to the next. */
   stopChosen: boolean;
