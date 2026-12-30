@@ -990,8 +990,8 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
   });
 
   await test('the start page sorts a run\'s log lines into steps, and its form into run()\'s options', () => {
-    const { toEvent, formOf } = require('../runner/ui');
-    const { forRun } = require('../runner/options');
+    const { toEvent } = require('../runner/log');
+    const { forRun, formOf } = require('../runner/options');
     assert.deepStrictEqual(toEvent('2026-01-01T00:00:00.000Z\ngoal: find it'), { type: 'start', when: '2026-01-01T00:00:00.000Z', goal: 'find it' });
     assert.deepStrictEqual(toEvent('\nturn 3 · 1200 in (1000 cached) / 40 out · $0.0123'), { type: 'turn', turn: 3, in: 1200, cached: 1000, out: 40, cost: 0.0123 });
     assert.deepStrictEqual(toEvent('\nturn 1'), { type: 'turn', turn: 1, in: 0, cached: 0, out: 0, cost: null });
@@ -1121,6 +1121,9 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
       assert.ok(keyed.body.settings.keySet && !JSON.stringify(keyed.body).includes('sk-new'));
       assert.strictEqual(env.OPENAI_API_KEY, 'sk-new');
       assert.match(fs.readFileSync(envFile, 'utf8'), /^OPENAI_API_KEY=sk-new$/m);
+      // It stays when its field is left empty, as it always is at first: the page does not have it.
+      await api('POST', '/settings', { apiKey: ' ', removeKey: false, effort: '' });
+      assert.strictEqual(env.OPENAI_API_KEY, 'sk-new');
 
       // Checking the connection: the saved key goes to the server it was saved for and no other.
       assert.deepStrictEqual((await api('POST', '/models', {})).body, { models: ['a', 'b'] });
@@ -1140,8 +1143,8 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
       await api('POST', '/settings', { baseURL: 'http://127.0.0.1:11434/v1' });
       assert.deepStrictEqual([env.OPENAI_API_KEY, env.OPENAI_BASE_URL], [undefined, 'http://127.0.0.1:11434/v1']);
       assert.doesNotMatch(fs.readFileSync(envFile, 'utf8'), /OPENAI_API_KEY/);
-      await api('POST', '/settings', { baseURL: 'https://openrouter.ai/api/v1', apiKey: 'sk-or' });
-      assert.strictEqual(env.OPENAI_API_KEY, 'sk-or');
+      await api('POST', '/settings', { baseURL: 'https://openrouter.ai/api/v1', apiKey: 'sk-or', removeKey: true });
+      assert.strictEqual(env.OPENAI_API_KEY, 'sk-or', 'the key that was typed, though the old one was to go');
       await api('POST', '/settings', { baseURL: 'https://openrouter.ai/api/v1/', model: 'other' });
       assert.strictEqual(env.OPENAI_API_KEY, 'sk-or', 'the same server, spelled with a slash: the key stays');
       await api('POST', '/settings', { removeKey: true });
@@ -1162,7 +1165,8 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
   });
 
   await test('the start page shows earlier runs from their folders, remembers the options, and brings a held run forward', async () => {
-    const { createStartServer, formOf } = require('../runner/ui');
+    const { createStartServer } = require('../runner/ui');
+    const { formOf } = require('../runner/options');
     const dir = tmp();
     const runsDir = path.join(dir, 'runs');
     const prefsFile = path.join(dir, 'page.json');

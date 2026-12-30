@@ -49,14 +49,14 @@ const { setTimeout: sleep } = require('timers/promises');
 const { run } = require('./index');
 const { JOB_FILE, replaceFile, writerOf, unusedPath, expandHome, runsFolder, isJob, newRunDir } = require('./files');
 const { notify } = require('./notify');
-const { OPTIONS, spanOf } = require('./options');
+const { OPTIONS, KEPT, spanOf } = require('./options');
 const { standInsIn } = require('./standins');
 const { readTable, writeTable, rowRanges, rowNumbers } = require('./table');
 const { localTime, oneLine, sameText, squash } = require('./words');
 
-// The settings a job keeps. The others are given each time: the key, and above all
-// whether to go ahead without asking.
-const KEPT = ['goal', ...Object.keys(OPTIONS).filter(name => OPTIONS[name].kept)];
+// The settings of a job, which it keeps. The others are given each time: the key, and
+// above all whether to go ahead without asking.
+const SETTINGS = ['goal', ...KEPT];
 const DEFAULTS = { maxTurns: 100, minutes: 15 };   // for one row of a table
 const STATUS = 'run status';                       // the columns a job adds to its table,
 const SUMMARY = 'run summary';
@@ -122,8 +122,8 @@ function settingsOf(dir) {
   try { return isJob(dir) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {}; } catch (err) { throw new Error(`${file} cannot be read: ${err.message}`); }
 }
 // Of the options of a call, those the job keeps, and those that only pass through it.
-const kept = (options) => Object.fromEntries(KEPT.filter(name => options[name] !== undefined).map(name => [name, options[name]]));
-const passing = (options) => Object.fromEntries(Object.entries(options).filter(([name]) => !KEPT.includes(name)));
+const kept = (options) => Object.fromEntries(SETTINGS.filter(name => options[name] !== undefined).map(name => [name, options[name]]));
+const passing = (options) => Object.fromEntries(Object.entries(options).filter(([name]) => !SETTINGS.includes(name)));
 
 // The table a job goes through: a CSV file, or the name or folder of another job,
 // whose table it is then. Of a table that a job has written, the rows it has done
@@ -148,6 +148,35 @@ function openTable(each, runsDir) {
   };
 }
 
+// The columns a job names, as its table spells them: those a row's run is given, and
+// those it fills in.
+function columnsNamed({ goal, proof, fill: asked = [] }, columns) {
+  const columnOf = (text) => columns.find(column => squash(column) === squash(text));
+  const needed = [...new Set([...standInsIn(goal), ...standInsIn(proof)].map((text) => {
+    const column = columnOf(text);
+    if (!column) throw new Error(`the goal names {{${text}}}, and ${columns.length ? `the table has no such column: it has ${columns.join(', ')}` : 'there is no table'}`);
+    return column;
+  }))];
+  const fill = asked.map(text => columnOf(text) || text);
+  const clash = fill.find(column => needed.includes(column));
+  if (clash) throw new Error(`${clash} cannot be both given to the run and filled in by it: fill in a column of another name`);
+  const taken = ADDED.find(column => columnOf(column) || fill.some(text => squash(text) === column));
+  if (taken) throw new Error(`the job writes a column named ${taken} itself: rename the one in the table`);
+  return { needed, fill };
+}
+
+// The tables a job writes are its own, and read-only, so that a spreadsheet asks for
+// another name when changes are saved. One that is not is someone's work.
+function writeOwn(dir, name, table, log) {
+  const file = path.join(dir, `${name}.csv`);
+  if (fs.statSync(file, { throwIfNoEntry: false })?.mode & 0o200) {
+    const theirs = unusedPath(path.join(dir, `${name}, as you changed it`), '.csv');
+    fs.renameSync(file, theirs);
+    log(`${name}.csv was changed by hand. That version is kept as ${theirs}`);
+  }
+  writeTable(file, table, 0o444);
+}
+
 // A job as it stands: its settings, with what this call gives in place of what
 // was kept, its table, and how each row is. Opening it only reads.
 function openJob(dir, opts = {}) {
@@ -158,19 +187,7 @@ function openJob(dir, opts = {}) {
   const { file, each, columns, separator, rows, news, ofChanges } = openTable(settings.each, path.dirname(dir));
   if (file && path.dirname(file) === dir) throw new Error('a job cannot take its rows from itself');
   settings.each = each;
-
-  // The columns the job names, as the table spells them.
-  const columnOf = (text) => columns.find(column => squash(column) === squash(text));
-  const needed = [...new Set([...standInsIn(settings.goal), ...standInsIn(settings.proof)].map((text) => {
-    const column = columnOf(text);
-    if (!column) throw new Error(`the goal names {{${text}}}, and ${columns.length ? `the table has no such column: it has ${columns.join(', ')}` : 'there is no table'}`);
-    return column;
-  }))];
-  const fill = (settings.fill || []).map(text => columnOf(text) || text);
-  const clash = fill.find(column => needed.includes(column));
-  if (clash) throw new Error(`${clash} cannot be both given to the run and filled in by it: fill in a column of another name`);
-  const taken = ADDED.find(column => columnOf(column) || fill.some(text => squash(text) === column));
-  if (taken) throw new Error(`the job writes a column named ${taken} itself: rename the one in the table`);
+  const { needed, fill } = columnsNamed(settings, columns);
   const textsOf = (row) => Object.fromEntries((needed.length ? needed : columns).map(column => [column, row.values[column]]));
 
   const record = openRecord(path.join(dir, 'rows.jsonl'));
@@ -236,23 +253,11 @@ function openJob(dir, opts = {}) {
     return { row: row.n, label: label(row), status, summary, folder, filled: { ...lastFilled(row), ...entry?.filled } };
   };
 
-  // The tables are the job's own files, and read-only, so that a spreadsheet asks
-  // for another name when changes are saved. One that is not is someone's work.
-  const write = (name, data, log) => {
-    const table = path.join(dir, `${name}.csv`);
-    if (fs.statSync(table, { throwIfNoEntry: false })?.mode & 0o200) {
-      const theirs = unusedPath(path.join(dir, `${name}, as you changed it`), '.csv');
-      fs.renameSync(table, theirs);
-      log(`${name}.csv was changed by hand. That version is kept as ${theirs}`);
-    }
-    writeTable(table, { separator, ...data }, 0o444);
-  };
-
   return {
     dir, settings, fill, rows, record, textsOf, passedOver, isDue, changes, label, standing,
     save(log) {
-      write('table', {
-        columns: [...new Set([...columns, ...fill, ...ADDED])],
+      writeOwn(dir, 'table', {
+        separator, columns: [...new Set([...columns, ...fill, ...ADDED])],
         rows: rows.map((row) => {
           const { status, summary, folder, filled } = standing(row);
           const texts = fill.map(column => [column, row.values[column]?.trim() ? row.values[column] : filled[column]]);
@@ -261,7 +266,7 @@ function openJob(dir, opts = {}) {
       }, log);
       if (!record.changes.length && !(settings.every && fill.length)) return;
       const own = [...columns, ...record.changes.flatMap(({ values }) => Object.keys(values))].filter(column => !CHANGE.includes(column));
-      write('changes', { columns: [...new Set([...own, ...CHANGE])], rows: record.changes.map(({ values }, i) => ({ n: i + 2, values })) }, log);
+      writeOwn(dir, 'changes', { separator, columns: [...new Set([...own, ...CHANGE])], rows: record.changes.map(({ values }, i) => ({ n: i + 2, values })) }, log);
     },
   };
 }
@@ -284,9 +289,13 @@ function readJob(dir) {
   } catch (err) { return { settings, rows: [], due: 0, changes: [], error: err.message }; }
 }
 
-// The same of its rows, in a few words: "12 done, 2 to check, 3 left".
-const tally = (rows) => Object.entries(WORDS).map(([status, said]) => [rows.filter(row => row.status === status).length, said])
-  .filter(([n]) => n).map(([n, said]) => `${n} ${said}`).join(', ') || 'the table has no rows';
+// The same in a few words, of what readJob() or runJob() has returned: "12 done, 2 to
+// check, 3 left", or without a table, of which there is one run, how that one ended.
+function tally({ settings, rows }) {
+  if (!settings.each) return rows[0]?.status || 'not run yet';
+  const counts = Object.entries(WORDS).map(([status, said]) => [rows.filter(row => row.status === status).length, said]);
+  return counts.filter(([n]) => n).map(([n, said]) => `${n} ${said}`).join(', ') || 'the table has no rows';
+}
 
 // Run a job, or carry on with it, until each row that is due has had its run or
 // something stops it. Throws when it cannot start: then no row was run.

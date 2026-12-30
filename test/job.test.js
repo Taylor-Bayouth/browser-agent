@@ -11,6 +11,7 @@ const { spawnSync } = require('child_process');
 
 const { run } = require('../runner');
 const { runJob, watchJob, readJob, tally, rowRanges, rowNumbers } = require('../runner/job');
+const { createListing } = require('../runner/listing');
 const { readTable, tableText } = require('../runner/table');
 const { test, finished, tmp, siteBrowser, call, done, startPage } = require('./stand-ins');
 
@@ -451,13 +452,49 @@ async function pageWith(complete) {
     await go('prices', settings);
     await go('prices', { again: true, limit: 1, complete: settings.complete });
     const stands = read('prices');
-    assert.deepStrictEqual([stands.error, stands.due, tally(stands.rows)], [null, 2, '1 done, 2 left']);
+    assert.deepStrictEqual([stands.error, stands.due, tally(stands)], [null, 2, '1 done, 2 left']);
     assert.deepStrictEqual(stands.rows.map(({ label, status, filled }) => [label, status, filled]), [['row 2 (Kettle)', 'done', { price: '$41' }], ['row 3 (Lamp)', '', {}], ['row 5 (Chair)', '', { price: '$40' }]]);
     assert.deepStrictEqual(stands.changes.map(({ when, ...change }) => [change, /^\d{4}-/.test(when)]), [[{ label: 'row 2 (Kettle)', column: 'price', was: '$39', now: '$41' }, true]]);
     // What is in the way of running it is said, with what is known all the same.
     fs.renameSync(table, `${table}.away`);
     assert.deepStrictEqual((({ error, rows, due, settings }) => [error, rows, due, settings.fill])(read('prices')), [`there is no table and no job named ${table}`, [], 0, ['price']]);
-    assert.strictEqual(tally([]), 'the table has no rows');
+    assert.strictEqual(tally({ settings: { each: 'empty.csv' }, rows: [] }), 'the table has no rows');
+  });
+
+  await test('the runs folder is listed by its files alone: how each job stands, and how each run ended', async () => {
+    const { table, runsDir, go } = place('product\nKettle\nMug\n');
+    const { list, earlier } = createListing(runsDir);
+    assert.deepStrictEqual(list(), { jobs: [], runs: [] }, 'there is no such folder yet');
+
+    // A card follows what it was read from, which for a job on another's rows is that one's table too.
+    let price = 20;
+    const { complete } = model(() => [found({ price: `${price}` })]);
+    const cards = () => list().jobs.map(({ name, stands, form }) => [name, stands, form.each]);
+    await go('prices', { goal: 'Find {{product}}', each: table, fill: ['price'], readOnly: true, limit: 1, complete });
+    await go('tags', { goal: 'Tag {{product}} with {{price}}', each: 'prices', limit: 0 });
+    assert.deepStrictEqual(cards(), [['prices', '1 done, 1 left', table], ['tags', '1 waiting for the job before, 1 left', 'prices']]);
+    await go('prices', { complete });
+    assert.deepStrictEqual(cards(), [['prices', '2 done', table], ['tags', '2 left', 'prices']]);
+    price = 18;
+    await go('prices', { again: true, limit: 1, complete });
+    await go('prices', { complete });
+    assert.deepStrictEqual(list().jobs[0].changes.map(({ label, was, now }) => [label, was, now]), [['row 3 (Mug)', '20', '18'], ['row 2 (Kettle)', '20', '18']], 'the newest first');
+
+    // The runs too have the newest first. Of a long log the two ends are read: they say it all.
+    const ended = 'outcome: done, goal met · 900 turns · 5 in / 1 out\n';
+    const logged = (name, day, lines = 0) => {
+      const file = path.join(runsDir, name, 'run.log');
+      fs.mkdirSync(path.dirname(file));
+      fs.writeFileSync(file, `2026-01-01T00:00:00.000Z\ngoal: ${name}\n${`${'x'.repeat(79)}\n`.repeat(lines)}${ended}`);
+      fs.utimesSync(file, new Date(day), new Date(day));
+    };
+    logged('first', '2026-01-02');
+    logged('long', '2026-01-03', 60000);
+    logged('.hidden', '2026-01-04');
+    fs.mkdirSync(path.join(runsDir, 'begun'));
+    assert.deepStrictEqual(list().runs.map(({ name, goal, status, turns }) => [name, goal, status, turns]), [['long', 'long', 'done', 900], ['first', 'first', 'done', 900], ['begun', '', undefined, undefined]]);
+    const { log, logCut } = earlier('long');
+    assert.deepStrictEqual([Buffer.byteLength(log), logCut, log.endsWith(ended)], [262144, true, true]);
   });
 
   await test('the clock does nothing twice that changes something: it looks for what is new', async () => {
@@ -717,6 +754,23 @@ async function pageWith(complete) {
       assert.ok((await state()).jobs[0].next);
       await api('POST', '/jobs/save', { name: 'kettle', goal: 'Read the price', ...form, every: '' });
       assert.strictEqual((await state()).jobs[0].next, null);
+    } finally { page.close(); }
+  });
+
+  await test('the jobs on the clock go in turn: the one that has been due the longest is next', async () => {
+    const ran = [];
+    const page = await pageWith(async ({ messages }) => {
+      ran.push(/Read (one|two)/.exec(messages[1].content)[1]);
+      return { message: { role: 'assistant', content: null, tool_calls: [done()] } };
+    });
+    try {
+      for (const name of ['one', 'two']) {
+        await page.api('POST', '/run', { goal: `Read ${name}`, folder: name, readOnly: true, every: '0.0001m' });
+        await page.state();
+      }
+      const sinceBoth = () => ran.slice(ran.indexOf('two'), ran.indexOf('two') + 3);
+      await page.state(() => sinceBoth().length === 3);
+      assert.deepStrictEqual(sinceBoth(), ['two', 'one', 'two']);
     } finally { page.close(); }
   });
 

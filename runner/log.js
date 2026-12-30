@@ -11,7 +11,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { LOG_NAME, filesIn } = require('./files');
+const { LOG_NAME, filesIn, partOf } = require('./files');
 const { clean, plural, dollars } = require('./words');
 
 const GOAL = 'goal: ';                             // the goal of a run, under the line that says when it started
@@ -23,6 +23,9 @@ const OUTCOME = 'outcome: ';                       // the last line of a run: ho
 const MARKS = [GOAL, FINISH, CHANGED, TOLD, FILLED, OUTCOME];
 const EVENT_TEXT = 4000;          // characters of one answer a list of steps is given (see toEvent),
 const ARG_TEXT = 600;             // and of one argument of a step
+const READ_WHOLE = 4 * 1048576;   // a log up to this size is read whole by readRun
+const READ_HEAD = 65536;          // of a longer one: this much of its start,
+const READ_TAIL = 1048576;        // and this much of its end
 
 const cut = (text, max) => (text.length > max ? `${text.slice(0, max)}… (${text.length - max} more characters: the log has all of it)` : text);
 
@@ -85,16 +88,9 @@ function readRun(dir) {
   const file = path.join(dir, LOG_NAME);
   let text;
   try {
-    const size = fs.statSync(file).size;
-    if (size <= LOG_READ_WHOLE) text = fs.readFileSync(file, 'utf8');
-    else {
-      // A long log: where it starts and where it ends hold what is asked for.
-      const fd = fs.openSync(file, 'r');
-      try {
-        const part = (length, position) => { const bytes = Buffer.alloc(length); return bytes.subarray(0, fs.readSync(fd, bytes, 0, length, position)).toString('utf8'); };
-        text = `${part(LOG_READ_HEAD, 0)}\n${part(LOG_READ_TAIL, size - LOG_READ_TAIL)}`;
-      } finally { fs.closeSync(fd); }
-    }
+    const { size } = fs.statSync(file);
+    // (Where a long one starts and where it ends hold what is asked for.)
+    text = size <= READ_WHOLE ? fs.readFileSync(file, 'utf8') : `${partOf(file, 0, READ_HEAD)}\n${partOf(file, size - READ_TAIL, READ_TAIL)}`;
   } catch { return null; }
   const lines = text.split('\n');
   const lastStarting = (mark, from = 0, to = lines.length) => { for (let i = to - 1; i >= from; i--) if (lines[i].startsWith(mark)) return i; return -1; };
@@ -129,9 +125,6 @@ function readRun(dir) {
   try { run.files = filesIn(dir); } catch { /* the folder went away */ }
   return run;
 }
-const LOG_READ_WHOLE = 4 * 1048576;   // a log up to this size is read whole by readRun
-const LOG_READ_HEAD = 65536;          // of a longer one: this much of its start,
-const LOG_READ_TAIL = 1048576;        // and this much of its end
 
 // One line of a run's progress, sorted into what it is, so that a page can show
 // the steps as a list instead of as a terminal:

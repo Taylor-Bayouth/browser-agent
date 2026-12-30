@@ -262,9 +262,10 @@ async function main() {
 
 // How a job stands, and when it goes on. Its table goes to standard output: its
 // path, for the next command.
-function reportJob({ rows, changes, ended, table, cost, next }) {
+function reportJob(result) {
+  const { rows, changes, ended, table, cost, next } = result;
   if (ended) console.error(`\n${ended}`);
-  console.error(`\n${job.tally(rows)}${changes.length ? ` · ${plural(changes.length, 'change')}, in changes.csv` : ''}${cost !== null ? ` · ${dollars(cost)}` : ''}`);
+  console.error(`\n${job.tally(result)}${changes.length ? ` · ${plural(changes.length, 'change')}, in changes.csv` : ''}${cost !== null ? ` · ${dollars(cost)}` : ''}`);
   const check = rows.filter(row => row.status === 'check').map(row => row.row);
   if (check.length) {
     console.error(`To check: ${job.rowRanges(check)}. These began to change something and may have been done; the table says what is known. ` +

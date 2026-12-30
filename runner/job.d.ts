@@ -92,8 +92,8 @@ export function readJob(dir: string): {
 };
 /** What a table has: `each` is a CSV file, or the name of a job in runsDir. Throws when there is none. */
 export function openTable(each: string, runsDir: string): { file: string; columns: string[]; rows: Array<{ n: number; values: Record<string, string>; ready: boolean }> };
-/** How many rows stand how, in a few words: "12 done, 2 to check, 3 left". */
-export function tally(rows: Iterable<{ status: RowStatus }>): string;
+/** How a job stands, in a few words, by what readJob() or runJob() returned: "12 done, 2 to check, 3 left". Without a table, how its one run ended. */
+export function tally(job: { settings: Partial<JobSettings>; rows: JobRow[] }): string;
 /** "14,27-30" for [14, 27, 28, 29, 30]. */
 export function rowRanges(rows: Iterable<number>): string;
 /** [14, 27, 28, 29, 30] for "14,27-30". */

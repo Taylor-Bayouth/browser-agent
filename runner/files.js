@@ -29,6 +29,15 @@ function replaceFile(file, text, mode = 0o600) {
   fs.renameSync(temp, file);
 }
 
+// A part of a file, as text: `length` bytes from `from` on.
+function partOf(file, from, length) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const bytes = Buffer.alloc(length);
+    return bytes.subarray(0, fs.readSync(fd, bytes, 0, length, from)).toString('utf8');
+  } finally { fs.closeSync(fd); }
+}
+
 // The process that a file was written by, if it is still running, or null. A
 // file from before the Mac was last started says nothing: the numbers begin again.
 function writerOf(file) {
@@ -106,18 +115,11 @@ function sameFile(a, b) {
   } catch { return false; }   // one of them is not there, so they are not one file
 }
 
-// Whether a file's last line is unfinished: it holds something, and does not
-// end in a line break. Read from its last byte, not the whole file.
+// Whether a file's last line is unfinished: it is there and holds something, and
+// does not end in a line break.
 function endsMidLine(file) {
-  let fd;
-  try { fd = fs.openSync(file, 'r'); } catch { return false; }   // not there yet
-  try {
-    const { size } = fs.fstatSync(fd);
-    if (!size) return false;
-    const last = Buffer.alloc(1);
-    fs.readSync(fd, last, 0, 1, size - 1);
-    return last[0] !== 0x0a;
-  } finally { fs.closeSync(fd); }
+  const size = fs.statSync(file, { throwIfNoEntry: false })?.size;
+  return Boolean(size) && partOf(file, size - 1, 1) !== '\n';
 }
 
 // The four file tools. Each returns its answer, or throws an Error whose message
@@ -254,4 +256,4 @@ function addNote(file, note) {
   return 'added to the notes';
 }
 
-module.exports = { LOG_NAME, JOB_FILE, LIST_LIMIT, SHORTENED_MARK, replaceFile, writerOf, unusedPath, expandHome, runsFolder, isJob, newRunDir, newJobDir, filesIn, folderCount, fileTools, readNotes, addNote };
+module.exports = { LOG_NAME, JOB_FILE, LIST_LIMIT, SHORTENED_MARK, replaceFile, partOf, writerOf, unusedPath, expandHome, runsFolder, isJob, newRunDir, newJobDir, filesIn, folderCount, fileTools, readNotes, addNote };

@@ -65,6 +65,10 @@ const OPTIONS = {
   stepAsideSeconds: { flag: '--step-aside-seconds', ...SECONDS, page: '', input: 'stepAsideResumeSeconds' },
 };
 
+const those = (test) => Object.keys(OPTIONS).filter(name => test(OPTIONS[name]));
+const KEPT = those(({ kept }) => kept);
+const FORM = Object.fromEntries(those(({ page }) => page !== undefined).map(name => [name, OPTIONS[name].page]));   // the page's form as it starts
+
 // Some options, by those names, as run() and runJob() take them. What is left
 // out is not there: then theirs counts. What is no value is refused.
 function forRun(chosen) {
@@ -81,4 +85,12 @@ function forRun(chosen) {
   return Object.keys(executor).length ? { ...options, executor } : options;
 }
 
-module.exports = { OPTIONS, TEXT, forRun, spanOf };
+// And back: the form as it has to be filled to start a run, or a job, with these
+// options again. What they leave out is as run() has it, which for screenshots is off.
+const formOf = (options, fields = Object.keys(FORM)) => Object.fromEntries(fields.map((name) => {
+  const { input } = OPTIONS[name];
+  const value = (input ? options.executor?.[input] : options[name]) ?? (name === 'images' ? false : FORM[name]);
+  return [name, Array.isArray(value) ? value.join(', ') : value];
+}));
+
+module.exports = { OPTIONS, KEPT, FORM, TEXT, forRun, formOf, spanOf };
