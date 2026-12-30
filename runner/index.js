@@ -197,10 +197,11 @@ function createTrail() {
 //
 // Returns { status: 'done' | 'stopped' | 'failed', success, summary, tripwire, finishLine,
 // finishLines, dir, files, turns, tokens: { in, out, cached }, cost, filled,
-// proven, stopChosen }. `cached` and `cost` (dollars, or null) are what the
+// proven, stopChosen, leftOpen }. `cached` and `cost` (dollars, or null) are what the
 // model's server reported, if it did. `filled` has the texts asked for with
 // fill, `proven` whether the proof was seen (each null when not asked for), and
-// `stopChosen` says that the user stopped the run.
+// `stopChosen` says that the user stopped the run, and `leftOpen` that a page was
+// left open for the user.
 async function run(goal, opts = {}) {
   if (typeof goal !== 'string' || !goal.trim()) throw new Error('run() needs a goal');
   const maxTurns = opts.maxTurns ?? DEFAULTS.maxTurns;
@@ -262,8 +263,8 @@ async function run(goal, opts = {}) {
   let tripwire = null;               // what stopped the run (see ./canary.js), or null
   let filled = null;                 // what was handed back (opts.fill)
   let proven = proof ? false : null; // whether the proof was seen (opts.proof)
-  const finish = (status, summary, success = false) => {
-    const result = { status, success, summary, tripwire, finishLine: finishLine(), finishLines: finishLines.map(version => ({ ...version })), dir, files: filesIn(dir), turns: turn, tokens, cost, filled, proven, stopChosen: signal.aborted };
+  const finish = (status, summary, success = false, leftOpen = false) => {
+    const result = { status, success, summary, tripwire, finishLine: finishLine(), finishLines: finishLines.map(version => ({ ...version })), dir, files: filesIn(dir), turns: turn, tokens, cost, filled, proven, stopChosen: signal.aborted, leftOpen };
     logbook.end(result);
     return result;
   };
@@ -473,10 +474,11 @@ async function run(goal, opts = {}) {
       const success = met && proven !== false;
       // A page left for the user to finish something on stays open, but not in a
       // window or tab of the run's own.
+      const leftOpen = args.leave_open === true && signedIn && !opts.ownTab;
       if (opts.ownTab || (success && args.leave_open !== true)) await closeOpenedTabs();
       if (args.leave_open === true) log(!signedIn ? 'a private window cannot be left open: it is removed when the run ends' : opts.ownTab ? 'the run\'s own tab cannot be left open: it is closed when the run ends' : 'left the tabs this run opened open, for the user');
       const unproven = met && !success ? `\n\nNot counted as done: the runner did not see ${JSON.stringify(proof)} on a page. Check it.` : '';
-      return { ended: finish('done', `${args.summary || '(no summary given)'}${unproven}`, success) };
+      return { ended: finish('done', `${args.summary || '(no summary given)'}${unproven}`, success, leftOpen) };
     };
 
     const opening = openingText(goal, opts, {

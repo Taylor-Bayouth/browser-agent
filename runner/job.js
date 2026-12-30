@@ -411,7 +411,7 @@ async function goThrough(job, opts) {
     });
     job.save(log);
     const read = Object.entries(filled).map(([column, text]) => `${column}: ${oneLine(text) || '(empty)'}`).join(', ');
-    log(`=== ${label(row)}: ${status}${read && ` · ${read}`}`);
+    log(`=== ${label(row)}: ${status}${read && ` · ${read}`}${status === 'done' ? '' : `: ${oneLine(result.summary)}`}`);
     if (changed.length) {
       const words = changed.map(({ column, was, now }) => `${column} was ${was || '(empty)'} and is ${now || '(empty)'}`).join(', ');
       log(`=== ${label(row)}: ${words}`);

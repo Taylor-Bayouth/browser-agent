@@ -110,6 +110,8 @@ export interface RunResult {
   proven: boolean | null;
   /** The user stopped it, in the menu bar or through `signal`: a host with more runs to do does not go on to the next. */
   stopChosen: boolean;
+  /** The model left a page open for the user to finish something on. */
+  leftOpen: boolean;
 }
 
 export function run(goal: string, options?: RunOptions): Promise<RunResult>;

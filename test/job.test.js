@@ -803,10 +803,33 @@ async function pageWith(complete) {
     assert.strictEqual(fs.readFileSync(jobsFile, 'utf8'), '{ not json', 'one that cannot be read is left as it is');
   });
 
+  await test('a row that did not get done says why, there and then', async () => {
+    const { table, go } = place('name\nAda\n');
+    const lines = [];
+    await go('mail', { each: table, goal: 'Write to {{name}}', log: (line) => lines.push(line), complete: async () => { throw new Error('401 the key has expired'); } });
+    assert.ok(lines.includes('=== row 2 (Ada): not done: 401 the key has expired'), lines.join('\n'));
+  });
+
+  await test('--quit-chrome quits only what it opened, when all went well and nobody else uses it', async () => {
+    const { quitterOf } = require('../runner/quit');
+    const after = async ({ before = false, now = true, allWell = true, busy = false }) => {
+      const did = [];
+      let open = before;
+      const quit = quitterOf({ isOpen: () => open, quit: async () => did.push('quit'), turn: async () => { if (busy) throw new Error('not yet'); return () => did.push('turn over'); } });
+      open = now;
+      return [await quit(allWell), did.join()];
+    };
+    assert.deepStrictEqual(await after({}), ['Chrome has quit.', 'quit,turn over']);
+    assert.deepStrictEqual(await after({ now: false }), [null, '']);
+    assert.deepStrictEqual(await after({ before: true }), ['Chrome stays open: it was open before.', '']);
+    assert.deepStrictEqual(await after({ allWell: false }), ['Chrome stays open, for you to look at.', '']);
+    assert.deepStrictEqual(await after({ busy: true }), ['Chrome stays open: another run uses it.', '']);
+  });
+
   await test('the command: job flags are checked, and how a job stands is told', async () => {
     const { table, go, runsDir, file } = place('name\nAda\nBob\nCy\n');
     const cli = (...args) => spawnSync(process.execPath, [path.join(__dirname, '..', 'runner', 'cli.js'), ...args], { encoding: 'utf8', env: { ...process.env, OPENAI_MODEL: 'm', OPENAI_API_KEY: 'k', OPENAI_BASE_URL: '' }, cwd: runsDir.replace(/runs$/, '') });
-    for (const [args, why] of [[['--each', 'list.csv', 'goal'], /--each is for a job/], [['--again', 'goal'], /--again is for a job/], [['--job', 'x', '--every', 'now'], /--every must be a time such as 30m, 6h or 1d/], [['--job', 'x', '--out', 'y', 'goal'], /leave out --out/], [['--job', 'x', '--retry', '5-3'], /--retry must name rows by their numbers/]]) {
+    for (const [args, why] of [[['--each', 'list.csv', 'goal'], /--each is for a job/], [['--again', 'goal'], /--again is for a job/], [['--quit-chrome'], /--quit-chrome is for a goal or a job/], [['--job', 'x', '--every', 'now'], /--every must be a time such as 30m, 6h or 1d/], [['--job', 'x', '--out', 'y', 'goal'], /leave out --out/], [['--job', 'x', '--retry', '5-3'], /--retry must name rows by their numbers/]]) {
       const result = cli(...args);
       assert.deepStrictEqual([result.status, why.test(result.stderr)], [2, true], args.join(' '));
     }
