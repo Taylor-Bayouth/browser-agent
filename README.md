@@ -503,7 +503,8 @@ What the runner adds to the browser's own tools is small on purpose:
   you there and waits. The
   model is told to ask before anything that spends money, sends or posts in your
   name, or cannot be undone, and to have you sign in yourself, never to ask for
-  a password. With nobody at the terminal it is told to leave such steps undone.
+  a password. Its browser stays where it is until you have answered, so you can
+  use it meanwhile. With nobody at the terminal it is told to leave such steps undone.
 - **`new_password`**, for an account the goal asks the model to create. The
   runner makes a 20-character password, saves it in your macOS keychain as
   "browser-agent: SITE", and gives the model only `{{password:SITE}}`. In a
@@ -606,7 +607,7 @@ await browser.close();
 | `browser.observe()` | Reads the page now: `{ url, title, viewport, listing, briefHash, text, addresses }`; `addresses` maps each shortened address in the listing to the full one. |
 | `browser.call(toolCall)` | Carries out one tool call: `{ ok, name, summary, content, message, page, image?, images?, file?, differs? }`. `images` holds a burst's 25 pictures; `differs` is set when a typed field does not hold what was typed. |
 | `browser.toFront()` | Brings the browser's window back to the front, after your code sent the person to another app. |
-| `browser.stepBack()` | Gives the front back to the app the browser took it from at the start, usually your terminal, if the browser is still in front. |
+| `browser.stepBack()` | Gives the front back to the app the browser took it from at the start, usually your terminal, if the browser is still in front. Until your next call the browser is the person's: they can sign in there, and it does not step aside. |
 | `browser.close()` | Stops the driver and closes the connection it opened. First it gives the front back to the app the work was started from, whatever is in front by then, so the end of the work is never hidden. |
 
 Things worth knowing:
