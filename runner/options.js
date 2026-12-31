@@ -10,6 +10,8 @@
 //           not one, and then it `must` be something else
 //   page    what the start page's form starts from. An option without it is not
 //           on the page
+//   unsaid  what run() does when it is left out, where that is not what the page
+//           starts from
 //   stays   the page keeps it from one goal to the next: 'form' as the form was last
 //           left, 'settings' as it is set under Settings, for every run started
 //           there. Any other is chosen for one goal at a time
@@ -45,9 +47,10 @@ const ROWS = { read: (value) => { try { return rowNumbers(value); } catch { retu
 
 const OPTIONS = {
   model: { flag: '--model', ...TEXT, page: '', kept: true },
-  signedIn: { flag: '--private', sets: false, undo: '--signed-in', ...SWITCH, page: true, stays: 'form', kept: true },
+  signedIn: { flag: '--private', sets: false, undo: '--signed-in', ...SWITCH, page: false, unsaid: true, stays: 'form', kept: true },
+  profile: { flag: '--profile', ...TEXT, page: '', stays: 'form', kept: true },
   autoApprove: { flag: '--auto-approve', sets: true, ...SWITCH, page: false },
-  images: { flag: '--images', sets: true, ...SWITCH, page: true, stays: 'settings', kept: true },
+  images: { flag: '--images', sets: true, ...SWITCH, page: true, unsaid: false, stays: 'settings', kept: true },
   statusIcon: { flag: '--no-status-icon', sets: false, ...SWITCH, page: true, stays: 'settings' },
   maxTurns: { flag: '--max-turns', ...COUNT, page: '', kept: true },
   minutes: { flag: '--minutes', ...ABOVE, page: '', kept: true },
@@ -90,10 +93,10 @@ function forRun(chosen) {
 }
 
 // And back: the form as it has to be filled to start a run, or a job, with these
-// options again. What they leave out is as run() has it, which for screenshots is off.
+// options again. What they leave out is as run() has it.
 const formOf = (options, fields = Object.keys(FORM)) => Object.fromEntries(fields.map((name) => {
-  const { input } = OPTIONS[name];
-  const value = (input ? options.executor?.[input] : options[name]) ?? (name === 'images' ? false : FORM[name]);
+  const { input, unsaid = FORM[name] } = OPTIONS[name];
+  const value = (input ? options.executor?.[input] : options[name]) ?? unsaid;
   return [name, Array.isArray(value) ? value.join(', ') : value];
 }));
 

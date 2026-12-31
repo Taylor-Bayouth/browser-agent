@@ -150,7 +150,7 @@ npm install
 npm start
 ```
 
-That opens the [start page](#the-start-page) in Safari. The first time, it
+That opens the [start page](#the-start-page) in a window of its own. The first time, it
 asks you to choose a model: one that supports tool (function) calling, and its
 key. For example `gpt-5` with an OpenAI API key, or a local model through
 Ollama, which needs no key. Settings on the page has both as one-click choices,
@@ -180,9 +180,10 @@ stops, just run the same command again.
   this code expects
 - checks OS input permission: requests Accessibility permission and opens the
   correct System Settings pane (the pause described above)
-- launches regular Chrome with an isolated profile at `~/.browser-agent/profile`,
-  brings it to the front, and makes its window fill the screen (turn that off
-  with `executor.maximizeChromeOnStart: false`)
+- launches regular Chrome with a profile of its own under `~/.browser-agent`,
+  never your everyday one, brings it to the front, and makes its window fill the
+  screen (turn that off with `executor.maximizeChromeOnStart: false`), or the
+  room beside the [start page](#the-start-page)
 - tints that Chrome orange, so it is plain which window the agent controls.
   Change the colour with `chrome.themeColor` (`"#rrggbb"`, or `"none"` to leave
   its theme alone). It is applied when that Chrome starts: if it is already
@@ -217,7 +218,7 @@ goal, and whatever the goal produces is saved as files in a folder for the run:
 | "What year was Ada Lovelace born?" | nothing: the answer is the summary |
 
 ```bash
-node runner/cli.js                      # the start page, in your browser
+node runner/cli.js                      # the start page, in a window of its own
 node runner/cli.js [options] "<goal>"   # a run, here in the terminal
 ```
 
@@ -228,10 +229,15 @@ runs in the terminal.
 
 ### The start page
 
-`browser-agent` with no goal (or `npm start`) opens a page in Safari: a box for
-the goal and a Start button. Started again, as after `git pull`, it takes the place
-of the one that is open and goes on with what that was watching. While a run is going
-there, it leaves that one alone and shows you its page.
+`browser-agent` with no goal (or `npm start`) opens a page in a dark window of its
+own: a box for the goal and a Start button. When you press it, that window moves to
+the left of the screen, and the Chrome that does the work, which is orange, has the
+rest. Once the work is done that Chrome quits, and the window is where it was.
+Make it wider or narrower beside a run, and that is how wide it is the next time.
+
+Started again, as after `git pull`, it takes the place of the one that is open and goes
+on with what that was watching. While a run is going there, it leaves that one alone and
+shows you its page.
 
 Most goals need no more than the box. Two things can be added to one, and four
 examples under the empty box show what comes of it:
@@ -243,10 +249,19 @@ examples under the empty box show what comes of it:
 | **Go through a table** | **Use a table**: it does the same for [every row](#one-goal-for-every-row-of-a-table). | `--job <name> --each <table>` |
 | **Keep an eye on something** | **Repeat**: it looks again [on a clock](#the-same-job-on-a-clock), and says what changed. | `--job <name> --every 6h --read-only` |
 
-- **What it will do stands in a sentence** under the goal: "Works in your
-  signed-in windows, asks you before it sends or buys, and stops after 2 hours."
-  Click the words you want to be different. The windows stay as you last used them.
-  Everything else is for that goal alone, going ahead without asking above all.
+- **Whose sign-ins it has** you choose beside those two. **Guest Browser** is nobody:
+  nothing is signed in there, and nothing of it is kept. For sites that need you to be
+  signed in, choose **New profile…** and give it a name, such as `Socials`. A Chrome opens,
+  where you sign in to the sites you need, and then you press Done. From then on that profile
+  is in the list: what runs in it is signed in there, and acts as you. When a site has
+  signed you out, the same menu opens its Chrome again. That Chrome has no debugging port,
+  so nothing here can read what you type in it. A profile is a folder in
+  `~/.browser-agent/profiles`, which the menu shows in the Finder: rename it there, or
+  throw it away. (What you signed in to before there were profiles is in **Main profile**.)
+  The page goes on with the one you used last.
+- **What it will do stands in a sentence** under the goal: "It asks you before it sends or
+  buys, and stops after 2 hours." Click the words you want to be different. That is for that
+  goal alone, going ahead without asking above all.
 - **A table** is one of your files, or another one on this Mac. The page shows its
   columns: a click puts one in the goal, where it is a pill, and the row's own text goes
   in its place. Each run sees all of its row, so you need a pill only where the exact
@@ -267,7 +282,10 @@ examples under the empty box show what comes of it:
 - **While a run goes** the page shows each step as the model takes it, in
   plain words with the model's own note, plus the time, the steps, the tokens
   and the cost so far. Beside them the logo looks back at you, and its face is
-  the tool in use (see [the faces](#the-faces)). When the run is waiting because its Chrome is behind
+  the tool in use (see [the faces](#the-faces)). You can use the Mac meanwhile: the run waits,
+  and goes on 3 seconds after you were last at one of the two windows, or 10 in another app.
+  While you are writing on the page it does not take the keyboard from you. When the run is
+  waiting because its Chrome is behind
   another window, the page says so and has a button that brings it to the
   front. A question from the model appears as a card to answer. A box lets you
   **tell it something while it works**: a fact, a correction, a place to look.
@@ -278,7 +296,9 @@ examples under the empty box show what comes of it:
   front: how it ended, the summary, what the page said that shows it, the files that
   were saved, and buttons to look at them, continue in the same folder, or run it
   again with the same options. When it was for the rows of a table, the page goes to
-  that table, with the rows just done, up to ten, on top.
+  that table, with the rows just done, up to ten, on top. Its Chrome quits, unless something
+  is left there to look at: where the goal was not met or you stopped it, or a page that it
+  left for you. Then it stays beside the page, which has a button that closes it.
 - **Your files** are all in one list, whichever run saved them (of the newest 200):
   how many rows or lines each has, when it was last updated, and where it came from. With
   more than a few, a search box finds one by its name, its columns or where it came from.
@@ -472,7 +492,8 @@ was asleep does what was due when it wakes.
 | `VIEW_PORT` | | Optional, for the start page (a switch under Settings): also serve a page on this port for watching a run from a phone on the same Wi-Fi (three tabs: Watch, with its face, pictures of the screen while a run is going and its latest steps; Prompt, with the goal, the opening message and the standing instructions the model was given, the canary hidden; Notes, with the finish line and the model's note on every step, newest first. Its one control is an emergency Stop, so it cannot start a run, answer a question or make the browser act). The address, with its key, is shown under Settings as a QR code to scan, and printed at start; the key is kept in `~/.browser-agent/view-key`. Plain HTTP, so for a home network only. The Mac's firewall asks once whether `node` may accept incoming connections, and the terminal it is started from needs Screen Recording permission (System Settings › Privacy & Security) or the Watch tab gets no pictures. |
 | `BROWSER_AGENT_RUNS_DIR` | `--runs-dir <folder>` | Where new run folders go. Default: `runs/` in the folder you run from. A leading `~` is your home folder. The start page uses it too. Each run's folder is named by the goal's first words, for example `Book a table at Nopa`; later runs of the same name get ` (1)`, ` (2)` and so on. The runs of a job are in the job's own folder, named by when they started. |
 | | `--out <folder>` | The run's folder. Default: a new one in the runs folder. Name the folder of an earlier run to continue it. |
-| | `--private` | Work in a private window with no sign-ins, cookies or history, removed when the run ends. By default the runner uses the agent Chrome’s signed-in windows. On success it closes only tabs Chrome and the input driver trace to this run’s clicks or keystrokes. Other tabs stay open. A failed or stopped run, or `done` with `leave_open`, keeps all tabs open. |
+| | `--private` | Work in the Guest Browser: a private window with no sign-ins, cookies or history, removed when the run ends. If the run failed or was stopped, or `done` said `leave_open`, it stays open for you to look at, and is gone at the latest when the next one starts. By default the command uses the main profile, with what is signed in there. On success it closes only tabs Chrome and the input driver trace to this run’s clicks or keystrokes. Other tabs stay open. A failed or stopped run, or `done` with `leave_open`, keeps all tabs open. |
+| | `--profile <name>` | Work in this profile, with what you signed in to there. Profiles are made on the [start page](#the-start-page). |
 | | `--auto-approve` | Do not ask before spending money, sending or posting in your name, or anything that cannot be undone: the model goes ahead when the goal calls for it and lists each such step in its summary. It still asks you to sign in and to make choices only you can make. On the start page: "goes ahead without asking", which is chosen for each goal. |
 | | `--images` | Also show the model the screenshots it takes. Only for a model that can read images. `capture_burst` and `keep_frame` are offered only with it. On the start page it is a switch under Settings, on by default. |
 | | `--max-turns <n>`, `--minutes <n>` | Defaults to 1000 turns and 120 minutes of working time. At the time limit the runner cancels a pending model request and stops starting tool calls. A tool call already underway can finish. Time spent waiting for your answer is excluded. |
@@ -485,10 +506,10 @@ was asleep does what was due when it wakes.
 | | `--no-pause-on-user-input` | The agent uses the real mouse and keyboard, so by default it waits while you use them and carries on once you stop. This turns that off. |
 | | `--user-idle-ms <n>` | How long you must be idle before the agent carries on. Default: your double-click interval. |
 | | `--frontmost-timeout-ms <n>` | How long to wait for the agent's Chrome to come back to the front before giving up. Default 0: wait as long as it takes. |
-| | `--no-step-aside`, `--step-aside-seconds <n>` | For working on the same Mac while a run goes, on by default: as soon as you touch the mouse or keyboard, the browser is minimized and the run holds. Once you have been quiet for `--step-aside-seconds` (default 10), it comes back full screen and carries on. `--no-step-aside` keeps the browser in front instead (the agent still waits while you use the mouse or keyboard). The time it is put away counts toward `--minutes`. |
+| | `--no-step-aside`, `--step-aside-seconds <n>` | For working on the same Mac while a run goes, on by default: as soon as you touch the mouse or keyboard, the browser is minimized and the run holds. Once you have been quiet for `--step-aside-seconds` (default 10), it comes back full screen and carries on. Beside the start page it stays where it is and only waits, for 3 seconds if you stay with those two windows. `--no-step-aside` keeps the browser in front instead (the agent still waits while you use the mouse or keyboard). The time it is put away counts toward `--minutes`. |
 | | `--no-open` | With no goal: do not open the start page, only print its address. |
 | | `--no-status-icon` | Leave out the menu bar icon. By default one shows while a run goes: the face for what it is doing ([the faces](#the-faces)), or that it is waiting for you, put away with a countdown, or asking a question, with a Stop item that ends the run like Ctrl-C. The input driver draws it, so one built before the faces shows plain symbols, and one built before the icon shows none, until it is rebuilt (`bash native/macos/browser-input/build.sh`). |
-| | `--quit-chrome` | Quit the agent's Chrome at the end: after the run, or after all rows of a job. Sign-ins are kept in its profile. It stays open if it was open before, if something did not get done or a page was left for you, while another run uses it, and for a job on a clock. |
+| | `--quit-chrome` | Quit the agent's Chrome at the end: after the run, or after all rows of a job. (What is started on the page does so by itself.) Sign-ins are kept in its profile. It stays open if it was open before, if something did not get done or a page was left for you, while another run uses it, and for a job on a clock. |
 
 All of these settings can go in a `.env` file in the folder you run from (see
 `.env.example`); Settings on the start page writes the same file. To keep
@@ -577,12 +598,15 @@ It does not plan, reflect, detect loops or write reports. A run ends when the
 model calls `done`, a limit is reached (steps, minutes, or the share of the
 context window it may use), the canary trips, or you press Ctrl-C.
 
-**What a run is allowed to touch.** By default a run works in the agent
-Chrome's ordinary windows, so it can act as you on any site you are signed in
-to there, and what it reads there goes to whoever runs the model. Asking before
+**What a run is allowed to touch.** A run works in a Chrome of its own, never
+your everyday one. In a profile it can act as you on any site you are signed in
+to there, and what it reads there goes to whoever runs the model. So keep in one
+profile only what its goals need: what runs in `Socials` cannot get at the bank.
+The command uses the main profile unless you say `--profile` or `--private`; the
+start page begins with the Guest Browser. Asking before
 a purchase or a post is an instruction the model is given, not a lock: the
-runner cannot tell which click pays. `--private` gives the run a private window
-with no sign-ins, cookies or history instead, so there is no account it could
+runner cannot tell which click pays. `--private`, the Guest Browser, gives the run
+a private window with no sign-ins, cookies or history, so there is no account it could
 spend from or post as; sites treat it as a brand-new visitor, and some (Reddit,
 Google) block or challenge it more.
 
@@ -646,7 +670,7 @@ await browser.close();
 
 | | |
 |---|---|
-| `openBrowser(opts)` | Sets up, connects, starts the driver. Options: `port`, `url`, `preflight`, `session`, `config`, `outputDir`, `pageInResults`, `privateWindow`, `ownTab`. |
+| `openBrowser(opts)` | Sets up, connects, starts the driver. Options: `port`, `url`, `preflight`, `session`, `config`, `outputDir`, `pageInResults`, `privateWindow`, `ownTab`, `userDataDir` (the folder of the Chrome to use), and `beside`, for a host with a window of its own that the browser is to stand next to. |
 | `browser.tools` | Tool definitions in Chat Completions format. `browser.toolsFor('responses')` for the Responses API. |
 | `browser.observe()` | Reads the page now: `{ url, title, viewport, listing, briefHash, text, addresses }`; `addresses` maps each shortened address in the listing to the full one. |
 | `browser.call(toolCall)` | Carries out one tool call: `{ ok, name, summary, content, message, page, image?, images?, file?, differs? }`. `images` holds a burst's 25 pictures; `differs` is set when a typed field does not hold what was typed. |
@@ -742,7 +766,7 @@ Reading the page uses Chrome DevTools Protocol, and so do the actions that are
 not mouse or keyboard input: loading a URL (a page cannot see the address bar,
 so nothing is typed there), going back in history, scrolling a click target into
 view, switching and closing tabs, handing a file to a file chooser, and
-maximizing the window at the start.
+placing the window on the screen.
 
 ## Configuration
 
@@ -779,7 +803,10 @@ untrusted.
 
 Guardrails today:
 
-- dedicated Chrome profile at `~/.browser-agent/profile`
+- Chrome profiles of its own under `~/.browser-agent`, never your everyday one: the
+  main one (`profile`), those you make on the start page (`profiles/<name>`), and that of
+  the Guest Browser (`guest`), where nothing is ever signed in. The start page's window and
+  the Chrome you sign in with have no debugging port
 - `openBrowser({ privateWindow: true })` works in a window of its own, with none
   of the sign-ins, cookies or history of the other windows in that Chrome: use it
   when you are signed in to anything there, since everything the model reads goes

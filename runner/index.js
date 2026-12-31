@@ -28,6 +28,7 @@
 //   standins.js       the texts and passwords the model does not write out
 //   canary.js         the secret that shows when a page has taken the model over
 //   turns.js          one run at a time, because there is one mouse
+//   profiles.js       whose sign-ins it works with
 //   model.js          the connection to the model
 //
 // This folder is the only code in the repo that talks to a model. The library
@@ -48,6 +49,7 @@ const { createConversation } = require('./conversation');
 const { createStandIns } = require('./standins');
 const { createCanary } = require('./canary');
 const { takeTurn } = require('./turns');
+const { chromeFolder, clearGuest } = require('./profiles');
 const { openaiComplete, toResponsesItems, argsOf, completeBeforeDeadline, modelSettings } = require('./model');
 
 const DEFAULTS = { maxTurns: 1000, minutes: 120, contextShare: 0.5, proofSeconds: 5 };
@@ -138,10 +140,15 @@ function createTrail() {
 //              the model takes ends the run with the provider's error
 //   complete   your own model connection: async ({ messages, tools, signal }) →
 //              { message, usage? }, with message in Chat Completions shape
-//   signedIn   work in the agent Chrome's ordinary windows, with whatever is
-//              signed in there: the default. false gives the run a private
-//              window. On success a signed-in run closes tabs attributed to its
-//              clicks and keystrokes, unless done says leave_open
+//   signedIn   work with what is signed in in the agent's Chrome: the default.
+//              false is the guest browser: a Chrome of its own, with a private
+//              window that nothing is signed in in. On success what the run opened
+//              is closed, the private window or the tabs attributed to its clicks
+//              and keystrokes, unless done says leave_open
+//   profile    the name of a profile to work in instead, one of those that are made
+//              on the start page (see ./profiles.js). Not for the guest browser
+//   beside     a window of the caller's own that the browser works next to, instead
+//              of filling the screen (see openBrowser in ../lib/browser.js)
 //   ask        async (question) → answer, for ask_user. Without it the model is
 //              told nobody is there, and to leave what needs approval undone
 //   images     also show the model the screenshots it takes
@@ -216,6 +223,8 @@ async function run(goal, opts = {}) {
   const asked = standIns.withValues(opts.proof).trim();   // the proof the caller wants to see
   const wanted = keysFor(opts.fill); // what done has to hand back: key → name
   const complete = opts.complete || openaiComplete(opts);
+  const folder = opts.browser ? null : chromeFolder(opts);   // (a profile there is not is refused here)
+  const guest = !opts.browser && opts.signedIn === false;
   // Stop from the caller (opts.signal) or from the menu bar icon.
   const stopper = new AbortController();
   const signal = opts.signal ? AbortSignal.any([opts.signal, stopper.signal]) : stopper.signal;
@@ -268,7 +277,9 @@ async function run(goal, opts = {}) {
   let tripwire = null;               // what stopped the run (see ./canary.js), or null
   let filled = null;                 // what was handed back (opts.fill)
   let proof = null;                  // the words that came up on a page and show that it worked
+  let stays = true;                  // what the run opened is left there for the user, unless it ended well
   const finish = (status, summary, success = false, leftOpen = false) => {
+    stays = !success || leftOpen;
     const result = { status, success, summary, tripwire, finishLine: finishLine(), finishLines: finishLines.map(version => ({ ...version })), dir, files: filesIn(dir), turns: turn, tokens, cost, filled, proof, stopChosen: signal.aborted, leftOpen };
     logbook.end(result);
     return result;
@@ -294,7 +305,11 @@ async function run(goal, opts = {}) {
       // (Waiting for another run to end is not this one's working time.)
       const came = now();
       try { endTurn = await takeTurn({ signal, log }); } finally { waited += now() - came; }
-      browser = await require('..').openBrowser({ privateWindow: opts.signedIn === false, ownTab: opts.ownTab === true && opts.signedIn !== false, outputDir: dir, config: opts.executor ? { executor: opts.executor } : undefined });
+      if (guest) await clearGuest();
+      browser = await require('..').openBrowser({
+        userDataDir: folder, beside: opts.beside, privateWindow: guest, keepable: guest && !opts.ownTab, ownTab: opts.ownTab === true && !guest,
+        outputDir: dir, config: opts.executor ? { executor: opts.executor } : undefined,
+      });
       try { opts.onBrowser?.(browser); } catch { /* not the run's concern */ }
     }
 
@@ -497,10 +512,11 @@ async function run(goal, opts = {}) {
         mark(FILLED, JSON.stringify(filled));
       }
       // A page left for the user to finish something on stays open, but not in a
-      // window or tab of the run's own.
-      const leftOpen = args.leave_open === true && signedIn && !opts.ownTab;
+      // tab or window of the run's own that is closed with it.
+      const mayStay = !opts.ownTab && (signedIn || guest);
+      const leftOpen = args.leave_open === true && mayStay;
       if (opts.ownTab || (success && args.leave_open !== true)) await closeOpenedTabs();
-      if (args.leave_open === true) log(!signedIn ? 'a private window cannot be left open: it is removed when the run ends' : opts.ownTab ? 'the run\'s own tab cannot be left open: it is closed when the run ends' : 'left the tabs this run opened open, for the user');
+      if (args.leave_open === true) log(mayStay ? 'left what this run opened open, for the user' : 'nothing can be left open: the run has a tab or a window of its own, which goes when it ends');
       const unproven = met && !success ? `\n\nNot counted as done: the runner did not see ${JSON.stringify(asked)} on a page. Check it.` : '';
       return { ended: finish('done', `${args.summary || '(no summary given)'}${unproven}`, success, leftOpen) };
     };
@@ -646,7 +662,7 @@ async function run(goal, opts = {}) {
   } finally {
     clearInterval(iconTimer);
     icon?.close();
-    if (browser && !opts.browser) await browser.close().catch(() => {});
+    if (browser && !opts.browser) await browser.close({ keep: stays }).catch(() => {});
     endTurn?.();
   }
 }

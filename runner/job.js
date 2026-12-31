@@ -50,6 +50,7 @@ const { run } = require('./index');
 const { JOB_FILE, replaceFile, writerOf, unusedPath, expandHome, runsFolder, isJob } = require('./files');
 const { notify } = require('./notify');
 const { OPTIONS, KEPT, spanOf } = require('./options');
+const { chromeFolder } = require('./profiles');
 const { standInsIn, hasWords } = require('./standins');
 const { readTable, writeTable, rowRanges, rowNumbers } = require('./table');
 const { localTime, oneLine, sameText, squash } = require('./words');
@@ -406,8 +407,8 @@ function tally({ settings, rows }) {
 //              Without one the goal is done once
 //   fill       columns for the run to fill in. A text already there stays, and a
 //              row that has them all is skipped
-//   proof, readOnly, signedIn, images, maxTurns, minutes   as for run(). With a
-//              table the limits are for one row, and lower (100 turns, 15 minutes)
+//   proof, readOnly, signedIn, profile, images, maxTurns, minutes   as for run().
+//              With a table the limits are for one row, and lower (100 turns, 15 minutes)
 //   every      the clock, such as '6h': a call does what is due by then, and says
 //              when the next is (see watchJob). 0 takes the job off it. A person is
 //              told of what fill finds to be different, or without it of what came
@@ -443,7 +444,9 @@ async function runJob(name, opts = {}) {
   const release = takeJob(dir);
   try {
     catchUp(opts.each ?? settingsOf(dir).each, path.dirname(dir));
-    return await goThrough(openJob(dir, opts), opts);
+    const job = openJob(dir, opts);
+    if (opts.limit !== 0 && !opts.done) chromeFolder(job.settings);   // a profile that is not there is refused before a row is begun
+    return await goThrough(job, opts);
   } finally {
     release();
     // A first call that was refused leaves nothing behind.

@@ -111,7 +111,7 @@ const hostTools = (keys, notes, proof) => [
         additionalProperties: false,
       },
     }),
-    leave_open: { type: 'boolean', description: 'true when you leave a page open for the user to finish something on (a password to set, a form to check). Otherwise the tabs this run opened are closed. In a private window nothing can be left open: the window goes when the run ends.' },
+    leave_open: { type: 'boolean', description: 'true when you leave a page open for the user to finish something on (a password to set, a form to check). Otherwise what this run opened is closed.' },
   }, ['leave_open']),
 ];
 

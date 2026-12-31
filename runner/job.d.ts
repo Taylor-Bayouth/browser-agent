@@ -19,6 +19,7 @@ export interface JobSettings {
   goal: string;
   model?: string;
   signedIn?: boolean;
+  profile?: string;
   images?: boolean;
   maxTurns?: number;
   minutes?: number;

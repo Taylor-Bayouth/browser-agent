@@ -8,6 +8,17 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+// Every folder a test makes is inside one folder for this process, removed when
+// it ends, so that test runs leave nothing behind in the temporary folder.
+const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'ba-runner-'));
+process.on('exit', () => fs.rmSync(ROOT, { recursive: true, force: true }));
+let made = 0;
+const tmp = () => { const dir = path.join(ROOT, String(++made)); fs.mkdirSync(dir); return dir; };
+// A home folder too, before anything asks for it: what is kept there (the turns of
+// runs, the profiles) is not to mix with the person's own.
+process.env.HOME = tmp();
+const inHome = (...names) => path.join(process.env.HOME, '.browser-agent', ...names);
+
 const { run } = require('../runner');
 const { toolDefinitions } = require('../lib/tools');
 
@@ -20,16 +31,6 @@ function finished() {
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }
-
-// Every folder a test makes is inside one folder for this process, removed when
-// it ends, so that test runs leave nothing behind in the temporary folder.
-const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'ba-runner-'));
-process.on('exit', () => fs.rmSync(ROOT, { recursive: true, force: true }));
-let made = 0;
-const tmp = () => { const dir = path.join(ROOT, String(++made)); fs.mkdirSync(dir); return dir; };
-// A home folder too: what the runner keeps there (the turns of runs) is not to
-// mix with the person's own.
-process.env.HOME = tmp();
 
 // A browser that shows "page 1", "page 2", … and records the calls it is given.
 function fakeBrowser() {
@@ -132,6 +133,27 @@ const statusOf = (turn) => {
   return text.slice(text.indexOf(STATUS));
 };
 
+// The Chromes that the start page would open and quit, which are only written down:
+// `open` has those that are (folder → its process and its pages), and `did` what was
+// done with them, by the name of the folder.
+function fakeChromes() {
+  const open = new Map();
+  const did = [];
+  let pids = 100;
+  const show = (dir, ...pages) => { open.set(dir, { pid: ++pids, pages }); return pids; };
+  return {
+    open, did, show,
+    chrome: {
+      open: async ({ userDataDir, place, restore, app }) => { did.push(['open', path.basename(userDataDir), place ?? null, restore === true && app === undefined]); return show(userDataDir, 'chrome://newtab/'); },
+      quit: async (dir) => { did.push(['quit', path.basename(dir)]); open.delete(dir); },
+      pidOf: (dir) => open.get(dir)?.pid ?? null,
+      pagesIn: async (dir) => (open.has(dir) ? open.get(dir).pages : []),
+      raise: async (pid) => { did.push(['raise', pid - 100]); return true; },
+    },
+    turn: async () => () => {},
+  };
+}
+
 // A start page with a folder of its own: it opens nothing on this computer, and
 // writes nothing outside that folder. What it would do there is in `told` (the
 // notifications), `revealed` and `printed`.
@@ -152,8 +174,8 @@ async function startPage({ dir = tmp(), ...options } = {}) {
   const { server, token } = page;
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const api = async (method, where, body) => {
-    const res = await fetch(base + where, { method, headers: { 'x-token': token, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const api = async (method, where, body, more = {}) => {
+    const res = await fetch(base + where, { method, headers: { 'x-token': token, 'content-type': 'application/json', ...more }, body: body ? JSON.stringify(body) : undefined });
     return { status: res.status, body: await res.json() };
   };
   // Its state, once `ready` says so of it: by default when no run is going.
@@ -168,4 +190,4 @@ async function startPage({ dir = tmp(), ...options } = {}) {
   return { dir, runsDir: path.join(dir, 'runs'), base, token, told, revealed, printed, api, state, close: () => { close(); server.close(); server.closeAllConnections(); } };
 }
 
-module.exports = { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go, said, statusOf, STATUS, startPage };
+module.exports = { test, finished, tmp, inHome, fakeChromes, fakeBrowser, siteBrowser, call, done, scripted, go, said, statusOf, STATUS, startPage };

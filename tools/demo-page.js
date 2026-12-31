@@ -11,7 +11,9 @@
 // with a script of replies in place of the model and a stand-in for the
 // browser, so the steps, the log and the files are what a real run makes.
 // Everything is kept in a folder of its own (DEMO_DIR, or a new temporary
-// one): no .env is read, and the settings it saves go to that folder.
+// one): no .env is read, and the settings it saves go to that folder. So do the
+// profiles: the Chrome to sign in with, and that of a run, are only pretended to
+// be open.
 //
 // A goal that has a table, or something to write down, is done at a pretend shop,
 // whose prices are not the same each time it looks, and which saves a mug only as a
@@ -32,7 +34,13 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+
+const DIR = process.env.DEMO_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'browser-agent-demo-'));
+fs.mkdirSync(DIR, { recursive: true });
+process.env.HOME = DIR;            // where the profiles are looked for
+
 const runner = require('../runner');
+const { chromeFolder, makeProfile, listProfiles } = require('../runner/profiles');
 const { createStartServer } = require('../runner/ui');
 const { runJob } = require('../runner/job');
 const { openLog } = require('../runner/log');
@@ -40,9 +48,7 @@ const { toolDefinitions } = require('../lib/tools');
 
 const EMPTY = process.argv.includes('--empty');
 const PORT = Number(process.env.DEMO_PORT) || 4810;
-const DIR = process.env.DEMO_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'browser-agent-demo-'));
 const SPEED = process.env.DEMO_SPEED === undefined ? 1 : Number(process.env.DEMO_SPEED);
-fs.mkdirSync(DIR, { recursive: true });
 
 const pause = (ms, speed) => (speed > 0 ? new Promise(resolve => setTimeout(resolve, ms * speed)) : Promise.resolve());
 const call = (name, args, id) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
@@ -121,6 +127,17 @@ function script(goal, { finishedWhen }) {
   return replies;
 }
 
+// The Chromes that are pretended to be open: the folder of each, and the pages in it. That
+// of a run has one, and it takes a moment to open or to quit.
+const open = new Map();
+const chrome = {
+  open: async ({ userDataDir }) => { await pause(600, 1); open.set(userDataDir, ['chrome://newtab/']); return 1; },
+  quit: async (dir) => { await pause(400, 1); open.delete(dir); },
+  pidOf: (dir) => (open.has(dir) ? 1 : null),
+  pagesIn: async (dir) => open.get(dir) || [],
+  raise: async () => true,
+};
+
 // A browser that answers the way the real one words its answers.
 function pretendBrowser(dir, speed, state) {
   const said = {
@@ -186,6 +203,7 @@ function pretendRun(speed = SPEED, also = '') {
     const dir = opts.dir;
     fs.mkdirSync(dir, { recursive: true });
     const browser = pretendBrowser(dir, speed, state);
+    if (speed > 0) open.set(chromeFolder(opts), ['https://news.ycombinator.com/']);
     try { opts.onBrowser?.(browser); } catch { /* the page's concern */ }
     let turn = 0;
     let sent = 5200;
@@ -275,6 +293,7 @@ async function main() {
     await seedJobs(runsDir);
     seedFiles(runsDir);
   }
+  if (!EMPTY && !listProfiles().names.length) for (const name of ['Socials', 'Shop, back office']) makeProfile(name);
   const env = EMPTY ? {} : { OPENAI_MODEL: 'gpt-5.1', OPENAI_API_KEY: 'demo-key-that-is-not-real', OPENAI_CONTEXT_LIMIT: '400000' };
   const page = () => fs.readFileSync(path.join(__dirname, '..', 'runner', 'ui.html'), 'utf8');
   const { server, token } = createStartServer({
@@ -287,6 +306,8 @@ async function main() {
     token: process.env.DEMO_TOKEN || 'demo',
     page,
     notify: (title, text) => console.error(`(a notification would say: ${title}: ${text})`),
+    chrome,
+    turn: async () => () => {},
     choose: async () => path.join(DIR, 'products.csv'),
     reveal: (target, select) => console.error(`(the Finder would ${select ? 'show the file' : 'open'} ${target})`),
     viewPage: async ({ port }) => ({ address: `http://192.168.1.23:${port}/?k=3f9a1c2e5b7d4a6f8091a2b3c4d5e6f708192a3b`, close: async () => {} }),

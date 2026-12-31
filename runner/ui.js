@@ -11,8 +11,9 @@
 //
 // A web server on this computer only, for one person: it serves one page
 // (./ui.html), starts one run at a time, and passes the run's progress, its
-// questions and its result to the page. The page opens in Safari, so that it is
-// never a tab of the Chrome the model works in.
+// questions and its result to the page. The page has a window of its own (./window.js),
+// never one of the Chrome the model works in: the two are side by side while a run goes
+// on, and once it is through its Chrome quits (./chromes.js).
 //
 // Anything that can start a run can make a browser act, so the server takes
 // requests only from the page it served: every request must carry the token
@@ -33,8 +34,11 @@ const { createListing, NOTED } = require('./listing');
 const { columnName, linesIn, readList, readTable, withList, writeTable } = require('./table');
 const { toEvent } = require('./log');
 const { OPTIONS, KEPT, STAYS, USUAL, FORM, forRun, formOf } = require('./options');
+const { createChromes } = require('./chromes');
+const { chromeFolder, listProfiles, makeProfile, nameOf } = require('./profiles');
 const { qrCode } = require('./qr');
 const { modelsOf, saveForm, shownSettings, viewPortOf } = require('./settings');
+const { closeWindow, openWindow, pidOfWindow, raiseWindow } = require('./window');
 const { safeName } = require('../lib/output');
 const { readConfig } = require('../lib/config');
 const faces = require('../lib/faces');
@@ -47,6 +51,7 @@ const FACES = JSON.stringify({
   colors: faces.COLORS, ground: faces.GROUND, body: faces.BODY, eyes: faces.EYES, tools: faces.TOOL_FACES, noteLength: faces.NOTE_LENGTH,
 }).replaceAll('<', '\\u003c');
 const CLOCK_MS = 500;             // how often the clock of the jobs is looked at
+const CLOSED_MS = 3000;           // a page that has gone and is not back by then was closed: loading it anew is quicker
 
 const EXAMPLE = path.join(__dirname, 'cities.csv');   // a table to try the page with
 
@@ -119,9 +124,11 @@ function serveViewPage({ port, watch, stop }) {
 //   viewPage   serves the page for watching from a phone (default: ./view.js)
 //   notify     tells a person of a change, or of a row that needs them (see ./job.js)
 //   models     asks a model server which models it has (default: fetch)
+//   chrome, turn  what it does with a Chrome itself, beside what a run does (see ./chromes.js)
+//   pageWindow  { pid, close }: the page's own window (default: it has none)
 //   page       the page itself, or a function that gives it (default: ./ui.html)
-//   before     what the server before this one gave when it quit: its runs folder, and what it
-//              was watching there, which this one goes on with
+//   before     what the server before this one gave when it quit: its runs folder and what it
+//              was watching there, and the Chromes that are open, which this one goes on with
 //   quit       ends this program, for one that is started after it (default: it exits)
 //   token      what the page's address must carry (default: a new random one)
 // Returns { server, token, state, stop }; the caller listens.
@@ -138,6 +145,9 @@ function createStartServer({
   viewPage = serveViewPage,
   notify,
   models = (url, init) => fetch(url, init),
+  chrome,
+  turn,
+  pageWindow = { pid: () => null, close() {} },
   page = PAGE,
   before = {},
   quit = () => process.exit(0),
@@ -150,7 +160,11 @@ function createStartServer({
   const nonce = crypto.randomBytes(16).toString('base64');
   const prefs = createPrefs(prefsFile);
   const preset = { ...given };
-  const defaults = () => ({ ...FORM, ...prefs.get(), ...preset });
+  const defaults = () => {
+    const all = { ...FORM, ...prefs.get(), ...preset };
+    try { chromeFolder(all); } catch { all.signedIn = false; }   // that profile was thrown away
+    return all.signedIn ? all : { ...all, profile: '' };
+  };
   const usual = () => Object.fromEntries(USUAL.map(name => [name, defaults()[name]]));
   const tint = chromeTint();
 
@@ -167,6 +181,7 @@ function createStartServer({
   let told = [];       // what the person has said to the run since it last asked (see /tell)
   let browser = null;  // the browser of the run that is going, once it is open
   let latest = null;   // what came of the newest run, once it has ended
+  const chromes = createChromes({ chrome, turn, windowPid: pageWindow.pid, before });   // those that the page is beside
 
   // Stop the run that is going, as Stop on the page does. False when none is
   // going, or it has been told to stop already.
@@ -183,7 +198,10 @@ function createStartServer({
   // needs no goal: it goes on as it was set up. What cannot start is thrown, for the
   // form to say, and { idle } says why a job had nothing to run.
   async function start(body) {
+    await chromes.settled();
     if (state.running) throw new Error('a run is already going');
+    const { signing } = chromes.shown();
+    if (signing) throw new Error(`you are signing in to ${signing.name}: press Done there first`);
     const goal = String(body.goal ?? '').trim();
     const folder = String(body.folder ?? '').trim();
     if (folder && safeName(folder, '') !== folder) throw new Error('a folder name is a plain name, without / or : in it, for a folder in the runs folder');
@@ -221,6 +239,8 @@ function createStartServer({
       } finally {
         Object.assign(state, { running: false, stopping: false, question: null });
         if (answer) answer('');
+        // (Of a job each row has had a tab of its own, which is closed.)
+        chromes.end({ allWell: Boolean(latest?.success) && !latest.leftOpen && !state.options.job });
       }
     })();
     return state.running ? null : over;
@@ -232,6 +252,7 @@ function createStartServer({
 
   // Carry out a run and show it. When it is one of a job, `row` says which.
   async function follow(goal, options, row = null) {
+    chromes.begin(options);
     const folder = path.relative(runsDir, options.dir);
     const model = options.model || env.OPENAI_MODEL;
     Object.assign(state, fresh(), {
@@ -247,6 +268,7 @@ function createStartServer({
         ...runner.modelSettings(env),
         ...options,
         model,
+        beside: chromes.beside,
         log: (line) => {
           const event = toEvent(line);
           state.lines.push(line);
@@ -319,7 +341,7 @@ function createStartServer({
   }));
   const ticking = setInterval(() => {
     const [name, clock] = [...clocks].filter(([name]) => isJob(path.join(runsDir, name))).sort(([, a], [, b]) => a.last.next - b.last.next)[0] || [];
-    if (clock?.last.next <= Date.now() && !state.running) goOn(name, clock.options, clock).catch(err => console.error(err));
+    if (clock?.last.next <= Date.now() && !state.running && !chromes.isBusy()) goOn(name, clock.options, clock).catch(err => console.error(err));
   }, CLOCK_MS);
   ticking.unref();
 
@@ -432,6 +454,8 @@ function createStartServer({
         flags: FLAGS,
         usual: USUAL,
         limits: { run: runner.DEFAULTS, row: ROW_LIMITS },
+        // Whose sign-ins there are to choose from, and the Chromes that are open.
+        profiles: listProfiles(), ...chromes.shown(),
         settings: shownSettings(env),
         where: { folder: process.cwd(), runsDir, envFile, home: os.homedir(), tint, example: EXAMPLE },
         view: shownView(), viewError,
@@ -455,12 +479,33 @@ function createStartServer({
     'POST /stop': () => { stop(); return {}; },
     // Another was started, which takes the place of this one (see takeOver), and goes on with what
     // it is watching. A run that is going is not cut off for that.
-    'POST /quit': () => {
+    'POST /quit': async () => {
+      await chromes.settled();
       if (state.running) return { busy: true };
       clearInterval(ticking);
       setTimeout(quit, 100);   // once this has been answered
-      return { runsDir, watching: [...clocks].map(([name, { options }]) => [name, options]) };
+      return { runsDir, watching: [...clocks].map(([name, { options }]) => [name, options]), ...chromes.handOver() };
     },
+    // The page's window was closed, or loads the page anew. A Chrome without a window is of no use.
+    'POST /gone': () => {
+      chromes.gone();
+      setTimeout(() => { if (chromes.isGone()) pageWindow.close(); }, CLOSED_MS).unref();
+      return {};
+    },
+    // A profile is made with a name, and the person signs in to what it is to have. They can do that
+    // again later, when a site has signed them out.
+    'POST /profiles/new': async ({ name }) => {
+      const profile = makeProfile(name);
+      try { await chromes.signIn(profile); } catch (err) {
+        try { fs.rmdirSync(chromeFolder({ profile })); } catch { /* there is something in it */ }
+        throw err;
+      }
+      return { profile };
+    },
+    'POST /profiles/sign-in': async ({ profile }) => { await chromes.signIn(String(profile ?? '')); return {}; },
+    'POST /profiles/done': async () => { await chromes.endSigning(); return {}; },
+    // The Chromes that stayed open after a run are not needed any more.
+    'POST /left/close': async () => { await chromes.closeLeft(); return {}; },
     // Something for the run to know while it works: it reads it before its next step.
     'POST /tell': (body) => {
       if (!state.running) throw new Error('no run is going');
@@ -476,6 +521,7 @@ function createStartServer({
     },
     // Show a run's folder in the Finder, a file in it or on the list, or the runs folder itself.
     'POST /open': (body) => {
+      if (body.profile != null) { reveal(chromeFolder({ profile: String(body.profile) }), true); return {}; }
       if (body.id != null) {
         const file = listing.place(body.id);
         if (!file) throw new Error('that file is no longer there');
@@ -595,6 +641,7 @@ function createStartServer({
 
       const route = routes[`${req.method} ${url.pathname}`];
       if (!route) return send(404, 'text/plain', 'not found');
+      chromes.lookAt(req.headers);
       let raw = '';
       req.setEncoding('utf8');   // (or a letter of two bytes is cut in two between two chunks)
       req.on('data', chunk => { raw += chunk; if (raw.length > 2e7) req.destroy(); });
@@ -611,7 +658,7 @@ function createStartServer({
   });
   // The phone page is served while this one is, when the settings ask for it.
   server.on('listening', () => { serveView(viewPortOf(env)); });
-  server.on('close', () => { serveView(null); clearInterval(ticking); });
+  server.on('close', () => { serveView(null); clearInterval(ticking); chromes.stopWatching(); });
 
   return { server, token, state, stop };
 }
@@ -624,6 +671,8 @@ function createPrefs(file) {
   try {
     const read = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (read?.options && typeof read.options === 'object' && !Array.isArray(read.options)) {
+      // From before there were profiles it only says that nothing else was chosen.
+      if (read.options.profile === undefined) delete read.options.signedIn;
       for (const field of STAYS) if (['string', 'number', 'boolean'].includes(typeof read.options[field])) kept[field] = read.options[field];
     }
   } catch { /* none yet */ }
@@ -651,8 +700,8 @@ async function takeOver(file) {
   try {
     const { address } = JSON.parse(fs.readFileSync(file, 'utf8'));
     const { origin, searchParams } = new URL(address);
-    const reach = (where, options) => fetch(`${origin}${where}`, { ...options, signal: AbortSignal.timeout(2000) });
-    const res = await reach('/quit', { method: 'POST', headers: { 'x-token': searchParams.get('t') } });
+    const reach = (where, options, ms = 2000) => fetch(`${origin}${where}`, { ...options, signal: AbortSignal.timeout(ms) });
+    const res = await reach('/quit', { method: 'POST', headers: { 'x-token': searchParams.get('t') } }, 10000);   // (a Chrome may be quitting there)
     const said = res.ok ? await res.json() : {};
     if (said.busy) return { busy: address };
     if (!said.watching) return {};   // another program has that port by now
@@ -671,19 +720,27 @@ async function openStartPage(flags = {}) {
   if (flags.model) process.env.OPENAI_MODEL = flags.model;
   if (flags.baseUrl) process.env.OPENAI_BASE_URL = flags.baseUrl;
   if (flags.api) process.env.OPENAI_API = flags.api;
-  // Safari, so the page is not a tab in the Chrome the model works in; the
-  // default browser if there is no Safari.
-  const show = (address) => { if (flags.open !== false) execFile('open', ['-a', 'Safari', address], (err) => { if (err) execFile('open', [address]); }); };
+  // In its own window. Should that not open, then in Safari, for the page is not to be a tab of
+  // the Chrome that the model works in, or in the browser there is.
+  const show = async (address) => {
+    if (flags.open === false) return;
+    try { await openWindow(address); } catch (err) {
+      console.error(`The page has no window of its own this time: ${err.message}`);
+      execFile('open', ['-a', 'Safari', address], (failed) => { if (failed) execFile('open', [address]); });
+    }
+  };
   const openNow = path.join(os.homedir(), '.browser-agent', 'open.json');   // the address of the one that is open
   const { busy, ...before } = await takeOver(openNow);
   if (busy) {
     console.error(`browser-agent is open already, and a run is going there, so it was left alone: ${busy}\nStop that run on its page first, or let it end. Then start again.`);
-    show(busy);
+    if (flags.open !== false && !await raiseWindow()) await show(busy);
     return;
   }
   const preset = Object.fromEntries(Object.keys(FORM).filter(name => name !== 'model' && flags[name] !== undefined).map(name => [name, flags[name]]));
-  const quit = () => { console.error('browser-agent was started again. That one takes the place of this one.'); process.exit(0); };
-  const { server, token, stop } = createStartServer({ preset, before, quit, runsDir: flags.runsDir ? runner.runsFolder({ BROWSER_AGENT_RUNS_DIR: flags.runsDir }) : undefined });
+  const leave = (code) => { closeWindow(); process.exit(code); };
+  const quit = () => { console.error('browser-agent was started again. That one takes the place of this one.'); leave(0); };
+  const closed = () => { closeWindow(); console.error('The page is closed, and browser-agent goes on here. Start it again to have the page back, or press Ctrl-C to quit.'); };
+  const { server, token, stop } = createStartServer({ preset, before, quit, pageWindow: { pid: pidOfWindow, close: closed }, runsDir: flags.runsDir ? runner.runsFolder({ BROWSER_AGENT_RUNS_DIR: flags.runsDir }) : undefined });
   server.listen(0, '127.0.0.1', () => {
     const address = `http://127.0.0.1:${server.address().port}/?t=${token}`;
     try {
@@ -695,8 +752,9 @@ async function openStartPage(flags = {}) {
   });
   process.on('SIGINT', () => {
     if (stop()) { console.error('\nstopping the run… (Ctrl-C again to quit now)'); return; }
-    process.exit(130);
+    leave(130);
   });
+  for (const [sign, code] of [['SIGHUP', 129], ['SIGTERM', 143]]) process.on(sign, () => leave(code));   // the terminal was closed
 }
 
 if (require.main === module) {

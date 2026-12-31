@@ -12,7 +12,7 @@ const path = require('path');
 const { run, toResponsesItems } = require('../runner');
 const { toolDefinitions } = require('../lib/tools');
 
-const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go, said, statusOf, STATUS } = require('./stand-ins');
+const { test, finished, tmp, inHome, fakeChromes, startPage, fakeBrowser, siteBrowser, call, done, scripted, go, said, statusOf, STATUS } = require('./stand-ins');
 
 (async () => {
   await test('a new run folder is named by its goal, and numbered when the name is taken', async () => {
@@ -1055,12 +1055,12 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
 
     // And back: the form that starts the same run again, every option of it.
     assert.deepStrictEqual(formOf({}), {
-      model: '', signedIn: true, autoApprove: false, images: false, statusIcon: true, maxTurns: '', minutes: '', readOnly: false, fill: '', proof: '', each: '', every: '',
+      model: '', signedIn: true, profile: '', autoApprove: false, images: false, statusIcon: true, maxTurns: '', minutes: '', readOnly: false, fill: '', proof: '', each: '', every: '',
       pauseOnUserInput: true, userIdleMs: '', frontmostTimeoutMs: '', stepAside: true, stepAsideSeconds: '',
     });
     assert.strictEqual(formOf(forRun({ stepAside: false })).stepAside, false);
     const asked = {
-      model: 'a-model', signedIn: false, autoApprove: true, images: true, statusIcon: false, maxTurns: '12', minutes: '7.5', readOnly: true, fill: 'price, in stock', proof: 'Saved', each: 'list.csv', every: '6h',
+      model: 'a-model', signedIn: true, profile: 'Socials', autoApprove: true, images: true, statusIcon: false, maxTurns: '12', minutes: '7.5', readOnly: true, fill: 'price, in stock', proof: 'Saved', each: 'list.csv', every: '6h',
       pauseOnUserInput: false, userIdleMs: '0', frontmostTimeoutMs: '5000', stepAside: true, stepAsideSeconds: '4',
     };
     assert.deepStrictEqual(Object.entries(formOf(forRun(asked))).map(([name, value]) => [name, typeof value === 'number' ? String(value) : value]), Object.entries(asked));
@@ -1296,15 +1296,16 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
       base = await listen();
       const again = (await api('GET', '/state')).body;
       assert.deepStrictEqual([again.defaults.maxTurns, again.defaults.signedIn, again.defaults.images, again.defaults.autoApprove, again.defaults.minutes, again.factory.signedIn, again.limits.run.maxTurns, again.limits.row.maxTurns],
-        ['', false, true, false, 5, true, 1000, 100], 'what stays, the command\'s flags over it, and what the program itself starts from');
+        ['', false, true, false, 5, false, 1000, 100], 'what stays, the command\'s flags over it, and what the program itself starts from');
       assert.strictEqual((await api('POST', '/settings', { images: false })).body.defaults.images, false, 'what is set now counts over a flag it was started with');
       // An earlier version kept all of the form. Of that, only what stays is taken over.
       server.close(); server.closeAllConnections();
-      fs.writeFileSync(prefsFile, JSON.stringify({ options: { signedIn: false, images: false, maxTurns: 40, minutes: '60', userIdleMs: '500', stepAside: false } }));
+      fs.writeFileSync(prefsFile, JSON.stringify({ options: { signedIn: true, images: false, maxTurns: 40, minutes: '60', userIdleMs: '500', stepAside: false } }));
       ({ server, token } = start());
       base = await listen();
       const { defaults } = (await api('GET', '/state')).body;
-      assert.deepStrictEqual([defaults.signedIn, defaults.images, defaults.stepAside, defaults.maxTurns, defaults.minutes, defaults.userIdleMs], [false, false, false, '', '', '']);
+      assert.deepStrictEqual([defaults.signedIn, defaults.images, defaults.stepAside, defaults.maxTurns, defaults.minutes, defaults.userIdleMs], [false, false, false, '', '', ''],
+        'and signed in was what it said when nothing else was chosen: from before there were profiles');
       // A table to try it with is there.
       assert.deepStrictEqual((await api('GET', `/table?each=${encodeURIComponent(again.where.example)}`)).body, { columns: ['city'], rows: 5, of: 5, empty: {} });
     } finally { console.error = quiet; server.close(); server.closeAllConnections(); }
@@ -1339,6 +1340,76 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
       assert.ok(!policy.includes('unsafe'));
       assert.deepStrictEqual([res.headers.get('x-frame-options'), res.headers.get('cache-control'), res.headers.get('x-content-type-options')], ['DENY', 'no-store', 'nosniff']);
     } finally { server.close(); server.closeAllConnections(); }
+  });
+
+  await test('the page stands at the left of the screen while a Chrome is beside it, says where the room is, and goes back', () => {
+    const html = fs.readFileSync(path.join(__dirname, '..', 'runner', 'ui.html'), 'utf8');
+    const [, code] = /(\n {2}const FULL = matchMedia[^]*?)\n {2}if \(OWN\) window\.addEventListener\('pagehide'/.exec(html);
+    // The page's part of that, in a window that Chrome has opened somewhere on a screen.
+    const open = ({ mode = 'standalone', width = 1512, height = 944, from = 0, narrowest = 0, kept = null } = {}) => {
+      const at = { left: from + 100, top: 60, width: 900, height: 700 };
+      const heard = {};
+      const world = {
+        S: null, screen: { availLeft: from, availTop: 38, availWidth: width, availHeight: height },
+        clock: 0, Date: { now: () => world.clock },
+        matchMedia: (query) => ({ matches: query.includes(mode) }),
+        sessionStorage: { getItem: () => kept, setItem: (_, text) => { kept = text; } },
+        get screenX() { return at.left; }, get screenY() { return at.top; }, get outerWidth() { return at.width; }, get outerHeight() { return at.height; },
+        moveTo: (left, top) => Object.assign(at, { left, top }), resizeTo: (width, height) => Object.assign(at, { width: Math.max(width, narrowest), height }),
+        document: { hidden: false, activeElement: null, hasFocus: () => true, addEventListener: (kind, hear) => { heard[kind] = hear; } },
+      };
+      const { placeWindow, besideIt } = require('vm').runInNewContext(`${code}\n({ placeWindow, besideIt })`, world);
+      return {
+        world, heard, kept: () => kept, stands: () => Object.values(at).join(), put: (place) => { Object.assign(at, place); world.clock += 2000; },   // by hand, some time later
+        says: () => ({ ...besideIt() }), room: () => besideIt()['x-beside'],
+        hears: (beside) => { world.S = { beside }; placeWindow(); return Object.values(at).join(); },
+      };
+    };
+    const page = open();
+    assert.deepStrictEqual([page.stands(), page.room()], ['0,38,1512,944', '300,38,1212,944'], 'it fills the screen, and a run hears where the room will be');
+    assert.deepStrictEqual([page.hears(true), page.room()], ['0,38,300,944', '300,38,1212,944']);
+    page.put({ width: 420 });   // the person makes it wider
+    assert.deepStrictEqual([page.hears(true), page.room()], ['0,38,420,944', '420,38,1092,944']);
+    assert.deepStrictEqual([page.hears(false), page.hears(true)], ['0,38,1512,944', '0,38,420,944'], 'and so it is the next time');
+    page.put({ left: 1212, width: 300 });
+    assert.strictEqual(page.room(), '0,38,1212,944', 'the room is where it is not');
+    // It goes back to where the person had it, also when it was loaded again meanwhile.
+    page.hears(false);
+    page.put({ left: 700, top: 100, width: 800, height: 600 });
+    page.hears(true);
+    assert.strictEqual(page.hears(false), '700,100,800,600');
+    page.hears(true);
+    const again = open({ kept: page.kept() });
+    assert.deepStrictEqual([again.stands(), again.hears(false)], ['100,60,900,700', '700,100,800,600']);
+    // How slim it is goes by the screen, which may be one to the left of the first.
+    for (const [width, slim] of [[1280, 220], [1440, 240], [1920, 300], [2560, 384]]) assert.strictEqual(open({ width, from: -width }).hears(true), `${-width},38,${slim},944`);
+    // Where Chrome does not let it be that slim, the room is what is left.
+    const wide = open({ narrowest: 500 });
+    wide.hears(true);
+    wide.world.clock = 1500;
+    assert.strictEqual(wide.room(), '500,38,1012,944');
+    // Out of sight it is left alone, and says so; in full screen there is no room; and in a tab it cannot do any of this.
+    const hidden = open();
+    hidden.world.document.hidden = true;
+    assert.deepStrictEqual([hidden.hears(true), hidden.says()], ['0,38,1512,944', { 'x-beside': '300,38,1212,944', 'x-hidden': '1' }]);
+    assert.strictEqual(open({ mode: 'fullscreen' }).room(), '');
+    const tab = open({ mode: 'browser' });
+    assert.deepStrictEqual([tab.hears(true), tab.says()], ['100,60,900,700', {}]);
+    // The person is writing for as long as they may go on with it, and not only while they press a key.
+    const field = { value: '', matches: () => true };
+    const { world, heard, says } = open();
+    const writes = (clock) => { world.clock = clock; return says()['x-writing']; };
+    world.document.activeElement = field;
+    world.clock = 100000;
+    assert.strictEqual(writes(100000), undefined, 'the page puts itself in a field: that is not writing');
+    heard.pointerdown({ target: field });
+    assert.deepStrictEqual([writes(110000), writes(116000)], ['1', undefined], 'into an empty one they may be about to');
+    field.value = 'only the';
+    heard.keydown({ target: field });
+    assert.deepStrictEqual([writes(170000), writes(177000)], ['1', undefined]);
+    heard.keydown({ target: field });
+    world.document.hasFocus = () => false;
+    assert.strictEqual(writes(177001), undefined, 'they are in another app');
   });
 
   await test('an address is drawn as a QR code a phone can read', () => {
@@ -1968,6 +2039,320 @@ process.stdin.on('end', () => process.exit(0));
       await go(script(), { browser: undefined });
       assert.deepStrictEqual(given, [[true, false], [false, true], [false, false]], 'a private window is its own already');
     } finally { pkg.openBrowser = real; }
+  });
+
+  await test('whose sign-ins a run works with: the guest browser, the main profile, or one that a person made', () => {
+    const { listProfiles, chromeFolder, nameOf, makeProfile } = require('../runner/profiles');
+    assert.deepStrictEqual(listProfiles(), { guest: 'Guest Browser', main: 'Main profile', hasMain: false, names: [] });
+    assert.deepStrictEqual([chromeFolder({ signedIn: false, profile: 'Socials' }), chromeFolder(), chromeFolder({ signedIn: true, profile: '' })], [inHome('guest'), inHome('profile'), inHome('profile')]);
+    assert.throws(() => chromeFolder({ profile: 'Socials' }), { message: 'there is no profile named Socials. They are made on the start page' });
+    assert.deepStrictEqual([makeProfile('  Socials '), makeProfile('Café   10'), makeProfile('Cafe 9')], ['Socials', 'Cafe 10', 'Cafe 9']);
+    assert.strictEqual(fs.statSync(inHome('profiles', 'Socials')).mode & 0o777, 0o700);
+    fs.mkdirSync(inHome('profile'), { recursive: true });
+    fs.writeFileSync(inHome('profiles', '.DS_Store'), '');
+    assert.deepStrictEqual([listProfiles().hasMain, listProfiles().names], [true, ['Cafe 9', 'Cafe 10', 'Socials']]);
+    assert.strictEqual(chromeFolder({ profile: 'Socials' }), inHome('profiles', 'Socials'));
+    for (const [name, why] of [
+      [' ', /give the profile a name/], [undefined, /give the profile a name/], ['../profile', /plain letters/], ['a/b', /plain letters/], ['.hidden', /plain letters/], ['--type=x', /plain letters/],
+      ['Work --type', /plain letters/], ['Ωmega', /plain letters/], ['x'.repeat(41), /up to 40/], ['socials', /one named Socials already/], ['guest browser', /one named Guest Browser already/], ['Main Profile', /one named Main profile already/],
+    ]) assert.throws(() => makeProfile(name), ({ message }) => why.test(message), String(name));
+    for (const profile of ['../profile', 'socials', '.', '..']) assert.throws(() => chromeFolder({ profile }), /there is no profile named .*, only Cafe 9, Cafe 10, Socials/, profile);
+    assert.deepStrictEqual([{ signedIn: false, profile: 'Socials' }, {}, { profile: 'Socials' }].map(nameOf), ['Guest Browser', 'Main profile', 'Socials']);
+    fs.rmSync(inHome(), { recursive: true });
+  });
+
+  await test('a run works in the Chrome of whom it is to be, and what a guest leaves to look at stays until the next one', async () => {
+    const pkg = require('..');
+    const real = pkg.openBrowser;
+    const { makeProfile } = require('../runner/profiles');
+    makeProfile('Socials');
+    const opened = [];
+    pkg.openBrowser = async ({ userDataDir, privateWindow, keepable, ownTab, beside }) => {
+      const browser = fakeBrowser();
+      const one = { dir: path.relative(inHome(), userDataDir), privateWindow, keepable, ownTab, beside };
+      opened.push(one);
+      browser.close = async ({ keep }) => { one.keep = keep; };
+      return browser;
+    };
+    try {
+      const beside = { place: () => null };
+      const works = (success, more) => [[call('click', { memo: 'm', ref: '@e1' })], [call('done', { success, summary: 'over', ...more })]];
+      const went = async (replies, opts) => { const { result } = await go(replies, { browser: undefined, ...opts }); return [result.leftOpen, ...['dir', 'privateWindow', 'keepable', 'ownTab', 'keep'].map(name => opened.at(-1)[name])]; };
+      assert.deepStrictEqual(await went(works(true), { beside }), [false, 'profile', false, false, false, false]);
+      assert.strictEqual(opened[0].beside, beside);
+      assert.deepStrictEqual(await went(works(true), { profile: 'Socials' }), [false, 'profiles/Socials', false, false, false, false]);
+      const guest = { signedIn: false };
+      assert.deepStrictEqual(await went(works(true), guest), [false, 'guest', true, true, false, false], 'all went well: nothing is left');
+      assert.deepStrictEqual(await went(works(false), guest), [false, 'guest', true, true, false, true], 'it did not: the page is there to look at');
+      assert.deepStrictEqual(await went(works(true, { leave_open: true }), guest), [true, 'guest', true, true, false, true], 'the model has left a page for the user');
+      assert.deepStrictEqual(await went([], { ...guest, maxTurns: 1 }), [false, 'guest', true, true, false, true], 'it was cut off');
+      assert.deepStrictEqual(await went(works(true, { leave_open: true }), { ...guest, ownTab: true }), [false, 'guest', true, false, false, false], 'for a row of a job the window goes with its run');
+      const before = opened.length;
+      await assert.rejects(go(works(true), { browser: undefined, profile: 'Other' }), /there is no profile named Other, only Socials/);
+      assert.strictEqual(opened.length, before, 'and no Chrome was opened to find that out');
+    } finally { pkg.openBrowser = real; fs.rmSync(inHome(), { recursive: true }); }
+  });
+
+  await test('the next guest run quits what the last one left open, and a guest Chrome with nothing in it goes on', async () => {
+    const { clearGuest } = require('../runner/profiles');
+    for (const [pages, quits] of [[[], 0], [['https://a.test/'], 1], [null, 1]]) {
+      const quit = [];
+      await clearGuest({ pages: async () => pages, quit: async (dir) => quit.push(path.basename(dir)) });
+      assert.strictEqual(quit.length, quits, JSON.stringify(pages));
+    }
+  });
+
+  await test('a Chrome quits when the work in it is through, unless there is a page in it for the person', async () => {
+    const { createChromes } = require('../runner/chromes');
+    const GUEST = { signedIn: false };
+    const guest = inHome('guest');
+    const main = inHome('profile');
+    // What becomes of one, by what was open in it before, what is at the end, and how the work went.
+    const after = async (options, { before, pages = [], sameProcess = false, allWell = true, busy = false }) => {
+      const all = fakeChromes();
+      const chromes = createChromes({ chrome: all.chrome, turn: busy ? async () => { throw new Error('not yet'); } : all.turn });
+      const dir = options === GUEST ? guest : main;
+      if (before) all.show(dir, ...before);
+      chromes.begin(options);
+      if (sameProcess) all.open.get(dir).pages = pages; else all.show(dir, ...pages);
+      chromes.end({ allWell });
+      assert.deepStrictEqual([chromes.isBusy(), chromes.shown().beside], [true, true], 'nothing else is begun while it quits');
+      await chromes.settled();
+      chromes.stopWatching();
+      const { left, beside } = chromes.shown();
+      assert.strictEqual(beside, left.length > 0);
+      return [all.did.join(), left.join()];
+    };
+    const [web, blank] = [['https://a.test/'], ['chrome://newtab/', 'about:blank']];
+    assert.deepStrictEqual(await after({}, { pages: web }), ['quit,profile', ''], 'the page a run has worked on is not one for the person');
+    assert.deepStrictEqual(await after({}, { pages: web, allWell: false }), ['', 'Main profile'], 'where it stopped is');
+    assert.deepStrictEqual(await after(GUEST, { pages: blank, allWell: false }), ['quit,guest', ''], 'there is nothing to look at');
+    assert.deepStrictEqual(await after({}, { before: web, pages: web, sameProcess: true }), ['', 'Main profile'], 'what was open before is somebody\'s');
+    assert.deepStrictEqual(await after({}, { before: blank, pages: blank, sameProcess: true }), ['quit,profile', '']);
+    assert.deepStrictEqual(await after(GUEST, { before: web, pages: web }), ['quit,guest', ''], 'the guest browser was begun anew: it is not the one that was open');
+    assert.deepStrictEqual(await after({}, { pages: web, busy: true }), ['', 'Main profile'], 'not while a run goes on elsewhere');
+    // One that does not say what is open in it is left alone.
+    const all = fakeChromes();
+    all.show(guest, ...web);
+    const chromes = createChromes({ chrome: { ...all.chrome, pagesIn: async () => null }, turn: all.turn });
+    chromes.begin(GUEST);
+    chromes.end({ allWell: false });
+    await chromes.settled();
+    assert.deepStrictEqual([all.did, chromes.shown().left], [[], ['Guest Browser']]);
+    // A page that was left stays while a run is going elsewhere, until it is closed or a run there is through.
+    chromes.begin({});
+    assert.deepStrictEqual(chromes.shown().left, ['Guest Browser']);
+    chromes.end({ allWell: true });
+    chromes.begin(GUEST);
+    assert.deepStrictEqual(chromes.shown(), { signing: null, left: [], beside: true }, 'it is the one that is worked in now');
+    chromes.end({ allWell: true });
+    assert.deepStrictEqual(chromes.shown(), { signing: null, left: [], beside: true }, 'nor is it said to stay while it quits');
+    await chromes.settled();
+    assert.deepStrictEqual([all.did, chromes.shown()], [[['quit', 'guest']], { signing: null, left: [], beside: false }]);
+    chromes.stopWatching();
+    // One that will not quit is still open.
+    const stuck = createChromes({ chrome: { ...all.chrome, quit: async () => { throw new Error('it will not'); } }, turn: all.turn });
+    const { mock } = require('node:test');
+    const said = mock.method(console, 'error', () => {});
+    try {
+      all.show(guest, ...web);
+      stuck.begin(GUEST);
+      all.show(guest, ...web);
+      stuck.end({ allWell: true });
+      await stuck.settled();
+      assert.deepStrictEqual([stuck.shown().left, said.mock.callCount()], [['Guest Browser'], 1]);
+    } finally { said.mock.restore(); stuck.stopWatching(); }
+  });
+
+  await test('a Chrome that stayed open is closed by the person, there or from the page', async () => {
+    const { createChromes } = require('../runner/chromes');
+    const { mock } = require('node:test');
+    const all = fakeChromes();
+    const [guest, main] = [inHome('guest'), inHome('profile')];
+    for (const dir of [guest, main]) all.show(dir, 'https://a.test/');
+    mock.timers.enable({ apis: ['setInterval'] });
+    const before = { left: [[guest, 'Guest Browser'], [main, 'Main profile']] };
+    let busy = true;
+    const chromes = createChromes({ chrome: all.chrome, turn: async () => { if (busy) throw new Error('not yet'); return () => {}; }, before });
+    const look = async () => { mock.timers.tick(1500); for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
+    try {
+      await look();
+      assert.deepStrictEqual([chromes.shown().left, all.did], [['Guest Browser', 'Main profile'], []], 'as the server before this one has told it');
+      await assert.rejects(chromes.closeLeft(), /a run is going in another program/);
+      busy = false;
+      all.open.get(guest).pages = [];   // its last window: on a Mac its Chrome is still there
+      await look();
+      assert.deepStrictEqual([chromes.shown().left, all.did], [['Main profile'], [['quit', 'guest']]]);
+      await chromes.closeLeft();
+      assert.deepStrictEqual([chromes.shown().left, all.did.at(-1)], [[], ['quit', 'profile']]);
+    } finally { mock.timers.reset(); chromes.stopWatching(); }
+  });
+
+  await test('Done is no error when the person has quit that Chrome themselves meanwhile, nor does it end the next one', async () => {
+    const { createChromes } = require('../runner/chromes');
+    const all = fakeChromes();
+    const [guest, socials] = [inHome('guest'), inHome('profiles', 'Socials')];
+    fs.mkdirSync(socials, { recursive: true });
+    all.show(guest, 'https://a.test/');
+    const slowly = {};   // whose quitting takes a moment, and how to have it over
+    const chrome = { ...all.chrome, quit: async (dir) => { if (dir in slowly) await new Promise(resolve => { slowly[dir] = resolve; }); await all.chrome.quit(dir); } };
+    const chromes = createChromes({ chrome, turn: all.turn, before: { left: [[guest, 'Guest Browser']] } });
+    const soon = () => new Promise(resolve => setImmediate(resolve));
+    try {
+      await chromes.signIn('Socials');
+      slowly[guest] = null;
+      const both = [chromes.closeLeft(), chromes.endSigning()];
+      await soon();
+      all.open.delete(socials);
+      assert.strictEqual(chromes.shown().signing, null);
+      slowly[guest]();
+      await Promise.all(both);
+      // It has quit, but that is not over yet when they sign in to it again.
+      await chromes.signIn('Socials');
+      slowly[socials] = null;
+      const done = chromes.endSigning();
+      await soon();
+      const over = slowly[socials];
+      delete slowly[socials];
+      all.open.delete(socials);
+      assert.strictEqual(chromes.isSigning(), false);
+      const again = chromes.signIn('Socials');
+      over();
+      await Promise.all([done, again]);
+      assert.strictEqual(chromes.shown().signing?.name, 'Socials');
+    } finally { chromes.stopWatching(); fs.rmdirSync(socials); }
+  });
+
+  await test('a run is put beside the page while the person has that in sight, and stays there', () => {
+    const { createChromes } = require('../runner/chromes');
+    const { mock } = require('node:test');
+    mock.timers.enable({ apis: ['Date'] });
+    const chromes = createChromes({ ...fakeChromes(), windowPid: () => 7 });
+    const { beside } = chromes;
+    const says = (place, { writing = false, hidden = false } = {}) => chromes.lookAt({ 'x-beside': place, ...(writing && { 'x-writing': '1' }), ...(hidden && { 'x-hidden': '1' }) });
+    try {
+      chromes.lookAt({});   // a page in a tab, which cannot make room
+      assert.deepStrictEqual([beside.place(), beside.busy(), beside.pid()], [null, false, 7]);
+      for (const none of ['', '300,38', '300,38,499,900', '300,38,900,299', 'a,b,1200,900']) { says(none); assert.strictEqual(beside.place(), null, none); }
+      says('-900,38,1212,944', { writing: true });   // (on a screen to the left of the first)
+      assert.deepStrictEqual([beside.place(), beside.busy()], [{ left: -900, top: 38, width: 1212, height: 944 }, true]);
+      // They look at something else, where Chrome lets the page ask only once a minute.
+      says('-900,38,1212,944', { hidden: true });
+      mock.timers.tick(70000);
+      assert.deepStrictEqual([Boolean(beside.place()), beside.busy()], [true, false]);
+      mock.timers.tick(30000);
+      assert.strictEqual(beside.place(), null, 'it is not there any more');
+      says('300,38,1212,944', { hidden: true });
+      assert.strictEqual(beside.place(), null, 'and is not brought up for a run that covers the screen');
+      says('300,38,1212,944');
+      assert.ok(beside.place());
+      chromes.gone();
+      assert.deepStrictEqual([beside.place(), chromes.isGone()], [null, true]);
+    } finally { mock.timers.reset(); chromes.stopWatching(); }
+  });
+
+  await test('on the start page a profile is made by its name, signed in to, and chosen', async () => {
+    const all = fakeChromes();
+    const given = [];
+    let end;
+    const run = async (goal, opts) => {
+      given.push([opts.signedIn, opts.profile, opts.beside.place()]);
+      all.show(inHome('profiles', 'Socials'), 'https://a.test/');
+      const success = await new Promise(resolve => { end = resolve; });
+      return { status: 'done', success, summary: 's', files: [], dir: opts.dir, turns: 1, tokens: { in: 0, out: 0, cached: 0 }, cost: null, leftOpen: false };
+    };
+    const page = await startPage({ ...all, run });
+    const { api, state } = page;
+    const [place, beside] = [{ left: 300, top: 38, width: 1212, height: 944 }, { 'x-beside': '300,38,1212,944' }];
+    const said = async (where, body) => (await api('POST', where, body, beside)).body.error;
+    try {
+      const first = await state();
+      assert.deepStrictEqual([first.profiles, first.signing, first.left, first.beside], [{ guest: 'Guest Browser', main: 'Main profile', hasMain: false, names: [] }, null, [], false]);
+      assert.match(await said('/profiles/new', { name: '../x' }), /plain letters/);
+      assert.deepStrictEqual((await api('POST', '/profiles/new', { name: 'Socials' }, beside)).body, { profile: 'Socials' });
+      assert.deepStrictEqual(all.did, [['open', 'Socials', place, true], ['raise', 1]], 'beside the page, with what was signed in there, and nothing that can look into it');
+      const there = await state();
+      assert.deepStrictEqual([there.profiles.names, there.signing, there.beside], [['Socials'], { profile: 'Socials', name: 'Socials' }, true]);
+      // That Chrome is theirs until they say so. A second one would get in its way.
+      assert.match(await said('/run', { goal: 'x' }), /you are signing in to Socials: press Done there first/);
+      assert.match(await said('/profiles/sign-in', { profile: 'Socials' }), /you are signing in to Socials already/);
+      await api('POST', '/profiles/done');
+      assert.deepStrictEqual([all.did.at(-1), (await state()).signing], [['quit', 'Socials'], null]);
+      // One who quits it there is through as well.
+      await api('POST', '/profiles/sign-in', { profile: 'Socials' });
+      assert.deepStrictEqual([all.did.at(-2), (await state()).signing?.name], [['open', 'Socials', place, true], 'Socials']);
+      all.open.clear();
+      assert.deepStrictEqual((({ signing, beside }) => [signing, beside])(await state()), [null, false]);
+
+      // A run there. Its page stays for the person when it did not get done, and the form is as it was left.
+      await api('POST', '/run', { goal: 'post it', signedIn: true, profile: 'Socials' }, beside);
+      assert.deepStrictEqual([given, (await state(() => true)).beside], [[[true, 'Socials', place]], true]);
+      assert.match(await said('/profiles/sign-in', { profile: 'Socials' }), /a run is going/);
+      end(false);
+      const over = await state(now => !now.running && now.left.length);
+      assert.deepStrictEqual([over.left, over.beside, over.defaults.signedIn, over.defaults.profile, over.options.form.profile], [['Socials'], true, true, 'Socials', 'Socials']);
+      await api('POST', '/left/close');
+      assert.deepStrictEqual([all.did.at(-1), (await state()).beside], [['quit', 'Socials'], false]);
+      await api('POST', '/run', { goal: 'post it', signedIn: true, profile: 'Socials' });
+      end(true);
+      assert.deepStrictEqual([(await state(now => !now.running && !now.beside)).left, all.did.at(-1)], [[], ['quit', 'Socials']]);
+      await api('POST', '/open', { profile: 'Socials' });
+      assert.deepStrictEqual(page.revealed, [[inHome('profiles', 'Socials'), true]]);
+
+      // It was thrown away in the Finder: then it is the guest browser again, and nobody finds out half-way.
+      fs.rmSync(inHome('profiles', 'Socials'), { recursive: true });
+      const gone = await state();
+      assert.deepStrictEqual([gone.profiles.names, gone.defaults.signedIn, gone.defaults.profile], [[], false, '']);
+      assert.match(await said('/run', { goal: 'post it', signedIn: true, profile: 'Socials' }), /there is no profile named Socials/);
+      assert.strictEqual((await state()).id, 2);
+      // What could not be opened leaves no name behind.
+      all.chrome.open = async () => { throw new Error('Could not find Chrome'); };
+      assert.match(await said('/profiles/new', { name: 'Work' }), /Could not find Chrome/);
+      assert.deepStrictEqual((({ profiles, signing }) => [profiles.names, signing])(await state()), [[], null]);
+    } finally { page.close(); fs.rmSync(inHome(), { recursive: true }); }
+  });
+
+  await test('the window of the start page is a Chrome of its own, and the address is not among what it was started with', async () => {
+    const { openWindow, closeWindow, pidOfWindow, raiseWindow } = require('../runner/window');
+    const dir = tmp();
+    // It locks its folder as Chrome does, writes down what it was given, and goes on until it is told to end.
+    const chrome = path.join(dir, 'a chrome');
+    fs.writeFileSync(chrome, `#!/bin/sh
+printf '%s\\n' "$@" > "$HOME/given"
+for a in "$@"; do case "$a" in --user-data-dir=*) folder="\${a#--user-data-dir=}";; esac; done
+rm -f "$folder/SingletonLock"
+ln -s "here-$$" "$folder/SingletonLock"
+trap 'exit 0' TERM
+while :; do sleep 0.05; done
+`, { mode: 0o755 });
+    process.env.BROWSER_AGENT_CHROME_PATH = chrome;
+    const address = 'http://127.0.0.1:4000/?t=a-secret';
+    try {
+      assert.deepStrictEqual([pidOfWindow(), await raiseWindow()], [null, false]);
+      await openWindow(address);
+      const first = pidOfWindow();
+      const given = fs.readFileSync(path.join(process.env.HOME, 'given'), 'utf8');
+      const start = inHome('start.html');
+      assert.ok(first > 0 && given.includes(`--user-data-dir=${inHome('window')}\n`) && given.includes(`--app=file://${start}\n`), given);
+      assert.ok(!/remote-debugging|a-secret/.test(given), given);
+      assert.ok(fs.readFileSync(start, 'utf8').includes(`location.replace("${address}")`));
+      assert.strictEqual(fs.statSync(start).mode & 0o777, 0o600);
+      assert.strictEqual(JSON.parse(fs.readFileSync(inHome('window', 'Default', 'Preferences'), 'utf8')).browser.theme.color_scheme2, 2, 'dark, whatever the Mac is');
+      // Opened again, it takes the place of the one before.
+      await openWindow(address);
+      assert.ok(pidOfWindow() > 0 && pidOfWindow() !== first);
+      closeWindow();
+      for (const late = Date.now() + 3000; pidOfWindow() && Date.now() < late;) await new Promise(resolve => setTimeout(resolve, 20));
+      assert.strictEqual(pidOfWindow(), null);
+      closeWindow();   // (there is none any more)
+    } finally { closeWindow(); delete process.env.BROWSER_AGENT_CHROME_PATH; fs.rmSync(inHome(), { recursive: true }); }
+  });
+
+  await test('a job is not begun in a profile that is not there', async () => {
+    const { runJob } = require('../runner/job');
+    const runsDir = tmp();
+    await assert.rejects(runJob('posts', { goal: 'post it', profile: 'Socials', runsDir, notify() {}, log() {}, run: async () => { throw new Error('no run was to start'); } }), /there is no profile named Socials/);
+    assert.deepStrictEqual(fs.readdirSync(runsDir), []);
   });
 
   await test('a run is not started in the folder of a job, but may keep a file named job.json', async () => {

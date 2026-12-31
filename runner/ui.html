@@ -154,6 +154,12 @@
   .banner .sub { color: var(--ink-2); font-size: 13.5px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .banner.setup { border-color: color-mix(in srgb, var(--brand) 45%, var(--line)); background: var(--accent-soft); }
   .banner.setup > svg.i { color: var(--accent-ink); }
+  /* The Chromes that are open beside this page: the one to sign in with, and those that stayed open. */
+  .notices { max-width: 868px; margin: 0 auto; padding: 0 24px; }
+  .notices .banner { margin: 12px 0 0; }
+  .notices .banner .sub { white-space: normal; }
+  .notices svg.i { color: var(--accent-ink); }
+  #signing { border-color: color-mix(in srgb, var(--brand) 45%, var(--line)); background: var(--accent-soft); }
   .banner.lost { position: sticky; top: 68px; z-index: 4; max-width: 820px; margin: 8px auto 0; background: var(--bad-soft); border-color: transparent; color: var(--bad); font-weight: 500; }
 
   .composer { border-radius: 20px; overflow: clip; transition: border-color .15s, box-shadow .15s; }
@@ -185,7 +191,7 @@
   .say > p { flex-basis: 100%; color: var(--ink-3); font-size: 13px; }
   .say .input { width: auto; max-width: 100%; height: 30px; padding: 0 10px; border-radius: 8px; }
   .c-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 14px 14px; }
-  /* What can be added to a goal: a table, a clock. */
+  /* What can be added to a goal: a table, a clock. And whose sign-ins it works with, which is always one of them. */
   .addon { display: inline-flex; max-width: 100%; height: 36px; border-radius: 99px; border: 1px dashed var(--line-2); color: var(--ink-2); font-size: 14px; font-weight: 500; }
   .addon button { display: inline-flex; align-items: center; gap: 7px; min-width: 0; padding: 0 14px; border: 0; border-radius: 99px; background: none; }
   .addon button:hover { color: var(--ink); }
@@ -195,6 +201,9 @@
   .addon.on { border: 1px solid color-mix(in srgb, var(--brand) 40%, transparent); background: var(--accent-soft); color: var(--accent-ink); }
   .addon.on button { padding-right: 6px; }
   .addon.on button:hover { color: inherit; opacity: 1; }
+  .addon.who { border-style: solid; }
+  .addon.who button { padding: 0 11px 0 13px; }
+  .addon.who svg.i:last-child { width: 12px; height: 12px; opacity: .7; }
 
   /* What the run will do, in a sentence: the words that can be changed open a menu. */
   .c-foot { display: flex; gap: 12px; align-items: center; padding: 9px 12px 9px 22px; background: var(--sunken); border-top: 1px solid var(--line); font-size: 13.5px; line-height: 1.7; color: var(--ink-2); }
@@ -210,6 +219,7 @@
   .menu b { display: block; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .menu span { display: block; margin-top: 1px; color: var(--ink-3); font-size: 12.5px; overflow-wrap: anywhere; }
   .menu .input { margin: 6px 5px 5px; width: calc(100% - 10px); }
+  .menu hr { margin: 6px 11px; border: 0; border-top: 1px solid var(--line); }
   .set h3, .section-head h2, .label-caps, #fileInside h3 { font: 600 12px/1.2 var(--sans); letter-spacing: .07em; text-transform: uppercase; color: var(--ink-3); }
   .form-error { margin: 10px 4px 0; }
 
@@ -296,6 +306,7 @@
   .kv dt { font: 600 12px/1.75 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
   .kv dd { margin: 0; color: var(--ink-2); min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
   .kv dd small { display: block; color: var(--ink-3); font-size: 13px; margin-top: 3px; }
+  .kv dd .chips { margin-top: 7px; }
 
   .outcome { display: flex; gap: 16px; align-items: center; }
   .outcome .face { width: 64px; height: 64px; animation: pop .3s ease-out; }
@@ -484,6 +495,78 @@
     .kv { grid-template-columns: 1fr; gap: 2px 0; }
     .kv dd { margin-bottom: 10px; }
     .address { flex-direction: column; align-items: flex-start; }
+    .notices { padding: 0 16px; }
+  }
+  /* Beside the window of a run it is as slim as a phone, or slimmer. */
+  @media (max-width: 460px) {
+    .app-head { height: 52px; padding: 0 10px; gap: 6px; }
+    .brand span { display: none; }
+    .model-chip { min-width: 0; max-width: none; padding: 0 11px; }
+    .icon-btn { flex: none; }
+    .wrap { padding: 0 10px 48px; }
+    .notices { padding: 0 10px; }
+    .banner { flex-wrap: wrap; padding: 11px 12px 12px; }
+    .banner p { flex: 1 1 150px; }
+    .banner .btn { flex: 1 0 100%; }
+    .crumbs { padding: 12px 2px 8px; }
+    .hero, .hero.small { padding: 18px 0 14px; }
+    .hero h1, .hero.small h1 { font-size: 23px; }
+    .lede { display: none; }
+    .goalbox > * { padding: 14px 14px 8px; font-size: 16px; }
+    .say { padding: 0 14px 10px; }
+    .c-row { padding: 6px 10px 12px; }
+    .c-foot { padding: 9px 8px 9px 14px; }
+    .continuing { flex-wrap: wrap; }
+    .examples { justify-content: flex-start; }
+    .section { margin-top: 36px; }
+    .section-head { flex-wrap: wrap; }
+    #openRuns, #liveFolder { width: 30px; padding: 0; gap: 0; font-size: 0; }   /* the icon alone */
+    .run-row { padding: 10px; gap: 10px; }
+    .file-row { grid-template-columns: 22px minmax(0, 1fr); gap: 3px 10px; }
+    .file-row > :first-child, .file-row > svg.i { width: 22px; }
+    .file-row .what { grid-column: 2; }
+    .file-row .much:nth-child(n) { grid-column: 2; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 9px; font-size: 13px; color: var(--ink-2); }
+    .head-card { padding: 14px 14px 16px; }
+    .head-top { gap: 4px; }
+    .head-top .stats { order: 1; flex: 1 1 70%; }
+    #liveFolder { order: 1; }
+    .stats { font-size: 12.5px; }
+    .standing .settle { flex-wrap: wrap; gap: 4px 16px; }
+    .standing .settle .link { white-space: nowrap; }
+    .goal { font-size: 17.5px; margin: 12px 0 10px; }
+    .now { gap: 10px; margin-top: 14px; padding: 10px 12px 10px 10px; border-radius: 14px; font-size: 14.5px; }
+    .now p { flex-basis: 110px; }
+    .now .face, .outcome .face { width: 44px; height: 44px; }
+    .outcome { gap: 12px; align-items: flex-start; }
+    .outcome h2 { font-size: 20px; }
+    .kv { margin-top: 14px; padding-top: 12px; }
+    .ask-card { padding: 14px; }
+    .asks { gap: 10px; margin-bottom: 12px; }
+    .asks .face { width: 36px; height: 36px; }
+    .ask-card .q { font-size: 17px; }
+    .row { flex-wrap: wrap; }
+    .row .input:not(.num) { flex: 1 1 140px; min-width: 0; }
+    .input.num { width: 66px; }
+    .file { max-width: 100%; }
+    a.file { height: auto; min-height: 28px; flex-wrap: wrap; padding: 6px 9px; }
+    .tell { padding-left: 11px; }
+    .tabs { margin-top: 16px; }
+    .tab { padding: 9px 6px 11px; font-size: 13px; flex: none; }
+    #tabPrompt { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .tabs .btn { padding: 0 5px; flex: none; }
+    .step { grid-template-columns: 24px 1fr; gap: 9px; padding: 11px 0; }
+    .step .ico { width: 24px; height: 24px; }
+    .step .title { margin-top: 1px; font-size: 14px; }
+    .step .ico svg.i { width: 13px; height: 13px; }
+    dialog, dialog.small { width: calc(100vw - 16px); }
+    .dlg-head { padding: 14px 10px 12px 16px; }
+    .dlg-body { padding: 2px 16px 18px; }
+    .dlg-foot { flex-wrap: wrap; padding: 11px 12px; }
+    .dlg-foot .grow { display: none; }
+    .dlg-foot .where { flex: 1 0 100%; }
+    .dlg-foot .btn { flex: 1 0 auto; }
+    .seg { flex-wrap: wrap; }
+    .toasts { left: 10px; right: 10px; bottom: 14px; transform: none; }
   }
 </style>
 
@@ -517,6 +600,8 @@
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5l7 2.5v5.5c0 4.3-2.9 7.6-7 9-4.1-1.4-7-4.7-7-9V6z"/><path d="M12 9v3.5M12 15v.2"/></symbol>
   <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 7.8v.2"/></symbol>
   <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 4l1.7 4.6L18.5 10l-4.8 1.4L12 16l-1.7-4.6L5.5 10l4.8-1.4z"/><path d="M18.5 15.5l.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6z"/></symbol>
+  <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.8 19.8c.9-3.4 3.7-5.3 7.2-5.3s6.3 1.9 7.2 5.3"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M5 8.5l7 7 7-7" stroke-width="2.6"/></symbol>
   <symbol id="i-more" viewBox="0 0 24 24"><path d="M6 12v.01M12 12v.01M18 12v.01" stroke-width="2.6"/></symbol>
   <symbol id="i-order" viewBox="0 0 24 24"><path d="M8 5v14M4.5 15.5L8 19l3.5-3.5M16 19V5M12.5 8.5L16 5l3.5 3.5"/></symbol>
 </svg>
@@ -528,7 +613,19 @@
   <button class="icon-btn" id="openSettings" type="button" aria-label="Settings" title="Settings"><svg class="i"><use href="#i-sliders"/></svg></button>
 </header>
 
-<div class="banner lost" id="lost" role="alert" hidden><svg class="i"><use href="#i-alert"/></svg><p>Lost touch with browser-agent. If you started it again, its new page is in another tab. If not, is it still running in the terminal?</p></div>
+<div class="banner lost" id="lost" role="alert" hidden><svg class="i"><use href="#i-alert"/></svg><p>Lost touch with browser-agent. If you started it again, its new page has a window of its own. If not, is it still running in the terminal?</p></div>
+<div class="notices">
+  <div class="banner" id="signing" role="status" hidden>
+    <svg class="i"><use href="#i-key"/></svg>
+    <p><b id="signingText"></b> <span class="sub">Do that in the Chrome that has opened, for each site you need. Then press Done. Nothing here can see what you type there.</span></p>
+    <button class="btn primary sm" id="signingDone" type="button">Done</button>
+  </div>
+  <div class="banner" id="left" role="status" hidden>
+    <svg class="i"><use href="#i-tabs"/></svg>
+    <p><b id="leftText"></b> <span class="sub">So that you can look at the page. The next run there closes it.</span></p>
+    <button class="btn sm" id="leftClose" type="button"></button>
+  </div>
+</div>
 
 <!-- Home: a goal, the files, earlier runs -->
 <main class="wrap" id="home" hidden>
@@ -565,12 +662,13 @@
     <div class="c-row">
       <span class="addon"><button type="button" id="table" aria-haspopup="menu"><svg class="i"><use href="#i-order"/></svg><span></span></button><button type="button" id="tableOff" aria-label="Without a table" title="Without a table"><svg class="i"><use href="#i-x"/></svg></button></span>
       <span class="addon"><button type="button" id="repeat" aria-haspopup="menu" title="Do it again and again, for as long as browser-agent runs"><svg class="i"><use href="#i-clock"/></svg><span></span></button><button type="button" id="repeatOff" aria-label="Only once" title="Only once"><svg class="i"><use href="#i-x"/></svg></button></span>
+      <span class="addon who"><button type="button" id="profile" aria-haspopup="menu"><svg class="i"><use href="#i-person"/></svg><span></span><svg class="i"><use href="#i-down"/></svg></button></span>
       <span class="grow"></span>
       <button type="button" class="btn ghost lg" id="other"></button>
       <button type="button" class="btn primary lg" id="start"><svg class="i"><use href="#i-play"/></svg><span id="startText">Start</span> <kbd>⌘↵</kbd></button>
     </div>
     <div class="c-foot">
-      <p>Works in <button type="button" class="pick" id="windows" aria-haspopup="menu"></button>, <button type="button" class="pick" id="may" aria-haspopup="menu"></button><span id="mayWhat"></span>, and stops after <button type="button" class="pick" id="until" aria-haspopup="menu"></button><span id="untilWhat"></span>. <span id="extras"></span></p>
+      <p>It <button type="button" class="pick" id="may" aria-haspopup="menu"></button><span id="mayWhat"></span>, and stops after <button type="button" class="pick" id="until" aria-haspopup="menu"></button><span id="untilWhat"></span>. <span id="extras"></span></p>
       <button type="button" class="icon-btn" id="more" aria-label="More" title="Save it, or copy it" aria-haspopup="menu"><svg class="i"><use href="#i-more"/></svg></button>
     </div>
   </section>
@@ -789,6 +887,16 @@
   <div class="dlg-foot"><span class="grow"></span><button type="button" class="btn ghost" id="jobCancel">Cancel</button><button type="button" class="btn primary" id="jobSave">Save</button></div>
 </dialog>
 
+<dialog id="profileDialog" class="small" aria-labelledby="profileTitle">
+  <div class="dlg-head"><h2 id="profileTitle">New profile</h2></div>
+  <div class="dlg-body">
+    <p class="about">Give it a name. Then a Chrome opens, where you sign in to the sites you need, such as Facebook and TikTok. Whatever runs in this profile is signed in there, and acts as you.</p>
+    <div class="field"><label for="profileName">Name</label><input class="input" id="profileName" maxlength="40" autocomplete="off" placeholder="Socials"></div>
+    <p class="err form-error" id="profileError" role="alert" hidden></p>
+  </div>
+  <div class="dlg-foot"><span class="grow"></span><button type="button" class="btn ghost" id="profileCancel">Cancel</button><button type="button" class="btn primary" id="profileOpen">Open Chrome</button></div>
+</dialog>
+
 <dialog id="listDialog" class="small" aria-labelledby="listTitle">
   <div class="dlg-head"><h2 id="listTitle">Add a column from a list</h2></div>
   <div class="dlg-body">
@@ -858,7 +966,7 @@
   }
   const icon = (name) => draw('svg', { class: 'i', 'aria-hidden': 'true' }, draw('use', { href: `#i-${name}` }));
   async function call(method, path, body) {
-    const res = await fetch(path, { method, headers: { 'x-token': token, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    const res = await fetch(path, { method, headers: { 'x-token': token, 'content-type': 'application/json', ...besideIt() }, body: body ? JSON.stringify(body) : undefined });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || 'that did not work');
     return data;
@@ -949,6 +1057,62 @@
   for (const dialog of document.querySelectorAll('dialog')) {
     dialog.addEventListener('mousedown', (e) => { if (e.target === dialog && e.detail < 2) dialog.close(); });
   }
+
+  // ——— The window ——————————————————————————————————————————————————
+  // The page has a window of its own, without tabs (./window.js). While a Chrome of the agent's is
+  // open it stands at the left of the screen, beside that one, and once that has quit it is where it
+  // was. In a tab of a browser, where a page cannot place the window, nothing of this happens.
+  const FULL = matchMedia('(display-mode: fullscreen)');
+  const OWN = FULL.matches || matchMedia('(display-mode: standalone)').matches;
+  const READS_WELL = 300;  // as slim as it is easy to read,
+  const LEAST = 220;       // or to read at all
+  const SITES = 1200;      // what a site wants, or it shows itself as on a phone
+  let { slim, wide } = JSON.parse(sessionStorage.getItem('window')) || {};   // (a page that is loaded again goes on)
+  let aim = null;          // where it is on its way to
+  // How wide it is at the left: what the person has made of it there, or 15% of the screen.
+  const slimWidth = () => slim || Math.max(LEAST, Math.min(Math.max(READS_WELL, Math.round(screen.availWidth * .15)), screen.availWidth - SITES));
+  const wholeScreen = () => ({ left: screen.availLeft, top: screen.availTop, width: screen.availWidth, height: screen.availHeight });
+  function bounds() {
+    const is = { left: screenX, top: screenY, width: outerWidth, height: outerHeight };
+    if (aim && (Date.now() > aim.until || Math.abs(is.left - aim.left) + Math.abs(is.width - aim.width) < 4)) aim = null;
+    return aim || is;
+  }
+  function moveWindow(to) {
+    aim = { ...to, until: Date.now() + 1000 };
+    moveTo(to.left, to.top);
+    resizeTo(to.width, to.height);
+    sessionStorage.setItem('window', JSON.stringify({ slim, wide }));
+  }
+  if (OWN && !sessionStorage.getItem('window')) moveWindow(wholeScreen());
+  function placeWindow() {
+    if (!OWN || FULL.matches) return;
+    if (S.beside && !wide && !document.hidden) {
+      wide = { ...bounds() };
+      moveWindow({ ...wholeScreen(), width: slimWidth() });
+    } else if (!S.beside && wide) {
+      const { width } = bounds();
+      if (Math.abs(width - slimWidth()) > 8 && width < screen.availWidth / 2) slim = width;
+      const back = wide;
+      wide = null;
+      moveWindow(back);
+    }
+  }
+  // Whether the person is writing here. (In an empty field they may be about to.)
+  const isField = (node) => node?.matches?.('input, textarea');
+  let wroteAt = 0;
+  for (const kind of ['keydown', 'input', 'pointerdown']) document.addEventListener(kind, (e) => { if (isField(e.target)) wroteAt = Date.now(); }, true);
+  const isWriting = () => document.hasFocus() && isField(document.activeElement) && Date.now() - wroteAt < (document.activeElement.value ? 60000 : 15000);
+  // What the server hears of it with every request: the room beside it, where a run puts its own
+  // window, whether the person is writing, and whether it is out of sight.
+  function besideIt() {
+    if (!OWN) return {};
+    const { left: from, top, width: all, height } = wholeScreen();
+    const { left, width } = wide ? bounds() : { left: from, width: slimWidth() };
+    const [before, after] = [left - from, from + all - left - width];
+    const room = FULL.matches ? [] : after >= before ? [left + width, top, after, height] : [from, top, before, height];
+    return { 'x-beside': room.map(Math.round).join(), ...(isWriting() && { 'x-writing': '1' }), ...(document.hidden && { 'x-hidden': '1' }) };
+  }
+  if (OWN) window.addEventListener('pagehide', () => { fetch('/gone', { method: 'POST', keepalive: true, headers: { 'x-token': token } }).catch(() => {}); });
 
   // ——— The face ————————————————————————————————————————————————————
   // The logo, whose eyes show what the run is doing: which tool is in use, and
@@ -1105,7 +1269,9 @@
   }
 
   function drawAll() {
+    placeWindow();
     drawChrome();
+    drawOpen();
     drawHome();
     drawRun();
     drawEarlier();
@@ -1180,6 +1346,24 @@
     drawTitle();
   }
 
+  // The Chromes that are open: the one the person signs in with, and those that stayed open after a run.
+  function drawOpen() {
+    const { signing, left } = S;
+    $('signing').hidden = !signing;
+    if (signing) $('signingText').textContent = `Sign in for ${signing.name}.`;
+    $('left').hidden = !left.length || S.running;
+    $('leftText').textContent = `${left.join(' and ')} ${left.length > 1 ? 'are' : 'is'} still open.`;
+    $('leftClose').textContent = left.length > 1 ? 'Close them' : 'Close it';
+  }
+  $('signingDone').addEventListener('click', once(async () => {
+    const { name } = S.signing;
+    await call('POST', '/profiles/done');
+    $('signingDone').disabled = false;
+    toast(`${name} is kept, and chosen for the next run.`);
+    soon();
+  }));
+  $('leftClose').addEventListener('click', once(async () => { await call('POST', '/left/close'); $('leftClose').disabled = false; soon(); }));
+
   // Small choices are made in a menu, which opens under the words, or the button, that it
   // changes. An item is { text, hint, on, pick }, or a field: `on` says whether it is the
   // one chosen, and is left out where nothing is.
@@ -1252,6 +1436,7 @@
   function fillForm(options) {
     mayOnce = null;
     for (const [name, control] of Object.entries(form)) control.value = options[name] ?? S.factory[name] ?? '';
+    if (!form.signedIn.value) form.profile.value = '';   // (nobody's sign-ins, whoever it names)
     formChanged();
   }
   // Another goal and folder, with the options as they are.
@@ -1260,11 +1445,12 @@
     form.folder.value = folder;
     formChanged();
   }
-  // The windows it works in stay as they are. The rest was for one goal. (One that was typed, and made way
-  // for that of a job, comes back.)
+  // Whose sign-ins it works with stays as it is. The rest was for one goal. (One that was typed, and made
+  // way for that of a job, comes back.)
+  const asWhom = () => ({ signedIn: form.signedIn.value, profile: form.profile.value });
   let typed = null;        // that goal, and its options
   function clearForm() {
-    const [goal = '', options = { ...S.defaults, signedIn: form.signedIn.value }] = typed || [];
+    const [goal = '', options = { ...S.defaults, ...asWhom() }] = typed || [];
     typed = null;
     fillForm(options);
     putGoal(goal);
@@ -1348,6 +1534,9 @@
     };
     addon($('table'), f.each, f.each ? `Every row of ${nameOf(f.each)}` : 'Use a table', f.each ? tilde(f.each) : 'Do it for every row of a table: each row is a run of its own');
     addon($('repeat'), f.every, f.every ? sentence(everyWords(f.every)) : 'Repeat', 'Do it again and again, for as long as browser-agent runs');
+    $('profile').querySelector('span').textContent = whose(f);
+    $('profile').title = f.signedIn ? 'It acts as you on the sites that are signed in there' : 'Nothing is signed in there, and nothing of it is kept';
+    $('profile').parentNode.classList.toggle('on', f.signedIn);
 
     // What the table has, and what is written down: a column to fill in, or what to watch.
     // (The clock does no row twice that may have changed something: it looks for new ones.)
@@ -1371,7 +1560,6 @@
     drawGoal();
 
     // The sentence.
-    $('windows').textContent = f.signedIn ? 'your signed-in windows' : 'a private window';
     $('may').textContent = f.readOnly ? 'only looks' : f.autoApprove ? 'goes ahead' : 'asks you';
     $('may').classList.toggle('caution', f.autoApprove);
     $('mayWhat').textContent = f.readOnly ? '' : f.autoApprove ? ' without asking' : ' before it sends or buys';
@@ -1522,11 +1710,48 @@
   });
   $('repeatOff').addEventListener('click', () => { may.value = mayOnce || may.value; mayOnce = null; choose('every', ''); $('repeat').focus(); });
 
+  // Whose sign-ins it works with: nobody's, in the guest browser (null), those of a profile, by its
+  // name, or of the main one (''). See ./profiles.js.
+  const whose = (f) => (!f.signedIn ? S.profiles.guest : f.profile || S.profiles.main);
+  function workIn(profile) { form.profile.value = profile ?? ''; choose('signedIn', profile !== null); }
+  $('profile').addEventListener('click', () => {
+    const { guest, main, hasMain, names } = S.profiles;
+    const { signedIn, profile } = asWhom();
+    const now = signedIn ? profile : null;
+    const item = (which, text, hint) => ({ text, hint, on: which === now, pick: () => workIn(which) });
+    openMenu($('profile'), [
+      item(null, guest, 'Nothing is signed in there, and nothing of it is kept.'),
+      ...names.map(name => item(name, name)),
+      (hasMain || now === '') && item('', main, 'With what was signed in there before there were others.'),
+      h('hr'),
+      { text: 'New profile…', hint: 'Sign in to your sites once, for all the runs that work in it.', pick: newProfile },
+      now !== null && { text: `Sign in for ${whose(asWhom())}…`, hint: 'To more sites, or again where one has signed you out.', pick: () => signIn(now) },
+      now && names.includes(now) && { text: 'Show it in the Finder', hint: 'To give it another name, or throw it away.', pick: () => reveal({ profile: now }) },
+    ].filter(Boolean));
+  });
+  function signIn(profile) { call('POST', '/profiles/sign-in', { profile }).then(soon, sorry); soon(); }
+  // A profile is made by its name. Then its Chrome opens, for the person to sign in with.
+  function newProfile() {
+    $('profileName').value = '';
+    $('profileError').hidden = true;
+    $('profileDialog').showModal();
+    $('profileName').focus();
+  }
+  async function makeProfile() {
+    $('profileOpen').disabled = true;
+    try {
+      const { profile } = await call('POST', '/profiles/new', { name: $('profileName').value });
+      $('profileDialog').close();
+      workIn(profile);
+      soon();
+    } catch (err) { $('profileError').textContent = sentence(err.message); $('profileError').hidden = false; }
+    $('profileOpen').disabled = false;
+  }
+  $('profileOpen').addEventListener('click', makeProfile);
+  $('profileName').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); makeProfile(); } });
+  $('profileCancel').addEventListener('click', () => $('profileDialog').close());
+
   // The words of the sentence.
-  $('windows').addEventListener('click', () => openMenu($('windows'), [
-    { text: 'Your signed-in windows', hint: 'It can act as you on the sites you are signed in to in its Chrome.', on: form.signedIn.value, pick: () => choose('signedIn', true) },
-    { text: 'A private window', hint: 'No sign-ins, cookies or history. It is gone when the run ends.', on: !form.signedIn.value, pick: () => choose('signedIn', false) },
-  ]));
   $('may').addEventListener('click', () => openMenu($('may'), [
     ['ask', 'Asks you before it sends or buys', 'Or does anything else that cannot be undone. The model is told so: it is not a lock.'],
     ['read', 'Only looks', 'It is told to change nothing on any site.'],
@@ -1551,7 +1776,7 @@
     'Go through a table': () => ({ goal: 'Look up {{city}} on en.wikipedia.org and read its population.', each: S.where.example, fill: 'population', readOnly: true }),
     'Keep an eye on something': () => ({ goal: 'Read the title of the first story on https://news.ycombinator.com.', every: '6h', fill: 'title', readOnly: true }),
   };
-  $('examples').append(...Object.entries(TO_TRY).map(([text, given]) => h('button', { type: 'button', class: 'example', text, onclick: () => again(given().goal, { ...S.defaults, ...given() }) })));
+  $('examples').append(...Object.entries(TO_TRY).map(([text, given]) => h('button', { type: 'button', class: 'example', text, onclick: () => again(given().goal, { ...S.defaults, ...asWhom(), ...given() }) })));
 
   function complain(text) {
     $('formError').replaceChildren(...asRead(text ? sentence(text.replace(/^--/, '')) : ''));
@@ -1971,9 +2196,9 @@
     f.every && tag(sentence(everyWords(f.every))),
     f.each && tag(`Every row of ${nameOf(f.each)}`, tilde(f.each)),
     f.readOnly ? tag('Only looks', 'It is told to change nothing on any site') : f.autoApprove ? tag('Goes ahead without asking', null, 'caution') : all && tag('Asks first'),
-    f.signedIn === false ? tag('A private window') : all && tag('Your signed-in windows'),
+    f.signedIn ? tag(whose(f), 'It acts as you on the sites that are signed in there') : all && tag(whose(f), 'Nothing is signed in there'),
     all && tag(f.images ? 'Sees screenshots' : 'Text only'),
-    f.stepAside === false ? tag('Stays in front') : all && tag('Steps aside', 'The browser is minimized while you use the Mac, and comes back once you have been quiet'),
+    f.stepAside === false ? tag('Stays in front') : all && tag('Steps aside', 'It waits while you use the Mac. Beside this page its browser stays where it is, and otherwise it is minimized meanwhile'),
     f.pauseOnUserInput === false && tag('Does not wait for you', 'It uses the mouse and keyboard even while you do', 'caution'),
     f.model && tag(f.model),
     !all && f.maxTurns && tag(count(Number(f.maxTurns), 'step')),
@@ -2115,8 +2340,8 @@
     $('goingText').textContent = S.question ? 'It waits for your answer.' : 'A run is going.';
     $('goingLink').textContent = S.question ? 'Answer it' : 'Watch it';
     $('goingGoal').replaceChildren(...(S.running ? [rowOfJob() && `${rowOfJob()}: `, ...theGoal(S)] : []));
-    canStart(!S.running);
-    $('start').title = S.running ? 'A run is going. One run works at a time.' : '';
+    canStart(!S.running && !S.signing);
+    $('start').title = S.running ? 'A run is going. One run works at a time.' : S.signing ? 'You are signing in: press Done above first.' : '';
     drawFiles();
     drawRuns();
     redraw($('foot'), S.where, () => {
@@ -2277,6 +2502,10 @@
     'not-frontmost': 'Its Chrome window is not in front, so it waits. It uses the real mouse and keyboard, and only in its own window.',
     'user-active': 'Waiting while you use the mouse or keyboard. It carries on when you stop.',
   };
+  // (With `secondsLeft` it steps aside, and says when it goes on.)
+  const heldFor = ({ reason, secondsLeft }) => (reason === 'away' ? `Put away while you use the Mac. It comes back ${secondsLeft} s after you stop.`
+    : reason === 'user-active' && secondsLeft != null ? (isWriting() ? 'Waiting while you write.' : `Waiting while you use the Mac. It goes on ${secondsLeft} s after you stop.`)
+    : HELD[reason] || 'Waiting.');
   function drawRun() {
     const going = S.running;
     const done = !going && S.result;
@@ -2307,7 +2536,7 @@
       $('front').hidden = !(held && hold.reason === 'not-frontmost');
       if (S.stopping) stand('stopped', 'Stopping after the step in hand…', true);
       else if (S.question) stand('asking', 'Waiting for your answer.', true);
-      else if (held) stand('waiting', hold.reason === 'away' ? `Put away while you use the Mac. It comes back ${hold.secondsLeft} s after you stop.` : HELD[hold.reason] || 'Waiting.', true);
+      else if (held) stand('waiting', heldFor(hold), true);
       else if (run.pending) stand(faceOf(run.pending.tool), `${run.pending.doing}…`);
       else if (run.turn) stand('thinking', 'Thinking about the next step…');
       else stand('working', 'Getting the browser ready…');
@@ -2360,6 +2589,7 @@
     try {
       await call('POST', '/tell', { text: $('tell').value });
       $('tell').value = '';
+      wroteAt = 0;         // what they had to write is written: it goes on
       const { row } = S.options;
       $('tellNote').textContent = `Passed on. It reads it before its next step${row && row.at < row.of ? ', and so do the rows after it' : ''}.`;
     } catch (err) { $('tellNote').textContent = sentence(err.message); }
@@ -2526,7 +2756,7 @@
   function drawHands() {
     $('asideField').hidden = setHands.value !== 'aside';
     $('handsHint').textContent = {
-      aside: 'Its browser is minimized and the run holds, until you have been quiet for a while.',
+      aside: 'The run holds, and its browser is minimized until you have been quiet for a while. Beside this page it stays where it is, and goes on sooner.',
       wait: 'The run holds until you stop. Its browser stays in front.',
       carry: 'It uses the same mouse and keyboard as you, so you will get in each other’s way.',
     }[setHands.value];

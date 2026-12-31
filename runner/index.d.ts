@@ -1,4 +1,4 @@
-import type { Browser, ExecutorOptions } from '..';
+import type { Browser, ExecutorOptions, OpenBrowserOptions } from '..';
 
 /** The model's reply to one turn, in Chat Completions shape. */
 export interface Completion {
@@ -23,8 +23,12 @@ export interface RunOptions {
   effort?: string;
   /** Your own model connection, instead of the default. */
   complete?: (request: { messages: unknown[]; tools: unknown[]; signal?: AbortSignal }) => Promise<Completion>;
-  /** Work in the agent Chrome's ordinary windows, with whatever is signed in there. Default true; false gives the run a private window. */
+  /** Work in the agent Chrome's ordinary windows, with whatever is signed in there. Default true; false gives the run a private window, in a Chrome where nothing is signed in. */
   signedIn?: boolean;
+  /** Which profile to work in, by its name on the start page, where they are made. Default: the main one. There is none with `signedIn: false`. */
+  profile?: string;
+  /** For a host with a window of its own that the run's is to stand next to: see `beside` of openBrowser(). */
+  beside?: OpenBrowserOptions['beside'];
   /** Puts the model's question to a person. Without it the model is told nobody is there. */
   ask?: (question: string) => Promise<string>;
   /** Also show the model the screenshots it takes. */
@@ -110,7 +114,7 @@ export interface RunResult {
   proof: string | null;
   /** The user stopped it, in the menu bar or through `signal`: a host with more runs to do does not go on to the next. */
   stopChosen: boolean;
-  /** The model left a page open for the user to finish something on. */
+  /** The model left a page open for the user to finish something on. (A private window stays open for that, and where the goal was not met.) */
   leftOpen: boolean;
 }
 

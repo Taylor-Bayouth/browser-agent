@@ -9,11 +9,13 @@
 // not: flags, the model id and key (asked for when they are not set), the
 // user's answers to ask_user, and Ctrl-C.
 
+const path = require('path');
 const readline = require('readline');
 const { Writable } = require('stream');
 const { run, DEFAULTS, modelSettings, runsFolder } = require('./index');
 const job = require('./job');
 const { OPTIONS, TEXT, forRun } = require('./options');
+const { chromeFolder } = require('./profiles');
 const { countDown, dollars, localTime, plural } = require('./words');
 
 const USAGE = `Usage: browser-agent [options] [goal]
@@ -21,7 +23,7 @@ const USAGE = `Usage: browser-agent [options] [goal]
 Gives the browser a goal. A model works toward it in a real Chrome, and what it
 produces (data, notes, downloads) is saved in a folder for the run.
 
-With no goal it opens the start page in your browser: a box for the goal, the
+With no goal it opens the start page in a window of its own: a box for the goal, the
 settings, your files and your earlier runs. Options given with it are what the page
 starts from.
 With a goal it runs here in the terminal.
@@ -38,10 +40,12 @@ With a goal it runs here in the terminal.
                       Default: runs/ in the folder you run from
   --out <folder>      the run's folder (default: a new one in the runs
                       folder). Name the folder of an earlier run to continue it
-  --private           work in a private window with no sign-ins, cookies or
-                      history, removed when the run ends. Without it the run
-                      works in the agent Chrome's ordinary windows, with
-                      whatever is signed in there
+  --private           work in the guest browser: a private window with no sign-ins,
+                      cookies or history, and none of its own are kept. Without it
+                      the run works in the main profile, with whatever is signed in
+                      there
+  --profile <name>    work in this profile instead, with what is signed in there.
+                      Profiles are made on the start page
   --auto-approve      do not ask before spending money, sending or posting in
                       your name, or anything that cannot be undone: go ahead
                       when the goal calls for it, and list it at the end
@@ -108,7 +112,7 @@ Input (the agent uses the real mouse and keyboard, so it waits for you):
 
   --quit-chrome       quit the agent's Chrome at the end. It stays open if it was
                       open before, if something did not get done or a page was
-                      left for you, while another run uses it, and on a clock
+                      left for you, while another run is going, and on a clock
   --no-open           with no goal: do not open the start page; its address is
                       printed, to open in the browser you choose
 
@@ -163,7 +167,11 @@ function parseArgs(argv) {
   if (words.length) args.goal = words.join(' ');
   if (args.stepAsideSeconds !== undefined) args.stepAside ??= true;   // how long it steps aside for says that it does
   if (args.job && args.dir) usage('a job has a folder of its own, named by --job: leave out --out');
-  if (args.quitChrome && !args.goal && !args.job) usage('--quit-chrome is for a goal or a job that is run here');
+  if (args.profile !== undefined) {
+    if (args.signedIn === false) usage('--private is a browser in which nothing is signed in: leave out --profile');
+    args.signedIn = true;   // also for a job that has kept the other
+  }
+  if (args.quitChrome && !args.goal && !args.job) usage('--quit-chrome is for a goal or a job that is run here; on the start page Chrome always quits');
   const misplaced = Object.keys(args).find(name => FLAGS[name]?.job && !args.job);
   if (misplaced) usage(`${FLAGS[misplaced].flag} is for a job: give it a name with --job`);
   return args;
@@ -247,10 +255,12 @@ async function main() {
     signal: stopper.signal,
     ask: attended ? (question) => ask(`\nThe model asks: ${question}\n> `) : undefined,
   };
-  const quit = args.quitChrome && require('./quit').quitterOf();
+  const { quitterOf, SAYS } = require('./quit');
+  const kept = args.job ? job.readJob(path.join(options.runsDir, args.job)).settings : {};
+  const quit = args.quitChrome && quitterOf({ dir: chromeFolder({ ...kept, ...options }) });
   const leave = async (code, allWell = code === 0) => {
-    const said = quit && await quit(allWell);
-    if (said) console.error(said);
+    const became = quit && await quit(allWell);
+    if (became) console.error(SAYS[became]);
     process.exit(code);
   };
   if (args.job) {

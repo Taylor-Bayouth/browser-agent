@@ -964,7 +964,7 @@ async function pageWith(complete) {
       assert.deepStrictEqual(told, { job: job.name, folder: job.name, status: 'done', success: true, ran: { rows: 2, done: 2, which: [2, 3] }, tripwire: null, summary: '' });
       assert.deepStrictEqual([dir, job.stands, job.due, job.error, job.check, job.next], [path.join(page.runsDir, job.name), '2 done', 0, null, [], null]);
       const { goal, ...chosen } = form;
-      assert.deepStrictEqual(job.form, { model: '', maxTurns: '', minutes: '', proof: '', every: '', ...chosen }, 'what to fill in to change it');
+      assert.deepStrictEqual(job.form, { model: '', profile: '', maxTurns: '', minutes: '', proof: '', every: '', ...chosen }, 'what to fill in to change it');
 
       // It is there to go on with, by its name alone. There is nothing left to do: the page stays as it is.
       assert.deepStrictEqual((await api('POST', '/run', { folder: job.name })).body, { idle: 'Nothing is due now: 2 done', id: `${job.name}/table.csv` });
@@ -1315,25 +1315,26 @@ async function pageWith(complete) {
   });
 
   await test('--quit-chrome quits only what it opened, when all went well and nobody else uses it', async () => {
-    const { quitterOf } = require('../runner/quit');
-    const after = async ({ before = false, now = true, allWell = true, busy = false }) => {
+    const { quitterOf, SAYS } = require('../runner/quit');
+    const after = async ({ before = null, now = '7', allWell = true, busy = false }) => {
       const did = [];
-      let open = before;
+      let open = before;   // its process
       const quit = quitterOf({ isOpen: () => open, quit: async () => did.push('quit'), turn: async () => { if (busy) throw new Error('not yet'); return () => did.push('turn over'); } });
       open = now;
-      return [await quit(allWell), did.join()];
+      return [SAYS[await quit(allWell)], did.join()];
     };
     assert.deepStrictEqual(await after({}), ['Chrome has quit.', 'quit,turn over']);
-    assert.deepStrictEqual(await after({ now: false }), [null, '']);
-    assert.deepStrictEqual(await after({ before: true }), ['Chrome stays open: it was open before.', '']);
+    assert.deepStrictEqual(await after({ now: null }), [undefined, '']);
+    assert.deepStrictEqual(await after({ before: '7' }), ['Chrome stays open: it was open before.', '']);
+    assert.deepStrictEqual(await after({ before: '6' }), ['Chrome has quit.', 'quit,turn over'], 'the one before was quit, as a guest browser is, and this is another');
     assert.deepStrictEqual(await after({ allWell: false }), ['Chrome stays open, for you to look at.', '']);
-    assert.deepStrictEqual(await after({ busy: true }), ['Chrome stays open: another run uses it.', '']);
+    assert.deepStrictEqual(await after({ busy: true }), ['Chrome stays open: another run is going.', '']);
   });
 
   await test('the command: job flags are checked, and how a job stands is told', async () => {
     const { table, go, runsDir, file } = place('name\nAda\nBob\nCy\n');
     const cli = (...args) => spawnSync(process.execPath, [path.join(__dirname, '..', 'runner', 'cli.js'), ...args], { encoding: 'utf8', env: { ...process.env, OPENAI_MODEL: 'm', OPENAI_API_KEY: 'k', OPENAI_BASE_URL: '' }, cwd: runsDir.replace(/runs$/, '') });
-    for (const [args, why] of [[['--each', 'list.csv', 'goal'], /--each is for a job/], [['--again', 'goal'], /--again is for a job/], [['--quit-chrome'], /--quit-chrome is for a goal or a job/], [['--job', 'x', '--every', 'now'], /--every must be a time such as 30m, 6h or 1d/], [['--job', 'x', '--out', 'y', 'goal'], /leave out --out/], [['--job', 'x', '--retry', '5-3'], /--retry must name rows by their numbers/]]) {
+    for (const [args, why] of [[['--each', 'list.csv', 'goal'], /--each is for a job/], [['--again', 'goal'], /--again is for a job/], [['--quit-chrome'], /--quit-chrome is for a goal or a job/], [['--private', '--profile', 'Socials', 'goal'], /leave out --profile/], [['--job', 'x', '--every', 'now'], /--every must be a time such as 30m, 6h or 1d/], [['--job', 'x', '--out', 'y', 'goal'], /leave out --out/], [['--job', 'x', '--retry', '5-3'], /--retry must name rows by their numbers/]]) {
       const result = cli(...args);
       assert.deepStrictEqual([result.status, why.test(result.stderr)], [2, true], args.join(' '));
     }
