@@ -25,7 +25,10 @@ async function startHiddenChrome() {
     port,
     async stop() {
       await quitChromeProfile(profile);
-      fs.rmSync(profile, { recursive: true, force: true });
+      // Chrome can still be writing here for a moment after it has quit. Not
+      // rmSync: on Node 22 its retries repeat only the rmdir, so a file written
+      // in the meantime stays and fails them all. This one starts over each time.
+      await fs.promises.rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     },
   };
 }

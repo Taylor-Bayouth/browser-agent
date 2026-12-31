@@ -368,7 +368,11 @@ export declare class Session {
   tabs(): Promise<Array<{ id: string; url: string; title: string; current: boolean }>>;
   /** Read and act on another tab from now on, and bring it to the front. */
   switchToTab(id: string): Promise<void>;
-  /** Close a tab (moving off it first when it is the current one); the last tab is not closed. */
+  /**
+   * Close a tab (moving off it first when it is the current one); the last tab
+   * is not closed. Resolves once the tab is no longer listed, or after two
+   * seconds when its page refuses to close.
+   */
   closeTab(id: string): Promise<void>;
   /**
    * Start watching the page, just before an action: what it does from here on

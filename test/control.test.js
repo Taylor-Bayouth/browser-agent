@@ -5910,6 +5910,31 @@ async function connectSuite() {
     });
   });
 
+  await test('closing a tab lasts until Chrome no longer lists it; a page that refuses to close does not hold it up', async () => {
+    const world = { tabs: [{ id: 'A' }, { id: 'B' }, { id: 'C' }] };
+    await withBrowser(world, async ({ connect }) => {
+      const session = await connect({ port: 9222 });
+      await session.followActiveTab(false);   // the baseline: what is open now
+      const { Target } = await session._browserClient();
+      const { closeTarget } = Target;
+
+      // Chrome answers first, and drops the tab from its list a moment later.
+      Target.closeTarget = async (p) => { setTimeout(() => closeTarget(p), 60); };
+      await session.closeTab('B');
+      assert.deepStrictEqual((await session.tabs()).map(t => t.id), ['A', 'C']);
+
+      // "Leave this page?": the tab stays. (The clock is run ahead, so that the
+      // test does not sit out the whole limit.)
+      Target.closeTarget = async () => {};
+      const { now } = Date;
+      let ahead = 0;
+      Date.now = () => now() + (ahead += 500);
+      try { await session.closeTab('C'); } finally { Date.now = now; }
+      assert.deepStrictEqual((await session.tabs()).map(t => t.id), ['A', 'C']);
+      assert.strictEqual(await session.followActiveTab(true), false, 'a tab that stayed is not taken for a new one');
+    });
+  });
+
   await test('after switching to a tab that opened another, the tab it opened does not pull the session back; a new one does', async () => {
     const world = { tabs: [{ id: 'child', openerId: 'A' }, { id: 'A' }] };
     await withBrowser(world, async ({ connect }) => {
