@@ -335,6 +335,18 @@ fills in two columns. The second takes its rows from the first: `--each` is a
 CSV file or the name of another job, whose finished rows are ready for it. To
 leave some out, take them out of a copy of its `table.csv` and give that.
 
+Text with commas in it needs quotes around it in a CSV file. Where that was
+forgotten the file is read all the same, as long as it is clear what belongs
+together ("puzzles, maps": a comma with a space after it, in a file that has none
+after the others). If it is not, the table is refused, and it says which line went
+wrong. A run cannot save such a row in the first place.
+
+To give every row something of its own, such as a promo code, choose **+ a column
+from a file** on the start page and pick the list, or several: one line goes to
+each row. A code goes to one row only, and someone who is in the table twice, by
+the e-mail address, gets one. Rows that are left without are skipped when the goal
+names that column.
+
 A job is a folder in the runs folder. `table.csv` in it is your table with what
 the runs filled in and, for each row, how it stands, a summary and the folder of
 its run. Try it on a few rows first with `--limit 3`. Then the same name carries
