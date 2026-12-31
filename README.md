@@ -230,8 +230,7 @@ runs in the terminal.
 
 `browser-agent` with no goal (or `npm start`) opens a page in Safari: a box for
 the goal and a Start button. Most goals need no more than that. Two things can be
-added to one, and as long as you have no files yet, four examples under the empty box
-show what comes of it:
+added to one, and four examples under the empty box show what comes of it:
 
 | Example | What it is for | On the command line |
 |---|---|---|
@@ -275,7 +274,8 @@ show what comes of it:
   again with the same options. When it was for the rows of a table, the page goes to
   that table, with the rows just done, up to ten, on top.
 - **Your files** are all in one list, whichever run saved them (of the newest 200):
-  how many rows or lines each has, when it was last updated, and where it came from.
+  how many rows or lines each has, when it was last updated, and where it came from. With
+  more than a few, a search box finds one by its name, its columns or where it came from.
   Click one to look inside. On the page of a table you say what is to be done with every
   row, or give each row a line of its own from a list. What comes of it is a new table,
   named by what was added (`Products with price and text`) or by the goal, and the one it was
