@@ -12,7 +12,8 @@ const { spawnSync } = require('child_process');
 const { run } = require('../runner');
 const { runJob, watchJob, readJob, tally, rowRanges, rowNumbers } = require('../runner/job');
 const { createListing } = require('../runner/listing');
-const { readTable, tableText, readList, withList } = require('../runner/table');
+const { withMore } = require('../runner/files');
+const { readTable, tableText, readList, linesIn, withList } = require('../runner/table');
 const { test, finished, tmp, siteBrowser, call, done, startPage } = require('./stand-ins');
 
 // A model that answers each row's run with the tool calls `reply(texts, n)`
@@ -66,39 +67,66 @@ async function pageWith(complete) {
   });
 
   await test('text with commas and no quotes is put together again when the line comes out right then, and else it is refused', () => {
-    const file = path.join(tmp(), 'Contacts.csv');
+    const file = path.join(tmp(), 'shops.csv');
     const read = (text) => { fs.writeFileSync(file, text); return readTable(file).rows.map(({ values }) => Object.values(values)); };
-    assert.deepStrictEqual(read('name,why,mail\nAda,puzzles, iOS, and more,ada@b.test\nBob,"quoted, already",bob@b.test\nCy, plain,cy@b.test\n'),
-      [['Ada', 'puzzles, iOS, and more', 'ada@b.test'], ['Bob', 'quoted, already', 'bob@b.test'], ['Cy', 'plain', 'cy@b.test']]);
-    assert.deepStrictEqual(read('name, why, mail\nAda, "puzzles, iOS" , ada@b.test\n'), [['Ada', 'puzzles, iOS', 'ada@b.test']], 'spaces after every comma are no part of the text');
+    assert.deepStrictEqual(read('name,sells,mail\nAda,mugs, plates, and more,ada@b.test\nBob,"quoted, already",bob@b.test\nCy, plain,cy@b.test\n'),
+      [['Ada', 'mugs, plates, and more', 'ada@b.test'], ['Bob', 'quoted, already', 'bob@b.test'], ['Cy', 'plain', 'cy@b.test']]);
+    assert.deepStrictEqual(read('name, sells, mail\nAda, "mugs, plates" , ada@b.test\n'), [['Ada', 'mugs, plates', 'ada@b.test']], 'spaces after every comma are no part of the text');
     for (const [text, why] of [
       ['a,b,c\nx,y,z,w\n', 'nothing says which belong together'], ['a, b, c\nx,y, z,w\n', 'where the first line has spaces after its commas too, that says nothing'],
       ['a,b,c\nx, y, z, w\n', 'too few are left'], ['a,b,c\nw,x, y,z,1\n', 'too many are left'],
     ]) assert.throws(() => read(text), /line 2 has \d values, and the first line names 3 \(a, b, c\)\. A value with "," in it needs quotes around it/, why);
-    assert.throws(() => read('name,why,mail\nAda,puzzles,iOS,ada@b.test\nBob,x,bob@b.test\n\nCy,$5,https://c.test,,cy@b.test\n'),
-      ({ message }) => message.endsWith('Line 2 is: text, text, text, e-mail address. That goes for 2 of 3 lines'), 'it says what the line looks like, and none of what is in it');
+    assert.throws(() => read('name,sells,mail\nAda,mugs,plates,ada@b.test\nBob,x,bob@b.test\n\nCy,$5,https://c.test,,cy@b.test\n'),
+      (err) => {
+        assert.ok(err.message.endsWith('Line 2 is: text, text, text, e-mail address. That goes for 2 of 3 lines'), 'it says what the line looks like, and none of what is in it');
+        assert.deepStrictEqual([err.good, err.wrong], [1, [{ line: 2, values: 4, text: 'Ada,mugs,plates,ada@b.test' }, { line: 5, values: 5, text: 'Cy,$5,https://c.test,,cy@b.test' }]], 'to be shown to a person, or left out');
+        return true;
+      });
+    const { rows, wrong } = readTable(file, { leaveOut: true });
+    assert.deepStrictEqual([rows, wrong.length], [[{ n: 3, values: { name: 'Bob', sells: 'x', mail: 'bob@b.test' } }], 2], 'the others keep their numbers');
+    fs.writeFileSync(file, 'name,sells\nAda,mugs, plates\nBob,x\n\nCy,"a, b"\nDi,c, d\n');
+    assert.deepStrictEqual(readTable(file).mended, [2, 6]);
   });
 
   await test('each row gets a line of its own from a list, and nobody gets two', () => {
-    const dir = tmp();
-    const put = (name, text) => { const file = path.join(dir, name); fs.writeFileSync(file, text); return file; };
-    const bare = put('ios-codes_2026-12.txt', 'ABCDEFGHJKLM\r\nA1B2C3D4E5F6\r\n\r\nA1B2C3D4E5F6\r\nG7H8J9K1L2M3\r\n');
+    const put = (name, text) => ({ name, text });
+    const bare = put('gift-codes_2026-12.txt', 'ABCDEFGHJKLM\r\nA1B2C3D4E5F6\r\n\r\nA1B2C3D4E5F6\r\nG7H8J9K1L2M3\r\n');
     const codes = ['ABCDEFGHJKLM', 'A1B2C3D4E5F6', 'G7H8J9K1L2M3'];
     // The ways such lists come: bare, under a heading, in a table, in several files; and links, or texts.
     for (const [files, name, lines] of [
-      [[bare], 'ios-codes', codes],
-      [[put('play.csv', 'Promotion code\nQWERTY\nA1B2C3\nD4E5F6\n')], 'Promotion code', ['QWERTY', 'A1B2C3', 'D4E5F6']],
+      [[bare], 'gift-codes', codes],
+      [[put('shop.csv', 'Voucher code\nQWERTY\nA1B2C3\nD4E5F6\n')], 'Voucher code', ['QWERTY', 'A1B2C3', 'D4E5F6']],
       [[put('keys.csv', 'game,key,state\nTern,K-1,free\nTern,K-2,free\n')], 'key', ['K-1', 'K-2']],
-      [[bare, put('more.txt', 'Z9Z9Z9Z9Z9Z9')], 'ios-codes', [...codes, 'Z9Z9Z9Z9Z9Z9']],
+      [[bare, put('more.txt', 'Z9Z9Z9Z9Z9Z9')], 'gift-codes', [...codes, 'Z9Z9Z9Z9Z9Z9']],
       [[put('links.txt', 'link\nhttps://a.test/x\nhttps://a.test/y')], 'link', ['https://a.test/x', 'https://a.test/y']],
-      [[put('2026.txt', 'red, and blue\ngreen\nor, so, on')], 'line', ['red, and blue', 'green', 'or, so, on']],
+      [[put('2026.txt', 'red, and blue\ngreen\nor, so, on')], 'text', ['red, and blue', 'green', 'or, so, on']],
+      // Pasted, it has no file's name either. A quote in it is one like any other letter.
+      [[put('', 'A1B2C3\n5" D4E5F6\n"G7'), put('x.txt', 'H8')], 'x', ['A1B2C3', '5" D4E5F6', '"G7', 'H8']],
+      [[put('', 'https://a.test/x')], 'link', ['https://a.test/x']], [[put('', 'A1B2C3')], 'code', ['A1B2C3']], [[put('', '\n\n')], 'code', []], [[], 'code', []],
     ]) assert.deepStrictEqual(readList(files), { name, lines });
-    assert.throws(() => readList([put('empty.txt', '\n\n')]), /there is nothing in empty\.txt/);
 
     const people = [[2, 'Ada', 'ada@b.test'], [3, 'Ada L.', 'ADA@b.test'], [5, 'Bob', 'bob@b.test'], [6, 'Cy', 'cy@b.test']];
-    const { columns, rows } = withList({ columns: ['name', 'mail'], separator: ',', rows: people.map(([n, name, mail]) => ({ n, values: { name, mail } })) }, { name: 'Mail', lines: ['x1', 'x2'] });
-    assert.deepStrictEqual([columns, rows.map(({ n, values }) => [n, values.name, values['Mail 2']])],
-      [['name', 'mail', 'Mail 2'], [[2, 'Ada', 'x1'], [3, 'Ada L.', ''], [5, 'Bob', 'x2'], [6, 'Cy', '']]], 'the same address is the same person, and a list may run out');
+    const table = { columns: ['name', 'mail'], separator: ',', rows: people.map(([n, name, mail]) => ({ n, values: { name, mail } })) };
+    const seen = ({ columns, rows, got, short, twice }) => [columns, rows.map(({ n, values }) => [n, values.name, values.code]), got, short, twice];
+    const first = withList(table, { name: 'code', lines: ['x1', 'x2'] });
+    assert.deepStrictEqual(seen(first), [['name', 'mail', 'code'], [[2, 'Ada', 'x1'], [3, 'Ada L.', ''], [5, 'Bob', 'x2'], [6, 'Cy', '']], ['x1', 'x2'], 1, 1], 'the same address is the same person, and a list may run out');
+    // A list that ran out is gone on with, and no line is given out twice.
+    assert.deepStrictEqual(seen(withList(first, { name: 'Code', lines: ['x2', 'x3'] })), [['name', 'mail', 'code'], [[2, 'Ada', 'x1'], [3, 'Ada L.', ''], [5, 'Bob', 'x2'], [6, 'Cy', 'x3']], ['x3'], 0, 1]);
+    // The same list for another table: who has a line keeps it, and nobody else gets it.
+    const lines = ['x1', 'x2', 'x3', 'x4'];
+    const given = linesIn(first, 'code', new Set(lines));
+    assert.deepStrictEqual(given, [['ada@b.test', 'x1'], ['bob@b.test', 'x2']]);
+    const other = { ...table, rows: [[2, 'Di', 'di@b.test'], [3, 'Bob', 'bob@b.test'], [4, 'Eve', '']].map(([n, name, mail]) => ({ n, values: { name, mail } })) };
+    // (Bob got two, in two tables. Neither is for anybody else.)
+    assert.deepStrictEqual(seen(withList(other, { name: 'code', lines }, [...given, ['bob@b.test', 'x3']])), [['name', 'mail', 'code'], [[2, 'Di', 'x4'], [3, 'Bob', 'x3'], [4, 'Eve', '']], ['x4', 'x3'], 1, 0]);
+  });
+
+  await test('a table that gets more columns is named by them, and only what it was called before is shortened', () => {
+    for (const [name, columns, wanted] of [
+      ['Products', ['price'], 'Products with price'], ['Products with price', ['text', 'in stock'], 'Products with price and text and in stock'], ['Products with price', ['a/b: c'], 'Products with price and a b c'],
+      ['Shops with dogs with price and title and description and colour and size', ['sent', 'at'], 'Shops with sent and at'],
+      ['Describe the kettles that are under a hundred dollars now', ['sent'], 'Describe the kettles that are under a hundred with sent'], ['R\u0065\u0301sume\u0301s', ['x'], 'R\u00e9sum\u00e9s with x'], ['\u{1f4c7}', ['x'], 'Table with x'],
+    ]) assert.strictEqual(withMore(name, columns), wanted);
   });
 
   await test('what is written to a table is read back the same, and a spreadsheet runs none of it as a formula', () => {
@@ -391,6 +419,12 @@ async function pageWith(complete) {
     assert.deepStrictEqual((await go('prices', { complete: reader.complete })).changes, [{ row: 4, column: 'price', was: 'sold out', now: '$80' }]);
     assert.strictEqual(read('prices', 'changes.csv').trim().split('\n').length, 3);
 
+    // When a person has a row run again, what is watched counts as ever.
+    prices.Chair = '$90';
+    assert.deepStrictEqual((await go('prices', { retry: [4], complete: reader.complete })).changes, [{ row: 4, column: 'price', was: '$80', now: '$90' }]);
+    prices.Chair = '$80';
+    await go('prices', { retry: [4], complete: reader.complete });
+
     // A person can let a row be for this time: it keeps its text.
     prices.Chair = null;
     await go('prices', { again: true, complete: reader.complete });
@@ -412,6 +446,31 @@ async function pageWith(complete) {
     Object.assign(prices, { Teapot: '$12' });
     assert.match((await go('prices', { limit: 1, complete: async () => { throw new Error('offline'); } }), read('prices')), /^Teapot,,not done,offline,/m, 'nor is it shown the first one\'s price');
     assert.deepStrictEqual((await go('prices', { complete: reader.complete })).changes, []);
+  });
+
+  await test('what was done with the goal as it was before is known apart, and a row that is run again by hand is no news', async () => {
+    const { table, runsDir, go, told, file, read } = place('name\nAda\nBob\nCy\n');
+    let n = 0;
+    const write = { complete: model(() => [found({ text: `text ${++n}` })]).complete };
+    const before = ({ rows }) => rows.filter(row => row.before).map(({ row }) => row);
+    const job = { each: table, goal: 'Describe {{name}}', fill: ['text'], limit: 2, ...write };
+    assert.deepStrictEqual([before(await go('write', job)), before(await go('write', { goal: job.goal, limit: 0 }))], [[], []]);
+    const again = await go('write', { goal: 'Describe {{name}} in short', retry: [2], ...write });
+    assert.deepStrictEqual([standing(again), before(again), again.changes, told, fs.existsSync(file('write', 'changes.csv'))], [['2 done', '3 done', '4'], [3], [], [], false]);
+    assert.deepStrictEqual(before(readJob(path.join(runsDir, 'write'))), [3], 'it is on record');
+    assert.deepStrictEqual(before(await go('write', write)), [3], 'the rows after it have the new goal');
+    // As is what is asked for besides. What is there under another name stays until the row is run again.
+    assert.deepStrictEqual(before(await go('write', { fill: ['words'], limit: 0 })), [2, 3, 4]);
+    assert.match(read('write'), /^name,words,text,run status,.*\nAda,,text 3,done,.*\nBob,,text 2,done,/);
+    const other = await go('write', { retry: [2, 3, 4], complete: model(({ name }) => [found({ words: `for ${name}` })]).complete });
+    assert.deepStrictEqual([before(other), read('write').split('\n')[0]], [[], 'name,words,run status,run proof,run summary,run folder']);
+
+    // Whether a run of it can have changed something on a site: then it is not to be done again without a thought.
+    const acted = ({ rows }) => rows.map(row => row.acted);
+    assert.deepStrictEqual(acted(await go('write', { limit: 0 })), [false, false, false]);
+    const sent = await go('send', { each: table, goal: 'Send to {{name}}', complete: model(({ name }) => (name === 'Cy' ? [click(), done('no', false)] : [click(), call('done', { success: true, summary: 's', changed: name === 'Ada', proof: '' })])).complete });
+    assert.deepStrictEqual([standing(sent), acted(sent)], [['2 done', '3 done', '4 check'], [true, false, true]]);
+    assert.deepStrictEqual(acted(await go('send', { done: [4] })), [true, false, true], 'nor is that known of a row that a person found to be done');
   });
 
   await test('the clock: a job is run again and again until it is stopped, and one that cannot start tries again', async () => {
@@ -500,7 +559,7 @@ async function pageWith(complete) {
   await test('the runs folder is listed by its files alone: how each job stands, and how each run ended', async () => {
     const { table, runsDir, go } = place('product\nKettle\nMug\n');
     const { list, earlier } = createListing(runsDir);
-    assert.deepStrictEqual(list(), { jobs: [], runs: [], tables: [] }, 'there is no such folder yet');
+    assert.deepStrictEqual(list(), { jobs: [], runs: [], files: [] }, 'there is no such folder yet');
 
     // A card follows what it was read from, which for a job on another's rows is that one's table too.
     let price = 20;
@@ -508,7 +567,7 @@ async function pageWith(complete) {
     const cards = () => list().jobs.map(({ name, stands, form }) => [name, stands, form.each]);
     await go('prices', { goal: 'Find {{product}}', each: table, fill: ['price'], readOnly: true, limit: 1, complete });
     await go('tags', { goal: 'Tag {{product}} with {{price}}', each: 'prices', limit: 0 });
-    assert.deepStrictEqual(cards(), [['prices', '1 done, 1 left', table], ['tags', '1 waiting for the job before, 1 left', 'prices']]);
+    assert.deepStrictEqual(cards(), [['prices', '1 done, 1 left', table], ['tags', '1 waiting for the table before, 1 left', 'prices']]);
     await go('prices', { complete });
     assert.deepStrictEqual(cards(), [['prices', '2 done', table], ['tags', '2 left', 'prices']]);
     price = 18;
@@ -533,6 +592,54 @@ async function pageWith(complete) {
     ]);
     const { log, logCut } = earlier('long');
     assert.deepStrictEqual([Buffer.byteLength(log), logCut, log.endsWith(ended)], [262144, true, true]);
+  });
+
+  await test('the files are listed with what there is to say of each, and can be looked into', async () => {
+    const { table, runsDir, go } = place('product,why\nKettle,"tea, mostly"\nMug,\n');
+    const { list, inside, place: placeOf } = createListing(runsDir);
+    const day = (n) => new Date(Date.UTC(2026, 0, n));
+    const put = (name, text, n) => { const file = path.join(runsDir, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); fs.utimesSync(file, day(n), day(n)); return file; };
+    put('Find kettles/run.log', '2026-01-01T00:00:00.000Z\ngoal: Find kettles\noutcome: done, goal met · 3 turns · 5 in / 1 out\n', 1);
+    const kettles = put('Find kettles/kettles.csv', 'name,shop\nStagg,a.test\n\nBonavita,b.test\n', 9);
+    put('Find kettles/notes.md', '# Found\n\nTwo kettles, in one shop.\n', 8);
+    put('Find kettles/broken.csv', 'a,b\n1,2,3\n', 7);
+    for (const name of ['1.jpg', '2.png', '3.jpg', '.hidden.csv']) put(`Find kettles/${name}`, 'x', 6);
+    put('mine.tsv', 'a\tb\n1\t2\n', 5);
+    await go('prices', { goal: 'Find {{product}}', each: table, fill: ['price'], readOnly: true, every: '6h', limit: 1, complete: model(() => [found({ price: '$20' })]).complete });
+    assert.ok(fs.existsSync(path.join(runsDir, 'prices/changes.csv')), 'there is one, with nothing in it: it is not listed yet');
+    const all = () => list().files;
+    const facts = Object.fromEntries(all().map(({ id, at, size, ...more }) => [id, more]));
+    assert.deepStrictEqual(facts, {
+      'prices/table.csv': { rows: 2, columns: ['product', 'why', 'price'], job: 'prices' }, [table]: { rows: 2, columns: ['product', 'why'] },
+      'Find kettles/kettles.csv': { rows: 2, columns: ['name', 'shop'], run: 'Find kettles' }, 'Find kettles/notes.md': { lines: 2, words: 7, run: 'Find kettles' },
+      'Find kettles/broken.csv': { error: facts['Find kettles/broken.csv'].error, wrong: 1, good: 0, run: 'Find kettles' },
+      'Find kettles/': { run: 'Find kettles', aside: true, count: 3, first: '1.jpg', types: 'jpg, png' }, 'mine.tsv': { rows: 1, columns: ['a', 'b'] },
+    }, 'and nothing of the program\'s own, nor what is hidden');
+    assert.match(facts['Find kettles/broken.csv'].error, /^broken\.csv: line 2 has 3 values/);
+    assert.deepStrictEqual(all().filter(({ at }) => at < Date.now() - 1e9).map(({ id }) => id), ['Find kettles/kettles.csv', 'Find kettles/notes.md', 'Find kettles/broken.csv', 'mine.tsv'], 'the newest first');
+
+    // What is in one: its rows by the numbers a spreadsheet shows, and of a job's how each went and what it wrote.
+    const [stagg, bonavita] = [{ n: 2, cells: ['Stagg', 'a.test'] }, { n: 4, cells: ['Bonavita', 'b.test'] }];
+    assert.deepStrictEqual(inside('Find kettles/kettles.csv'), { columns: ['name', 'shop'], mended: [], empty: [0, 0], count: 2, added: [], rows: [stagg, bonavita] });
+    assert.deepStrictEqual([inside('Find kettles/kettles.csv', 1).rows, inside('Find kettles/kettles.csv', 1, [4]).rows], [[stagg], [stagg, bonavita]], 'the first of them, and those that were asked for');
+    const { columns, added, rows: [first, second] } = inside('prices/table.csv');
+    assert.deepStrictEqual([columns, added, first.cells, first.went.status, second.went.status], [['product', 'why', 'price'], ['price'], ['Kettle', 'tea, mostly', '$20'], 'done', '']);
+    assert.match(first.went.folder, /^runs\/.+ row 2$/, 'where its run is');
+    assert.deepStrictEqual([inside('Find kettles/notes.md').text, inside('Find kettles/broken.csv').wrong], ['# Found\n\nTwo kettles, in one shop.\n', [{ line: 2, values: 3, text: '1,2,3' }]]);
+    for (const id of ['../list.csv', path.join(runsDir, 'mine.tsv'), 'Find kettles/run.log', 'prices/job.json', 'Find kettles/.hidden.csv', '', null]) assert.throws(() => inside(id), /that file is no longer there/, String(id));
+
+    // It is read again when it has changed, and gone when it is gone.
+    fs.appendFileSync(kettles, 'Hario,c.test\n');
+    assert.strictEqual(all().find(({ id }) => id === 'Find kettles/kettles.csv').rows, 3);
+    fs.writeFileSync(path.join(runsDir, 'prices', 'copy.csv'), 'a\n1\n');
+    fs.rmSync(kettles);
+    assert.deepStrictEqual([placeOf('prices/copy.csv'), placeOf('Find kettles/kettles.csv')], [path.join(runsDir, 'prices/copy.csv'), null]);
+
+    // A job stays on the list when someone throws its table away, and what is too large is not read.
+    fs.rmSync(path.join(runsDir, 'prices/table.csv'), { force: true });
+    put('Find kettles/large.csv', `a,b\n${'x,y\n'.repeat(1100000)}`, 4);
+    const [gone, large] = ['prices/table.csv', 'Find kettles/large.csv'].map(id => all().find(file => file.id === id));
+    assert.deepStrictEqual([gone.at > 0, gone.rows, inside('prices/table.csv'), large.big, large.rows, inside(large.id)], [true, undefined, {}, true, undefined, {}]);
   });
 
   await test('the clock does nothing twice that changes something: it looks for what is new', async () => {
@@ -683,15 +790,15 @@ async function pageWith(complete) {
       assert.match((await api('POST', '/run', { goal: 'Find it', each: 'nowhere.csv' })).body.error, /there is no table and no job named nowhere\.csv/);
       assert.match((await api('POST', '/run', { goal: 'Find it', every: 'daily' })).body.error, /--every must be a time such as 30m/);
       assert.deepStrictEqual([(await state()).id, fs.existsSync(page.runsDir) && fs.readdirSync(page.runsDir)], [0, []], 'and nothing is left of it');
-      assert.deepStrictEqual((await api('GET', `/table?each=${encodeURIComponent(table)}`)).body, { columns: ['product', 'url'], rows: 2, empty: {} });
+      assert.deepStrictEqual((await api('GET', `/table?each=${encodeURIComponent(table)}`)).body, { columns: ['product', 'url'], rows: 2, of: 2, empty: {} });
       assert.match((await api('GET', '/table?each=nowhere.csv')).body.error, /there is no table/);
 
       const form = { goal: 'Find {{product}} and its price', each: table, fill: 'price', readOnly: true, signedIn: true, images: false };
       assert.deepStrictEqual((await api('POST', '/run', form)).body, {});
       const first = await state(now => now.question);
       assert.deepStrictEqual([first.question, atFirst], ['row 2 (Kettle): Which size?', ['What the goal asks is done for this one row.']]);
-      assert.deepStrictEqual([first.goal, first.options.job, first.options.row], [form.goal, 'Find product and its price', { label: 'row 2 (Kettle)', at: 1, of: 2 }]);
-      assert.match(first.folder, /^Find product and its price\/runs\/[\d-]+ [\d.]+ row 2$/);
+      assert.deepStrictEqual([first.goal, first.options.job, first.options.row], [form.goal, 'list with price', { label: 'row 2 (Kettle)', at: 1, of: 2 }], 'a table that gets more columns is named by them');
+      assert.match(first.folder, /^list with price\/runs\/[\d-]+ [\d.]+ row 2$/);
       assert.deepStrictEqual([first.jobs[0].stands, first.runs], ['2 left', []], 'a job and its runs are not among the runs');
       await api('POST', '/tell', { text: 'the small one' });
       await api('POST', '/answer', { text: 'small' });
@@ -699,9 +806,9 @@ async function pageWith(complete) {
       assert.deepStrictEqual([second.id, second.options.row.label, second.jobs[0].stands], [first.id + 1, 'row 3 (Mug)', '1 done, 1 left']);
       await api('POST', '/answer', { text: 'small' });
       const { result, jobs: [job], id } = await state();
-      const { took, dir, cost, turns, tokens, ...told } = result;
-      assert.deepStrictEqual(told, { job: job.name, folder: job.name, files: ['table.csv'], status: 'done', success: true, ran: { rows: 2, done: 2 }, tripwire: null, summary: '' });
-      assert.deepStrictEqual([dir, job.stands, job.due, job.error, job.tables, job.check, job.next], [path.join(page.runsDir, job.name), '2 done', 0, null, ['table.csv'], [], null]);
+      const { took, dir, cost, ...told } = result;
+      assert.deepStrictEqual(told, { job: job.name, folder: job.name, status: 'done', success: true, ran: { rows: 2, done: 2, which: [2, 3] }, tripwire: null, summary: '' });
+      assert.deepStrictEqual([dir, job.stands, job.due, job.error, job.check, job.next], [path.join(page.runsDir, job.name), '2 done', 0, null, [], null]);
       const { goal, ...chosen } = form;
       assert.deepStrictEqual(job.form, { model: '', maxTurns: '', minutes: '', proof: '', every: '', ...chosen }, 'what to fill in to change it');
 
@@ -762,16 +869,22 @@ async function pageWith(complete) {
     // Each row begins on a page that says nothing.
     const browser = siteBrowser(says.flatMap(words => [{ shows: '' }, { shows: `[@t1] "${words}"` }]));
     const { complete, seen } = model(() => [call('navigate', { memo: 'm', url: '/' }), click(), call('done', { success: true, summary: 'set', changed: true, proof: says[seen.length - 1] })]);
-    const chosen = [[table], []];
+    const chosen = [table, null];
     const page = await startPage({ run: (goal, opts) => run(goal, { ...opts, complete, browser }), choose: async () => chosen.shift() });
     const { api, state } = page;
     try {
-      assert.deepStrictEqual([(await api('POST', '/choose')).body, (await api('POST', '/choose')).body], [{ file: table }, { file: null }], 'the Mac asks for the file, and may be told never mind');
+      assert.deepStrictEqual([(await api('POST', '/choose')).body, (await api('POST', '/choose')).body], [{ id: table }, {}], 'the Mac asks for the file, and may be told never mind');
+      assert.deepStrictEqual((await state()).files.map(({ id, rows }) => [id, rows]), [[table, 4]], 'it is on the list from then on, where it is');
       await api('POST', '/jobs/save', { name: 'set', goal: 'Set {{name}}', each: table });
-      assert.deepStrictEqual((({ jobs: [job] }) => [job.tried, job.due, job.proof])(await state()), [false, 4, null]);
+      assert.deepStrictEqual((({ jobs: [job] }) => [job.tried, job.due, job.proof, job.harmless])(await state()), [0, 4, null, true]);
       await api('POST', '/run', { folder: 'set', limit: 3 });
       const { result, jobs: [job] } = await state();
-      assert.deepStrictEqual([result.success, result.ran, job.stands, job.tried, job.due], [true, { rows: 3, done: 3 }, '3 done, 1 left', true, 1], 'the rows that were left out do not count against it');
+      assert.deepStrictEqual([result.success, result.ran, job.stands, job.tried, job.ran, job.first, job.due, job.harmless], [true, { rows: 3, done: 3, which: [2, 3, 4] }, '3 done, 1 left', 3, '2-4', '2-4', 1, false], 'the rows that were left out do not count against it');
+      // With another goal the same three are run again, and no others.
+      await api('POST', '/run', { folder: 'set', goal: 'Set {{name}} again', each: table, retry: '2,3' });
+      assert.deepStrictEqual((({ result, jobs: [again] }) => [result.ran.which, again.stands, again.goal, again.before, again.earlier, seen.slice(-2).map(({ name }) => name)])(await state()), [[2, 3], '3 done, 1 left', 'Set {{name}} again', 1, '4', ['Ada', 'Bob']]);
+      // Its page has the rows that were just run, wherever they stand.
+      assert.deepStrictEqual((await api('GET', `/file?id=${encodeURIComponent('set/table.csv')}&most=1`)).body.rows.map(({ n }) => n), [2, 3]);
       const { some, ...most } = job.proof;
       assert.deepStrictEqual([most, some.map(({ label, proof }) => [label, proof])], [{ words: 'Saved', rows: 2, others: 1 }, [['row 4 (Cy)', 'Saved as a draft']]]);
       assert.strictEqual((await api('GET', `/earlier?name=${encodeURIComponent(some[0].folder)}`)).body.proof, 'Saved as a draft', 'its run can be looked at');
@@ -779,24 +892,59 @@ async function pageWith(complete) {
   });
 
   await test('on the start page a table gets a column from a list, as a table of its own', async () => {
-    const { root, table } = place('name,why\nAda,maps\nBob,\nCy,trains\n');
-    const list = path.join(root, 'codes/12.txt');
-    fs.mkdirSync(path.dirname(list));
-    fs.writeFileSync(list, 'Code: one each\nK-1\nK-2\n');
-    const chosen = [[], [list]];
-    const asked = [];
-    const page = await startPage({ choose: async (prompt, several) => { asked.push(several); return chosen.shift(); } });
+    const { table } = place('name,why\nAda,maps\nBob,\nCy,trains\n');
+    const page = await startPage();
     const { api, state } = page;
-    const add = async (each) => (await api('POST', '/table/column', { each })).body;
+    const add = async (each, more = {}) => (await api('POST', '/table/column', { each, lists: [{ name: '12.txt', text: 'Code: one each\nK-1\nK-2\n' }], ...more })).body;
     try {
-      assert.match((await add('nowhere.csv')).error, /there is no table/, 'before anything is asked');
-      assert.deepStrictEqual([await add(table), asked], [{}, [true]], 'nothing was chosen');
-      const added = await add(table);
-      assert.deepStrictEqual(added, { each: 'list, with Code- one each.csv', column: 'Code: one each', first: 'K-1', without: 1 });
-      assert.deepStrictEqual((await state()).tables, [added.each]);
-      assert.deepStrictEqual((await api('GET', `/table?each=${encodeURIComponent(added.each)}`)).body, { columns: ['name', 'why', 'Code: one each'], rows: 3, empty: { why: 1, 'Code: one each': 1 } });
-      assert.strictEqual(fs.readFileSync(path.join(page.runsDir, added.each), 'utf8'), 'name,why,Code: one each\nAda,maps,K-1\nBob,,K-2\nCy,trains,\n');
+      assert.match((await add('nowhere.csv')).error, /there is no table/);
+      const said = { column: 'Code: one each', there: false, lines: 2, given: 0, first: 'K-1', rows: 3, short: 1, twice: 0 };
+      assert.deepStrictEqual([await add(table, { look: true }), (await add(table, { lists: [] })).lines, fs.existsSync(page.runsDir)], [said, 0, false], 'it says how far the list goes, and makes nothing yet');
+      const { id: each, ...added } = await add(table);
+      assert.deepStrictEqual([each, added], ['list with Code one each.csv', said]);
+      const [{ at, size, ...about }, ...others] = (await state()).files;
+      assert.deepStrictEqual([about, others], [{ id: each, rows: 3, columns: ['name', 'why', 'Code: one each'], from: table, column: 'Code: one each', lists: ['12.txt'] }, []], 'and where it came from is known');
+      assert.deepStrictEqual(((what) => [what.added, what.rows[1]])((await api('GET', `/file?id=${encodeURIComponent(each)}`)).body), [[about.column], { n: 3, cells: ['Bob', '', 'K-2'] }]);
+      assert.deepStrictEqual((await api('GET', `/table?each=${encodeURIComponent(each)}`)).body, { columns: ['name', 'why', 'Code: one each'], rows: 3, of: 3, empty: { why: 1, 'Code: one each': 1 } });
+      assert.strictEqual(fs.readFileSync(path.join(page.runsDir, each), 'utf8'), 'name,why,Code: one each\nAda,maps,K-1\nBob,,K-2\nCy,trains,\n');
       assert.strictEqual(fs.readFileSync(table, 'utf8'), 'name,why\nAda,maps\nBob,\nCy,trains\n', 'the table itself is as it was');
+
+      // Another list goes on where that one ran out. In another table, each has the line that he had.
+      const more = await add(each, { column: 'code: ONE each', lists: [{ name: '', text: 'K-2\nK-3' }] });
+      assert.deepStrictEqual([more.id, more.there, more.rows, more.first, readTable(path.join(page.runsDir, more.id)).rows.map(({ values }) => values[about.column])], ['list with Code one each (1).csv', true, 1, 'K-3', ['K-1', 'K-2', 'K-3']]);
+      fs.writeFileSync(table, 'name,why\nDi,ships\nBob,\n');
+      const other = await add(table, { column: ' gift  {x}', lists: [{ name: '', text: 'K-1\nK-2\nK-3\nK-4' }] });
+      assert.deepStrictEqual([other.id, other.given, readTable(path.join(page.runsDir, other.id)).rows.map(({ values }) => values['gift x'])], ['list with gift x.csv', 3, ['K-4', 'K-2']]);
+      assert.strictEqual((await add(table, { column: '{}', look: true })).column, 'Code: one each');
+
+      // A file of that name that is dropped here later is no longer the one that was made.
+      fs.rmSync(path.join(page.runsDir, other.id));
+      await api('POST', '/files', { name: other.id, text: 'a\n1\n' });
+      assert.deepStrictEqual((({ files }) => (({ from, column, rows }) => [from, column, rows])(files.find(({ id }) => id === other.id)))(await state()), [undefined, undefined, 1]);
+    } finally { page.close(); }
+  });
+
+  await test('on the start page a file is known by its place on the list, and one can be dropped or put right', async () => {
+    const { root } = place();
+    const page = await startPage({ run: async (goal, opts) => ({ status: 'done', success: true, summary: 's', filled: { text: 'x' }, proof: null, files: [], dir: opts.dir, turns: 1, tokens: { in: 1, out: 1 }, cost: null, tripwire: null }) });
+    const { api, state } = page;
+    const text = `name,why\n${'Zoë,é\n'.repeat(60000)}`;
+    try {
+      assert.deepStrictEqual([(await api('POST', '/files', { name: 'a/products.csv', text })).body, (await api('POST', '/files', { name: 'products.csv', text: 'name,why\nAda,maps,trains\nBob,x\n' })).body], [{ id: 'products.csv' }, { id: 'products (1).csv' }]);
+      assert.strictEqual(fs.readFileSync(path.join(page.runsDir, 'products.csv'), 'utf8'), text, 'it arrives as it was, however long it is');
+      assert.match((await api('POST', '/files', { name: 'run.log', text })).body.error, /is not a table/);
+      const mended = (await api('POST', '/table/mend', { each: 'products (1).csv' })).body.id;
+      const file = (await state()).files.find(({ id }) => id === mended);
+      assert.deepStrictEqual([mended, file.from, file.out, file.rows, fs.readFileSync(path.join(page.runsDir, 'products (1).csv'), 'utf8')], ['products (2).csv', 'products (1).csv', 1, 1, 'name,why\nAda,maps,trains\nBob,x\n']);
+
+      // An id is looked up on the list, and not in the folder that the program was started in.
+      const here = process.cwd();
+      fs.writeFileSync(path.join(root, mended), 'name,why\nWrong,one\n');
+      try { process.chdir(root); await api('POST', '/run', { goal: 'Describe {{name}}', each: mended, fill: 'text' }); } finally { process.chdir(here); }
+      const { jobs: [job], result } = await state();
+      assert.deepStrictEqual([job.name, job.form.each, job.stands, result.ran.which], ['products with text', mended, '1 done', [3]]);
+      for (const [id, shown] of [[mended, mended], [`${job.name}/table.csv`, job.name]]) assert.deepStrictEqual([(await api('POST', '/open', { id })).status, page.revealed.pop()], [200, [path.join(page.runsDir, shown), true]], 'a job is shown as the folder of its name');
+      for (const id of ['../list.csv', path.join(root, mended), '', `${job.name}/job.json`, '.files.jsonl']) assert.deepStrictEqual([(await api('POST', '/open', { id })).status, (await api('GET', `/file?id=${encodeURIComponent(id)}`)).status], [400, 400], id);
     } finally { page.close(); }
   });
 
@@ -837,7 +985,7 @@ async function pageWith(complete) {
       price = 18;
       const second = await state(now => !now.running && now.jobs[0].changes.length);
       assert.deepStrictEqual(second.jobs[0].changes.map(({ label, column, was, now }) => [label, column, was, now]), [['kettle', 'price', '20', '18']]);
-      assert.deepStrictEqual([told, second.jobs[0].tables], [['kettle: price was 20 and is 18'], ['changes.csv', 'table.csv']]);
+      assert.deepStrictEqual([told, second.files.map(({ id }) => id).sort()], [['kettle: price was 20 and is 18'], ['kettle/changes.csv', 'kettle/table.csv']]);
       assert.strictEqual(second.jobs[0].last, second.result.folder);
 
       // Off the clock it stays as it is, and nothing is done for one whose folder is gone.

@@ -34,7 +34,7 @@ Where things stand
 The working folder
 - write_file, append_file and read_file work on text files in a folder that belongs to this run. Files saved with save_file and take_screenshot land in the same folder. list_files says what the folder holds and how many files there are: use it to count, not your memory.
 - Copy names, numbers, dates and addresses exactly as the page shows them. Never fill one in that you did not see: write that it was not shown.
-- Put what the goal produces there, in the form that suits it: rows of data as a CSV file (write the header once, then append rows as you find them, with quotes around a value that has a comma in it), findings as a markdown file with the address of each source, downloads as the files themselves. A goal that only asks a question needs no file.
+- Put what the goal produces there, in the form that suits it: rows of data as a CSV file (write the header once, then append rows as you find them, with quotes around a value that has a comma in it), findings as a markdown file with the address of each source, downloads as the files themselves. Give a file a name that says what it holds, such as kettles-under-100.csv and not data.csv: the user has it among many others. A goal that only asks a question needs no file.
 - Save as you go, not at the end: a run can be stopped at any step, and what is in the folder is what survives. Add to a long file with append_file instead of rewriting it whole; if you do rewrite one with write_file, the version it replaced is kept (read_file with version reads it).
 - Long text you have written is shortened in your history once it is saved; the file holds all of it, so do not write it again because your copy looks cut off, and never copy a shortened copy into a file. read_file shows a long file in parts (from_line reads on). Only the newest folder listing and the newest file you read are kept whole (every part of it you have read): read again to see more.
 
@@ -68,7 +68,7 @@ const tool = (name, description, properties, optional = []) => ({
   type: 'function',
   function: { name, description, parameters: { type: 'object', properties, required: Object.keys(properties).filter(key => !optional.includes(key)), additionalProperties: false } },
 });
-const NAME = { type: 'string', description: 'A plain file name in the working folder, such as data.csv or report.md.' };
+const NAME = { type: 'string', description: 'A plain file name in the working folder that says what is in it, such as kettles-under-100.csv or standing-desks.md.' };
 
 // The runner's own tools. "values" (opts.fill), "changed" with its "proof", and add_note
 // (opts.notes) are only there for a run that has use for them.

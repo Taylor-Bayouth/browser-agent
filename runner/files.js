@@ -94,12 +94,22 @@ function folderCount(names) {
   return `${plural(names.length, 'file')}: ${shownTypes.join(', ')}`;
 }
 
-// A new folder for a run or a job, under runsDir: the goal's first words, for example
-// "Book a table at Nopa". When a run was is in its log, and the start page sorts by that.
-function newRunDir(goal, runsDir = 'runs') {
-  const words = goal.replace(/\bhttps?:\/\/(www\.)?/gi, '').replace(/[^\p{L}\p{N}'&+-]+/gu, ' ').trim();
-  const name = words.length > 50 ? words.slice(0, 51).replace(/\s+\S*$/, '') || words.slice(0, 50) : words;
-  return unusedPath(path.join(runsDir, name || 'Run'));
+// A name for a folder or a file: the first words of a text, for example "Book a table at Nopa".
+function titleOf(text, most = 50) {
+  const words = text.normalize('NFC').replace(/\bhttps?:\/\/(www\.)?/gi, '').replace(/[^\p{L}\p{M}\p{N}'&+-]+/gu, ' ').trim();
+  return words.length > most ? words.slice(0, most + 1).replace(/\s+\S*$/, '') || words.slice(0, most) : words;
+}
+// A new folder for a run or a job, under runsDir. When a run was is in its log, and the start
+// page sorts by that.
+const newRunDir = (goal, runsDir = 'runs') => unusedPath(path.join(runsDir, titleOf(goal) || 'Run'));
+// A table that gets more columns is named by them, which is what sets it apart from the one
+// it comes from: "Products with price", and then "Products with price and text". (Where that
+// gets long, what was added before is left out: "Products with sent".)
+function withMore(name, columns) {
+  const most = 70;
+  const [, first, had] = /^(.*?)(?: with (.+))?$/s.exec(name);
+  const all = [had, ...columns].filter(Boolean).join(' and ');
+  return `${titleOf(first) || 'Table'} with ${titleOf(all.length > most ? columns.join(' and ') : all, most)}`;
 }
 
 const lineCount = (text) => (text ? text.replace(/\n$/, '').split('\n').length : 0);
@@ -264,4 +274,4 @@ function addNote(file, note) {
   return 'added to the notes';
 }
 
-module.exports = { LOG_NAME, JOB_FILE, LIST_LIMIT, SHORTENED_MARK, replaceFile, partOf, writerOf, unusedPath, expandHome, runsFolder, isJob, newRunDir, filesIn, folderCount, fileTools, readNotes, addNote };
+module.exports = { LOG_NAME, JOB_FILE, LIST_LIMIT, SHORTENED_MARK, replaceFile, partOf, writerOf, unusedPath, expandHome, runsFolder, isJob, newRunDir, withMore, filesIn, folderCount, fileTools, readNotes, addNote };

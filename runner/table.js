@@ -8,13 +8,13 @@
 // rows of a table are typed into web pages, so a table that does not add up is
 // refused, with the line it goes wrong on, before anything is done with it.
 //
-// A table can be given a column from a list, a line for each row: promo codes,
-// say, of which everyone is to have one of their own.
+// A table can be given a column from a list, a line for each row: codes, say, of
+// which each is to have one of its own.
 
 const fs = require('fs');
 const path = require('path');
 const { replaceFile } = require('./files');
-const { plural } = require('./words');
+const { oneLine, plural } = require('./words');
 
 // A cell a spreadsheet would run as a formula. What a job fills in comes from
 // web pages, and its table is made to be opened in a spreadsheet, so such a cell
@@ -77,11 +77,13 @@ function valuesOf({ cells, loose }, { width, separator, tidy }) {
 // What a value looks like, to show a person how a line came apart without quoting it.
 const kindOf = (value) => (!value.trim() ? 'nothing' : /^\S+@\S+\.\S+$/.test(value) ? 'e-mail address' : /^(https?:\/\/|www\.)\S+$/i.test(value) ? 'link' : /^[\d\s.,$€£%+()/-]+$/.test(value) ? 'number' : 'text');
 
-// Read a table: { columns, separator, rows: [{ n, values }] }. `n` is the number
+// Read a table: { columns, separator, rows: [{ n, values }], mended, wrong }. `n` is the number
 // a spreadsheet shows beside the row (the header is 1), so that a row named to a
 // person is the one they find under that number. Cells missing at the end of a
-// row are empty: spreadsheets leave those off.
-function readTable(file) {
+// row are empty: spreadsheets leave those off. `mended` are the numbers of the rows that
+// had come apart (see valuesOf). Lines that do not add up are `wrong`: with `leaveOut` the
+// table comes without them, and else they are an error, which says how many are `good`.
+function readTable(file, { leaveOut = false } = {}) {
   const name = path.basename(file);
   const text = textOf(file);
   const separator = separatorOf(text);
@@ -89,7 +91,7 @@ function readTable(file) {
   try { all = records(text, separator); } catch (err) { throw new Error(`${name}: ${err.message}`); }
   if (!all.length) throw new Error(`${name} is empty`);
 
-  const columns = all[0].cells.map(value => value.trim().replace(/\s+/g, ' '));
+  const columns = all[0].cells.map(oneLine);
   // Empty columns at the end, which spreadsheets like to add.
   while (columns.length && !columns.at(-1) && all.every(({ cells }) => !cells[columns.length - 1]?.trim())) columns.pop();
   const unnamed = columns.indexOf('');
@@ -99,23 +101,28 @@ function readTable(file) {
 
   const shape = { width: columns.length, separator, tidy: !all[0].loose.includes(true) };
   const rows = [];
+  const mended = [];
   const wrong = [];
   for (const [i, record] of all.entries()) {
     if (!i || isEmpty(record.cells)) continue;
     const cells = valuesOf(record, shape);
     if (!cells) { wrong.push(record); continue; }
+    if (cells !== record.cells) mended.push(i + 1);
     const values = Object.fromEntries(columns.map((column, c) => {
       const value = cells[c] ?? '';
       return [column, value[0] === "'" && FORMULA.test(value.slice(1)) ? value.slice(1) : value];
     }));
     rows.push({ n: i + 1, values });
   }
-  if (wrong.length) {
+  // (How each looks, for a person to find it.)
+  const out = wrong.map(({ line, cells }) => ({ line, values: cells.length, text: cells.join(separator) }));
+  if (wrong.length && !leaveOut) {
     const [{ line, cells }] = wrong;
-    throw new Error(`${name}: line ${line} has ${cells.length} values, and the first line names ${columns.length} (${columns.join(', ')}). A value with "${separator}" in it needs quotes around it. ` +
-      `Line ${line} is: ${cells.slice(0, 20).map(kindOf).join(', ')}. That goes for ${wrong.length} of ${plural(wrong.length + rows.length, 'line')}`);
+    throw Object.assign(new Error(`${name}: line ${line} has ${cells.length} values, and the first line names ${columns.length} (${columns.join(', ')}). A value with "${separator}" in it needs quotes around it. ` +
+      `Line ${line} is: ${cells.slice(0, 20).map(kindOf).join(', ')}. That goes for ${wrong.length} of ${plural(wrong.length + rows.length, 'line')}`),
+      { wrong: out, good: rows.length });
   }
-  return { columns, separator, rows };
+  return { columns, separator, rows, mended, wrong: out };
 }
 
 // What is wrong with the rows of a CSV text, or null. Nothing is put together again here:
@@ -128,47 +135,70 @@ function misfit(text) {
   return wrong ? `a row has ${wrong.cells.length} values, and the first line names ${first.cells.length}: ${wrong.cells.join(',').slice(0, 80)}` : null;
 }
 
-// The lines of a list that is in one or more files: { name, lines }. Of a file with more
-// columns it takes the first that is different in every row. What the list is called
-// stands over it, or else it is the file's name. (A heading over codes or links has no
-// digit in it, as most of those do, and is as long as none of them: "Promotion code".)
-// A line that is there twice counts once.
-function readList(files) {
-  let name = path.parse(files[0]).name.replace(/[\s\d_.()-]+$/, '') || 'line';
+// A text as the name of a column, which stands in a goal between braces.
+const columnName = (text) => oneLine(String(text ?? '').replace(/[{}]/g, ''));
+
+// The lines of a list, which is one or more texts, each with the name of the file it is from,
+// if it is from one: { name, lines }. Of a text with more columns it takes the first that is
+// different in every row. What the list is called stands over it, or else it goes by its
+// file, or by what is in it. (A heading over codes or links has no digit in it, as most of
+// those do, and is as long as none of them: "Voucher code".) A line that is there twice
+// counts once.
+function readList(texts) {
+  let heading = '';
   const lines = new Set();
-  for (const file of files) {
-    const text = textOf(file);
-    const rows = records(text, separatorOf(text)).map(({ cells }) => cells).filter(cells => !isEmpty(cells));
+  for (const { text } of texts) {
+    let rows = [];
+    try { rows = records(text, separatorOf(text)).map(({ cells }) => cells).filter(cells => !isEmpty(cells)); } catch { /* no table: a quote is one like any other letter */ }
     const width = rows.every(cells => cells.length === rows[0].length) ? rows[0]?.length : 0;
     const own = Array.from({ length: width }, (_, c) => c).find(c => new Set(rows.map(cells => cells[c])).size === rows.length) ?? 0;
     const all = width ? rows.map(cells => cells[own]) : text.split(/[\r\n]+/).map(line => line.trim()).filter(Boolean);
     const [first, ...others] = all;
     const codes = others.filter(line => /\d|:\/\//.test(line)).length * 2 > others.length;
-    if (codes && !/\d|:\/\//.test(first) && (width > 1 || !others.some(line => line.length === first.length))) name = all.shift();
+    if (codes && !/\d|:\/\//.test(first) && (width > 1 || !others.some(line => line.length === first.length))) heading = all.shift();
     for (const line of all) if (line) lines.add(line);
   }
-  if (!lines.size) throw new Error(`there is nothing in ${files.map(file => path.basename(file)).join(', ')}`);
-  return { name: name.replace(/[{}]/g, ''), lines: [...lines] };
+  const file = path.parse(texts.find(({ name }) => name)?.name ?? '').name.replace(/[\s\d_.()-]+$/, '');
+  const [some = ''] = lines;
+  const kind = kindOf(some) === 'link' ? 'link' : /\s/.test(some) ? 'text' : 'code';
+  return { name: columnName(heading) || columnName(file) || kind, lines: [...lines] };
 }
 
+// Whose row it is: by the e-mail address in it, or else by all of its texts.
+function whoseIs(values, columns) {
+  const texts = columns.map(column => values[column]);
+  return texts.find(text => kindOf(text) === 'e-mail address')?.toLowerCase() ?? JSON.stringify(texts);
+}
+// Who has which of these lines (a Set) already, in a table that was given a column of them.
+const linesIn = ({ columns, rows }, column, lines) => rows.filter(({ values }) => lines.has(values[column]))
+  .map(({ values }) => [whoseIs(values, columns.filter(other => other !== column)), values[column]]);
+
 // The table with one more column, in which each row has a line of the list to itself, as
-// far as they go: { columns, separator, rows, name }. Nobody is given two: a row that
-// repeats another gets none, and neither does one with an e-mail address that was there.
-function withList({ columns, separator, rows }, list) {
-  let { name } = list;
-  for (let n = 2; columns.some(column => column.toLowerCase() === name.toLowerCase()); n++) name = `${list.name} ${n}`;
-  const left = list.lines.values();
-  const met = new Set();
-  return {
-    columns: [...columns, name], separator, name,
-    rows: rows.map(({ n, values }) => {
-      const texts = columns.map(column => values[column]);
-      const who = texts.find(text => kindOf(text) === 'e-mail address')?.toLowerCase() ?? JSON.stringify(texts);
-      const line = met.has(who) ? '' : left.next().value ?? '';
-      met.add(who);
-      return { n, values: { ...values, [name]: line } };
-    }),
+// far as they go: { columns, separator, rows, name, got, short, twice }. `got` are the lines
+// that were given out, and `short` is how many rows there was none left for. Nobody is given
+// two: a row that repeats another gets none, and neither does one with an e-mail address that
+// was there (`twice` of them). A column of that name is gone on with: what is in it stays.
+// `given` says who has a line already in another table, as linesIn() does: they keep it, and
+// nobody else gets it.
+function withList({ columns, separator, rows }, list, given = []) {
+  const name = columns.find(column => column.toLowerCase() === list.name.toLowerCase()) ?? list.name;
+  const others = columns.filter(column => column !== name);
+  const there = rows.filter(({ values }) => values[name]);
+  const met = new Set(there.map(({ values }) => whoseIs(values, others)));
+  const has = new Map(given);
+  const gone = new Set([...given.map(([, line]) => line), ...there.map(({ values }) => values[name])]);
+  const left = list.lines.filter(line => !gone.has(line)).values();
+  const got = [];
+  let [short, twice] = [0, 0];
+  const lineFor = (who) => {
+    if (met.has(who)) { twice++; return ''; }
+    met.add(who);
+    const line = has.get(who) ?? left.next().value;
+    if (line) got.push(line); else short++;
+    return line ?? '';
   };
+  const all = rows.map(({ n, values }) => ({ n, values: { ...values, [name]: values[name] || lineFor(whoseIs(values, others)) } }));
+  return { columns: [...new Set([...columns, name])], separator, name, got, short, twice, rows: all };
 }
 
 // "14,27-30" for [14, 27, 28, 29, 30], and back.
@@ -208,4 +238,4 @@ function writeTable(file, { columns, separator, rows }, mode) {
   replaceFile(file, tableText(columns, Array.from(lines, values => values || {}), separator), mode);
 }
 
-module.exports = { readTable, tableText, writeTable, misfit, readList, withList, rowRanges, rowNumbers };
+module.exports = { readTable, tableText, writeTable, misfit, columnName, readList, linesIn, withList, rowRanges, rowNumbers };

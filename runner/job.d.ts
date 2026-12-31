@@ -8,6 +8,10 @@ export interface JobRow {
   row: number; label: string; status: RowStatus; summary: string; folder: string; filled: Record<string, string>;
   /** What the page said once it was done: see `proof` of a run's result. */
   proof: string | null;
+  /** Whether its run may have changed something on a site; so has one of which nothing is known. Such a row is not to be done again without a thought. */
+  acted: boolean;
+  /** It was done with the goal, or the columns to fill in, as they were before. */
+  before: boolean;
 }
 
 /** What a job keeps from one call to the next. An option given as nothing ('' or []) is taken out of it. */
@@ -105,7 +109,13 @@ export function readJob(dir: string): {
   error: string | null;
 };
 /** What a table has: `each` is a CSV file, or the name of a job in runsDir. Throws when there is none. */
-export function openTable(each: string, runsDir: string): { file: string; columns: string[]; rows: Array<{ n: number; values: Record<string, string>; ready: boolean }> };
+export function openTable(each: string, runsDir: string): {
+  file: string; columns: string[];
+  /** The numbers of the rows that had come apart, for commas without quotes, and were put together again. */
+  mended: number[];
+  /** `ready`: the job whose table it is has done it, or it is no job's. `went` is there when it is one: how its run of the row went. */
+  rows: Array<{ n: number; values: Record<string, string>; ready: boolean; went?: { status: RowStatus; proof: string; summary: string; folder: string } }>;
+};
 /** How a job stands, in a few words, by what readJob() or runJob() returned: "12 done, 2 to check, 3 left". Without a table, how its one run ended. */
 export function tally(job: { settings: Partial<JobSettings>; rows: JobRow[] }): string;
 /** "14,27-30" for [14, 27, 28, 29, 30]. */

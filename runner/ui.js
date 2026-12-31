@@ -5,8 +5,9 @@
 // what `browser-agent` opens when it is given no goal (and `npm start`): type a
 // goal, press Start, and watch it work. What can be chosen for a goal is on the
 // form, what is set once is under Settings, with the settings the command reads
-// from .env, and the jobs (./job.js) and runs in the runs folder are listed with how
-// they stand or ended. A job is the same folder here and for the command.
+// from .env, and what the runs folder holds is listed file by file (./listing.js). A
+// job (./job.js) is seen there as the table it fills in, and is the same folder here
+// and for the command.
 //
 // A web server on this computer only, for one person: it serves one page
 // (./ui.html), starts one run at a time, and passes the run's progress, its
@@ -25,10 +26,10 @@ const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
 const runner = require('./index');
-const { filesIn, isJob, replaceFile, unusedPath } = require('./files');
+const { isJob, replaceFile, unusedPath, withMore } = require('./files');
 const { DEFAULTS: ROW_LIMITS, openTable, rowNumbers, runDue, runJob, tally } = require('./job');
-const { createListing, isTable } = require('./listing');
-const { readList, withList, writeTable } = require('./table');
+const { createListing, NOTED } = require('./listing');
+const { columnName, linesIn, readList, readTable, withList, writeTable } = require('./table');
 const { toEvent } = require('./log');
 const { OPTIONS, KEPT, STAYS, USUAL, FORM, forRun, formOf } = require('./options');
 const { qrCode } = require('./qr');
@@ -65,15 +66,12 @@ function chromeTint() {
   } catch { return null; /* a settings file with a mistake in it: the run says so when it starts */ }
 }
 
-// The Mac's own window to choose a file, or `several`, since a browser does not tell a
-// page where a file is. Resolves to their paths: none when nothing was chosen.
-const chooseFiles = (prompt, several) => new Promise((resolve, reject) => {
-  const window = `choose file with prompt "${prompt}" of type {"csv", "tsv", "txt"}`;
-  const script = ['tell current application to activate', ...(several
-    ? [`set chosen to ${window} with multiple selections allowed`, 'set said to ""', 'repeat with f in chosen', 'set said to said & (POSIX path of f) & linefeed', 'end repeat', 'return said']
-    : [`POSIX path of (${window})`])];
+// The Mac's own window to choose a table, since a browser does not tell a page where a file
+// is. Resolves to its path, or to null when nothing was chosen.
+const chooseFile = () => new Promise((resolve, reject) => {
+  const script = ['tell current application to activate', 'POSIX path of (choose file with prompt "Choose a table: a CSV file" of type {"csv", "tsv"})'];
   execFile('/usr/bin/osascript', script.flatMap(line => ['-e', line]), (err, said) => {
-    if (!err || err.message.includes('-128')) resolve(err ? [] : said.split('\n').filter(Boolean));   // -128 is Cancel
+    if (!err || err.message.includes('-128')) resolve(err ? null : said.trimEnd());   // -128 is Cancel
     else reject(new Error('the window to choose a file did not open'));
   });
 });
@@ -113,8 +111,8 @@ function serveViewPage({ port, watch, stop }) {
 //              (default: jobs.json in the working folder)
 //   preset     options the page starts from this time, over the ones it kept (the
 //              command's flags)
-//   choose     (prompt, several) lets the person choose a file, or several, and gives
-//              their paths (default: the Mac's own window for that)
+//   choose     lets the person choose a table, and gives its path, or null (default: the
+//              Mac's own window for that)
 //   reveal     shows a folder to the person, or with `select` a file in its
 //              folder (default: in the Finder)
 //   viewPage   serves the page for watching from a phone (default: ./view.js)
@@ -131,7 +129,7 @@ function createStartServer({
   prefsFile = path.join(os.homedir(), '.browser-agent', 'page.json'),
   jobsFile = path.resolve('jobs.json'),
   preset: given = {},
-  choose = chooseFiles,
+  choose = chooseFile,
   reveal = (target, select = false) => execFile('open', select ? ['-R', target] : [target]),
   viewPage = serveViewPage,
   notify,
@@ -186,14 +184,20 @@ function createStartServer({
     const dir = folder && path.join(runsDir, folder);
     const there = Boolean(dir) && isJob(dir);
     if (!goal && !there) throw new Error('type what the browser should do');
-    const options = forRun({ ...usual(), ...body });
+    const options = forRun({ ...usual(), ...body, each: at(body.each) });
     if (!goal) return goOn(folder, options);
     prefs.save(body, 'form');
-    const place = dir || runner.newRunDir(goal, runsDir);
+    // A table that gets more columns is named by them. Anything else goes by its goal.
+    const place = dir || (options.each && options.fill?.length ? unusedPath(path.join(runsDir, withMore(tableName(options.each), options.fill))) : runner.newRunDir(goal, runsDir));
     if (there || options.each || options.every) return goOn(path.basename(place), { ...NOTHING, ...options, goal });
     return carryOut((given) => follow(goal, { ...options, ...given, dir: place }), (result) => { state.result = shown(result); });
   }
   const shown = (result) => ({ ...result, folder: path.relative(runsDir, result.dir) });
+  // Where a table is that the page names by its id. (Anything else is a path, or a job's name.)
+  const at = (each) => listing.place(each) || each;
+  // What a table is called: a job's by the job, and without the (1) that tells it from another.
+  const plain = (name) => name.replace(/ \(\d+\)$/, '');
+  const tableName = (each) => { const { file, each: from } = openTable(each, runsDir); return plain(path.basename(from, from === file ? path.extname(file) : '')); };
 
   // Carry out `work`: one run, or a job with as many as there are in it. It calls
   // follow() for each, and gets to the first of them in one go: with none on its way by
@@ -292,9 +296,9 @@ function createStartServer({
       const now = rows.filter(({ row }) => ran.includes(row));
       const done = now.filter(({ status }) => status === 'done').length;
       state.result = !settings.each ? shown(latest) : {
-        job: name, folder: name, dir, files: filesIn(dir).filter(file => isTable(file) || file === 'notes.md'), took: Date.now() - began,
-        status: ended ? 'stopped' : 'done', success: done === now.length, ran: { rows: now.length, done }, tripwire: latest.tripwire,
-        summary: [ended, ...said].filter(Boolean).join('\n\n'), turns: null, tokens: null, cost,
+        job: name, folder: name, dir, took: Date.now() - began,
+        status: ended ? 'stopped' : 'done', success: done === now.length, ran: { rows: now.length, done, which: ran }, tripwire: latest.tripwire,
+        summary: [ended, ...said].filter(Boolean).join('\n\n'), cost,
       };
       return null;
     });
@@ -313,7 +317,22 @@ function createStartServer({
   // Change a job, or set one up, and run nothing (limit).
   const change = (name, options) => runJob(name, { ...options, limit: 0, runsDir, log: (line) => console.error(line) });
   // What the form says is what the job is from now on.
-  const setUp = async ({ goal, ...form }, name) => change(name, { ...NOTHING, ...forRun({ ...usual(), ...form }), goal: String(goal ?? '').trim() });
+  const setUp = async ({ goal, ...form }, name) => change(name, { ...NOTHING, ...forRun({ ...usual(), ...form, each: at(form.each) }), goal: String(goal ?? '').trim() });
+
+  // A table that the page makes goes in the runs folder, as a file that was not there: what it
+  // was made of stays as it is. `about` is what nothing in the table itself says of it.
+  const note = (about) => fs.appendFileSync(path.join(runsDir, NOTED), `${JSON.stringify(about)}\n`, { mode: 0o600 });
+  function make(name, table, about) {
+    fs.mkdirSync(runsDir, { recursive: true });
+    const file = unusedPath(path.join(runsDir, name), '.csv');
+    note({ file: path.basename(file), from: listing.idOf(table.file), ...about });
+    writeTable(file, table);
+    return { id: path.basename(file) };
+  }
+  // Who has one of these lines already, in a table that was made here.
+  const givenOut = (lines) => Object.entries(listing.noted()).flatMap(([file, { column }]) => {
+    try { return column ? linesIn(readTable(path.join(runsDir, file)), column, new Set(lines)) : []; } catch { return []; /* it is gone */ }
+  });
 
   // The jobs an earlier version kept in one file, each made into the folder that a job
   // is now. The file stays, under another name.
@@ -372,7 +391,7 @@ function createStartServer({
   const routes = {
     'GET /state': (body, url) => {
       const from = Math.max(0, Number(url.searchParams.get('from')) || 0);
-      const { jobs, runs, tables } = listing.list();
+      const { jobs, runs, files } = listing.list();
       return {
         id: state.id, running: state.running, stopping: state.stopping, question: state.question, result: state.result,
         goal: state.goal, options: state.options, folder: state.folder, finishLine: state.finishLine,
@@ -388,7 +407,7 @@ function createStartServer({
         settings: shownSettings(env),
         where: { folder: process.cwd(), runsDir, envFile, home: os.homedir(), tint, example: EXAMPLE },
         view: shownView(), viewError,
-        jobs: jobs.map(job => ({ ...job, next: clocks.get(job.name)?.last.next ?? null })), runs, tables,
+        jobs: jobs.map(job => ({ ...job, next: clocks.get(job.name)?.last.next ?? null })), runs, files,
       };
     },
     'POST /run': async (body) => await start(body) || {},
@@ -418,8 +437,16 @@ function createStartServer({
       if (!state.running || !browser) throw new Error('no browser is open for a run');
       return { raised: await browser.toFront() === true };
     },
-    // Show a run's folder in the Finder, a file in it, or the runs folder itself.
+    // Show a run's folder in the Finder, a file in it or on the list, or the runs folder itself.
     'POST /open': (body) => {
+      if (body.id != null) {
+        const file = listing.place(body.id);
+        if (!file) throw new Error('that file is no longer there');
+        // (The table of a job goes by its folder's name, which is what a person looks for.)
+        const dir = path.dirname(file);
+        reveal(isJob(dir) && path.basename(file) === 'table.csv' ? dir : file, true);
+        return {};
+      }
       if (body.runs === true) {
         fs.mkdirSync(runsDir, { recursive: true });
         reveal(runsDir);
@@ -437,23 +464,54 @@ function createStartServer({
     // What a table that is named in the form has, for the goal to be written with, and in
     // how many rows a column is empty.
     'GET /table': (body, url) => {
-      const { columns, rows } = openTable(url.searchParams.get('each'), runsDir);
+      const { columns, rows: all } = openTable(at(url.searchParams.get('each')), runsDir);
+      const rows = all.filter(row => row.ready);
       const empty = columns.map(column => [column, rows.filter(row => !row.values[column]?.trim()).length]);
-      return { columns, rows: rows.length, empty: Object.fromEntries(empty.filter(([, n]) => n)) };
+      return { columns, rows: rows.length, of: all.length, empty: Object.fromEntries(empty.filter(([, n]) => n)) };
     },
-    'POST /choose': async () => ({ file: (await choose('Choose a table'))[0] ?? null }),
-    // The same table with a column from a list that the person chooses: a line of its own for
-    // each row. It is a new file in the runs folder, and theirs stays as it is.
-    'POST /table/column': async ({ each }) => {
-      const table = openTable(each, runsDir);
-      const files = await choose('Choose the list. Each row gets a line of its own from it. (Hold Command to choose several files.)', true);
-      if (!files.length) return {};
-      const { name, ...more } = withList({ ...table, rows: table.rows.filter(row => row.ready) }, readList(files));
-      const file = unusedPath(path.join(runsDir, `${path.basename(table.each, path.extname(table.file))}, with ${name.replace(/[/:]/g, '-')}`), '.csv');
+    // What is in a file, for its page: of a table `most` rows, and those that were run last.
+    'GET /file': (body, url) => {
+      const id = url.searchParams.get('id');
+      const { job, ran } = state.result || {};
+      return listing.inside(id, Number(url.searchParams.get('most')) || undefined, job && id === `${job}/table.csv` ? ran.which : []);
+    },
+    // A table somewhere else on this Mac: from now on it is on the list, where it stays.
+    'POST /choose': async () => {
+      const file = await choose();
+      if (!file) return {};
+      const id = listing.idOf(file);
       fs.mkdirSync(runsDir, { recursive: true });
-      writeTable(file, more);
-      const given = more.rows.map(row => row.values[name]);
-      return { each: path.basename(file), column: name, first: given[0], without: given.filter(line => !line).length };
+      if (!listing.place(id)) note({ file: id });
+      return { id };
+    },
+    // A file that was dropped on the page, which is told what is in it and not where it is.
+    'POST /files': ({ name, text }) => {
+      const { name: called, ext } = path.parse(safeName(name));
+      if (!/^\.(csv|tsv|md|txt)$/i.test(ext)) throw new Error(`${name} is not a table: that is a CSV file, whose first line names the columns`);
+      fs.mkdirSync(runsDir, { recursive: true });
+      const file = unusedPath(path.join(runsDir, called), ext);
+      note({ file: path.basename(file) });   // (what was known of one of that name was of another)
+      replaceFile(file, String(text));
+      return { id: path.basename(file) };
+    },
+    // The same table with a column from a list: a line of its own for each row. With `look`
+    // nothing is made yet, and it only says how far the list goes.
+    'POST /table/column': ({ each, lists, column, look }) => {
+      const table = openTable(at(each), runsDir);
+      const list = readList(lists);
+      list.name = columnName(column) || list.name;
+      const given = givenOut(list.lines);
+      const { name, got, short, twice, ...more } = withList({ ...table, rows: table.rows.filter(row => row.ready) }, list, given);
+      const said = { column: name, there: table.columns.includes(name), lines: list.lines.length, given: new Set(given.map(([, line]) => line)).size, first: got[0] ?? '', rows: got.length + short + twice, short, twice };
+      if (look || !got.length) return said;
+      const called = tableName(at(each));
+      return { ...said, ...make(said.there ? called : withMore(called, [name]), { ...more, file: table.file }, { column: name, lists: lists.map(({ name }) => name).filter(Boolean) }) };
+    },
+    // The same table without the lines that do not add up.
+    'POST /table/mend': ({ each }) => {
+      const file = at(each);
+      const table = readTable(file, { leaveOut: true });
+      return make(plain(path.parse(file).name), { ...table, file }, { out: table.wrong.length });
     },
     'GET /earlier': (body, url) => listing.earlier(url.searchParams.get('name')),
     // What the model of the run on the page was given: the goal, the opening message, the standing instructions.
@@ -497,7 +555,8 @@ function createStartServer({
       const route = routes[`${req.method} ${url.pathname}`];
       if (!route) return send(404, 'text/plain', 'not found');
       let raw = '';
-      req.on('data', chunk => { raw += chunk; if (raw.length > 1e6) req.destroy(); });
+      req.setEncoding('utf8');   // (or a letter of two bytes is cut in two between two chunks)
+      req.on('data', chunk => { raw += chunk; if (raw.length > 2e7) req.destroy(); });
       req.on('end', () => {
         new Promise(resolve => resolve(route(raw ? JSON.parse(raw) : {}, url))).then(
           (result) => send(200, 'application/json', JSON.stringify(result)),

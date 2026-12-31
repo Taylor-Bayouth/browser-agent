@@ -230,7 +230,8 @@ runs in the terminal.
 
 `browser-agent` with no goal (or `npm start`) opens a page in Safari: a box for
 the goal and a Start button. Most goals need no more than that. Two things can be
-added to one, and four examples under the empty box show what comes of it:
+added to one, and as long as you have no files yet, four examples under the empty box
+show what comes of it:
 
 | Example | What it is for | On the command line |
 |---|---|---|
@@ -243,17 +244,19 @@ added to one, and four examples under the empty box show what comes of it:
   signed-in windows, asks you before it sends or buys, and stops after 2 hours."
   Click the words you want to be different. The windows stay as you last used them.
   Everything else is for that goal alone, going ahead without asking above all.
-- **A table** is a file you choose, or one that an earlier run or job saved. The
-  page shows its columns: a click puts one in the goal, and "a column to fill in"
-  adds one. A table that has not been tried begins with **Try 3 rows**, so that you
-  see what comes of them, and what the page said, before **Run the other 237**.
+- **A table** is one of your files, or another one on this Mac. The page shows its
+  columns: a click puts one in the goal, and "a column to fill in" adds one. A table
+  that has not been tried begins with **Try 3 rows**, so that you can read what comes
+  of them before **Run the other 237**. Not right yet? Change the goal, and try the
+  same three again. (Where something was sent or changed on a site it is the next
+  three: nothing is done twice.)
 - **Repeat** asks one thing: what it is to tell you of when it changes. Left
   empty, it tells you every time.
 - **What is set once is under Settings**: the model and whether it can read images,
   what the agent does when you use the mouse, the icon in the menu bar. The
   options that few need are on the command line alone. When a job has one, the page
   names it under the sentence, and a click takes it out.
-- **The ⋯ menu** saves a goal as a job, or copies it as a command for the
+- **The ⋯ menu** saves a goal for later, or copies it as a command for the
   terminal. Options given when the page is opened (`browser-agent --private`) are
   what it starts from.
 - **While a run goes** the page shows each step as the model takes it, in
@@ -268,26 +271,26 @@ added to one, and four examples under the empty box show what comes of it:
   and exactly what the model was told at the start, are a tab away.
 - **When it ends**, or the model has a question, the page comes back to the
   front: how it ended, the summary, what the page said that shows it, the files that
-  were saved (a click shows one in the Finder), and buttons to open the folder,
-  continue in it, run it again with the same options, or go through the rows of a
-  table it saved.
-- **Jobs.** A goal with a table or a clock is a job, and **Save as a job** makes
-  one of any goal, to run again with one click. Its card says how it stands: how
-  many rows are done and left, what has changed, when it looks again, and which
-  rows need you, each with what its run did and two buttons: it was done, or run
-  it again. Edit puts the job in the form, to change it. A job is a folder in the
-  runs folder, the same one for the page and the command, so either can go on
-  with what the other began. To be rid of it, delete the folder. It never keeps
-  auto-approve. (Jobs saved by an earlier version, in `jobs.json`, are made into
-  folders the first time the page starts.)
-- **Earlier runs** are listed with how each ended, read from the runs folder.
-  Click one for its summary, files and log, or Continue to carry on in its
-  folder.
+  were saved, and buttons to look at them, continue in the same folder, or run it
+  again with the same options. When it was for the rows of a table, the page goes to
+  that table, with the rows just done on top.
+- **Your files** are all in one list, whichever run saved them: how many rows or
+  lines each has, when it was last updated, and where it came from. Click one to look
+  inside. On the page of a table you say what is to be done with every row, or give
+  each row a line of its own from a list. What comes of it is a new table, named by
+  what was added (`Products with price and text`), and the one it was made from stays
+  as it is. While rows are left it says how many are done, what has changed, when it
+  looks again, and which rows need you, each with what its run did and two buttons: it
+  was done, or run it again. A table with lines that do not add up says which, and
+  makes one of the others. A CSV file that you drop on the page is copied to your
+  files. To be rid of a file, show it in the Finder and throw it away.
+- **Earlier runs** are one line at the end, to open: how each ended, with its
+  summary, files and log, and Continue to carry on in its folder.
 - **Settings** has what `.env` holds, so nothing has to be edited by hand: the
   model and where it runs (OpenAI, OpenRouter, Ollama or LM Studio on this Mac,
   or any other server's address), the API key, a button that checks the
   connection and lists the server's models, the fine tuning, how it works beside you
-  (kept in `~/.browser-agent/page.json`, not in `.env`), the runs folder,
+  (kept in `~/.browser-agent/page.json`, not in `.env`), where your files are,
   the page for a phone (with a QR code to scan), and where Chrome is if it is
   somewhere unusual. Saving writes those lines of `.env` in the folder
   the page was started in and leaves every other line as it was; the next run
@@ -337,23 +340,26 @@ leave some out, take them out of a copy of its `table.csv` and give that.
 
 Text with commas in it needs quotes around it in a CSV file. Where that was
 forgotten the file is read all the same, as long as it is clear what belongs
-together ("puzzles, maps": a comma with a space after it, in a file that has none
+together ("mugs, plates": a comma with a space after it, in a file that has none
 after the others). If it is not, the table is refused, and it says which line went
 wrong. A run cannot save such a row in the first place.
 
-To give every row something of its own, such as a promo code, choose **+ a column
-from a file** on the start page and pick the list, or several: one line goes to
-each row. A code goes to one row only, and someone who is in the table twice, by
-the e-mail address, gets one. Rows that are left without are skipped when the goal
-names that column.
+To give every row something of its own, such as a code or a link, choose **Add a column
+from a list** on the table's page on the start page. Drop the files with the list
+there, or paste it: one line goes to each row, and it says how far they go before
+anything is made. A code goes to one row only, and someone who is in the table twice,
+by the e-mail address, gets one. That holds from one table to the next: use the list
+again, and who has a code keeps it, and the others get those that are left. Rows that
+are left without are skipped when the goal names that column.
 
 A job is a folder in the runs folder. `table.csv` in it is your table with what
 the runs filled in and, for each row, how it stands, a summary and the folder of
 its run. Try it on a few rows first with `--limit 3`. Then the same name carries
 on (`browser-agent --job prices`, or Run on the start page): the goal and the
 options are remembered, new rows at the end of your table are picked up, and rows
-that are done are left alone. The other rules follow from one, that nothing is
-done twice:
+that are done are left alone. That goes for a goal you have changed as well: the rows
+after that have the new one, and `--retry 2-4` runs those before it again. The other
+rules follow from one, that nothing is done twice:
 
 - **A row that began to change something and did not end well is not tried
   again**, also when the program was cut off in the middle. It says `check`.
