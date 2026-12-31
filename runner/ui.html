@@ -204,6 +204,7 @@
   /* Home: the files, and earlier runs */
   .section { margin-top: 56px; }
   .section-head { display: flex; align-items: center; gap: 10px; margin: 0 2px 12px; min-height: 30px; }
+  .section-head .input { width: 200px; height: 32px; font-size: 13.5px; }
   summary.section-head { cursor: pointer; width: fit-content; border-radius: 6px; list-style: none; }
   summary.section-head::-webkit-details-marker { display: none; }
   summary.section-head::after { content: 'Show'; color: var(--accent-ink); font-size: 13px; font-weight: 550; }
@@ -456,6 +457,8 @@
     .tab { padding-left: 9px; padding-right: 9px; }
     .file-row { grid-template-columns: 30px 1fr 1fr; }
     .file-head { display: none; }
+    #filesSection .section-head { flex-wrap: wrap; }
+    .section-head .input { order: 1; width: 100%; }
     .file-row .what { grid-column: 2 / 4; }
     .file-row .much:nth-child(3) { grid-column: 2; }
     .head-card { padding: 18px 18px 20px; }
@@ -559,7 +562,7 @@
   </div>
 
   <section class="section" id="filesSection" hidden>
-    <div class="section-head"><h2>Your files</h2><span class="count" id="filesCount"></span><span class="grow"></span><button type="button" class="btn ghost sm" id="openRuns"><svg class="i"><use href="#i-folder"/></svg>Show in the Finder</button></div>
+    <div class="section-head"><h2>Your files</h2><span class="count" id="filesCount"></span><span class="grow"></span><input class="input" id="filesFind" aria-label="Search your files" placeholder="Search" spellcheck="false" autocomplete="off" autocapitalize="off" hidden><button type="button" class="btn ghost sm" id="openRuns"><svg class="i"><use href="#i-folder"/></svg>Show in the Finder</button></div>
     <div class="run-list card"><div class="run-row file-row file-head"><span></span><span>Name, and where it is from</span><span>What is in it</span><span>Last update</span></div><ol class="run-list" id="files"></ol></div>
     <div class="more-row"><button type="button" class="btn ghost sm" id="moreFiles" hidden></button></div>
   </section>
@@ -1365,7 +1368,7 @@
     $('startText').textContent = main.text;
     $('other').hidden = !other;
     $('other').textContent = other?.text ?? '';
-    $('examples').hidden = Boolean(S.files.length || $('goal').value.trim() || f.each || f.every);
+    $('examples').hidden = Boolean($('goal').value.trim() || f.each || f.every);
     // A folder that is there already is a job's, which this changes, or an earlier run's, which this carries on with.
     // On the page of a table it says what is done there, and has the way out.
     const job = theJob(f);
@@ -1584,6 +1587,7 @@
 
   let allFiles = false;
   const FILES_FIRST = 8;
+  const titleOf = (file) => (file.count ? `${file.first} and ${file.count - 1} more` : nameOf(file.id));
   function drawFiles() {
     // (What is not finished, waits for a person or is on the clock stays in sight, however old it is.)
     const waits = (file) => { const job = isFilled(file) && jobOf(file); return job && (job.due > 0 || job.left > 0 || job.toCheck > 0 || job.others || job.next); };
@@ -1591,22 +1595,33 @@
     $('filesSection').hidden = !S.files.length;
     $('hero').classList.toggle('small', S.files.length > 0);   // who has files knows what this is
     $('filesCount').textContent = S.files.length;
-    $('moreFiles').hidden = S.files.length === first.length;
+    // The search goes through all of them, by what their lines say: each word that was typed is in it.
+    const said = $('filesFind').value.trim();
+    const words = said.toLowerCase().split(/\s+/);
+    const isFound = (file) => { const line = [titleOf(file), originOf(file), ...amountOf(file)].join(' ').toLowerCase(); return words.every(word => line.includes(word)); };
+    const isAll = S.files.length === first.length;
+    $('filesFind').hidden = isAll && !said;
+    $('moreFiles').hidden = isAll || said !== '';
     $('moreFiles').textContent = allFiles ? 'Show fewer' : `Show all ${S.files.length}`;
-    const files = allFiles ? S.files : first;
-    const drawn = redraw($('files'), [files.map(file => [file, originOf(file), amountOf(file)]), S.jobs, S.running, S.folder, form.folder?.value, new Date().toDateString()], () => files.map((file) => {
+    const files = said ? S.files.filter(isFound) : allFiles ? S.files : first;
+    const drawn = redraw($('files'), [files.map(file => [file, originOf(file), amountOf(file)]), said, S.jobs, S.running, S.folder, form.folder?.value, new Date().toDateString()], () => (said && !files.length ? [h('li', { class: 'empty', text: `None of your files has ${quoted(said)} in its name, its columns or where it is from.` })] : files.map((file) => {
       const job = isFilled(file) && jobOf(file);
       const [much, more] = amountOf(file).filter(Boolean);
       const live = isLive(file);
       return h('li', { class: 'run-row file-row' },
         live ? liveFace() : icon(job?.form?.every ? 'clock' : file.columns ? 'table' : file.count ? 'folder' : 'file'),
-        h('a', { class: 'what', href: file.count ? addressOf(file.run) : addressOfFile(file.id) }, h('span', { class: 'g', text: file.count ? `${file.first} and ${file.count - 1} more` : nameOf(file.id) }), h('span', { class: 'm', text: sentence(originOf(file)), title: originOf(file) })),
+        h('a', { class: 'what', href: file.count ? addressOf(file.run) : addressOfFile(file.id) }, h('span', { class: 'g', text: titleOf(file) }), h('span', { class: 'm', text: sentence(originOf(file)), title: originOf(file) })),
         h('span', { class: 'much' }, h('span', { text: much }), h('small', { class: file.error || job?.error || (live ? S.question : job?.toCheck) ? 'look' : null, text: more ?? '', title: more })),
         h('span', { class: 'much' }, h('span', { text: when(file.at) }), job && !live && (job.next ? stopWatching(job, 'link') : (job.due > 0 || job.form.every) && jobButtons(job, 'link').flat()[0])));
-    }));
+    })));
     if (drawn) drawForm();   // the folder it names may be a job's by now
   }
   $('moreFiles').addEventListener('click', () => { allFiles = !allFiles; drawFiles(); });
+  $('filesFind').addEventListener('input', drawFiles);
+  $('filesFind').addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.target.value = ''; drawFiles(); }
+    if (e.key === 'Enter') $('files').querySelector('a')?.click();   // the first that was found
+  });
 
   // ——— One file ————————————————————————————————————————————————————
   // What is in it is asked for when it comes on show, and again when it has changed, or when
