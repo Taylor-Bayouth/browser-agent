@@ -14,6 +14,7 @@ const { JOB_FILE, LOG_NAME, filesIn, isJob, partOf } = require('./files');
 const { openTable, readJob, rowRanges, tally } = require('./job');
 const { readRun } = require('./log');
 const { KEPT, formOf } = require('./options');
+const { squash } = require('./words');
 const { safeName } = require('../lib/output');
 
 const RUNS_LISTED = 200;          // earlier runs, newest first
@@ -27,7 +28,8 @@ const ROWS_GIVEN = 500;           // rows of a table to look at,
 const CELL_GIVEN = 4000;          // characters of one of its cells,
 const TEXT_GIVEN = 100000;        // and bytes of a text
 // In the runs folder, a line for each file of which the page knows something that nothing else
-// says: the table that one it made came from, or that the person chose one somewhere else.
+// says: the table that one it made came from, and who was given which line of a list, or that
+// the person chose one somewhere else.
 const NOTED = '.files.jsonl';
 
 const namesIn = (dir) => { try { return filesIn(dir); } catch { return []; } };   // it may be gone by now
@@ -35,7 +37,8 @@ const statOf = (file) => { try { return fs.statSync(file); } catch { return null
 const isTable = (file) => /\.(csv|tsv)$/i.test(file);
 const isText = (file) => /\.(md|txt)$/i.test(file);
 // (To read a folder such as Desktop, the Terminal needs to be allowed to.)
-const whyNot = (err) => (['EPERM', 'EACCES'].includes(err.code) ? 'this Mac does not let the Terminal read it there. Choose it again with "Use a table", or put a copy in another folder' : err.message);
+const NOT_ALLOWED = ['EPERM', 'EACCES'];
+const whyNot = (err) => (NOT_ALLOWED.includes(err.code) ? 'this Mac does not let the Terminal read it there. Choose it again with "Use a table", or put a copy in another folder' : err.message);
 
 function createListing(runsDir) {
   // What was read of a folder counts until one of the files it was read from has changed:
@@ -49,28 +52,41 @@ function createListing(runsDir) {
     return known.get(name).entry;
   }
 
-  // A job as its card shows it: how it stands, what waits for a person, what has
-  // changed, and (form) what to fill in to change it.
+  // How the rows of a job went, by its own table: that is there when the one it goes through is gone.
+  function wentIn(dir) {
+    try { return openTable(path.join(dir, 'table.csv'), runsDir).rows.map(({ went }) => went).filter(Boolean); } catch { return []; }
+  }
+
+  // A job as the page of its table shows it: how it stands, what waits for a person, what has
+  // changed, and (form) what to fill in to change it. One that is through does not need the table
+  // it came from any more: `gone` says that it cannot be run again.
   function jobEntry(name) {
     const dir = path.join(runsDir, name);
     const own = [path.join(dir, JOB_FILE), path.join(dir, 'rows.jsonl')];
-    return entryOf(name, own, () => {
+    return entryOf(`${name}/${JOB_FILE}`, own, () => {
       const job = readJob(dir);
-      const { settings, rows, proof, due, changes, error } = job;
+      const { settings, rows, proof, due, changes, others, moved } = job;
       const { each = '' } = settings;
+      const went = each && !statOf(each) ? wentIn(dir) : [];
+      const gone = !settings.every && went.length > 0 && went.every(({ status }) => ['done', 'skipped'].includes(status));
+      const error = gone ? null : job.error;
       const inside = path.relative(runsDir, each);
       const numbers = (which) => rows.filter(which).map(({ row }) => row);
       const shown = (some) => some.slice(0, ROWS_SHOWN).map(({ filled, ...row }) => ({ ...row, folder: row.folder && path.join(name, row.folder) }));
       const check = rows.filter(({ status }) => status === 'check');
       const ran = numbers(({ status }) => ['done', 'not done', 'check'].includes(status));
-      const before = numbers(row => row.before && row.status === 'done');
+      const before = numbers(row => row.before);
+      const skipped = Object.groupBy(rows.filter(({ status }) => status === 'skipped'), ({ summary }) => summary.replace(/ row \d+$/, ' another row'));
       return {
         files: [...own, dir, ...(each ? [isJob(each) ? path.join(each, 'table.csv') : each] : [])],
         entry: {
-          name, goal: settings.goal || '', error, due, stands: error ? '' : tally(job),
-          // The rows that have had a run, the first of them, and those that were done with the goal as it
-          // was before. Unless one of them sent or changed something, they can all be done again.
-          tried: ran.length, ran: rowRanges(ran), first: rowRanges(ran.slice(0, ROWS_TRIED)), before: before.length, earlier: rowRanges(before), harmless: !error && !rows.some(({ acted }) => acted),
+          name, goal: settings.goal || '', error, others, moved, gone, due, stands: went.length ? tally({ settings, rows: went }) : error ? '' : tally(job),
+          // The rows that have had a run, whether any was done, the first of them, and those that were done
+          // with the goal, or with texts, that have changed since. Unless one of them sent or changed
+          // something, they can all be done again.
+          tried: ran.length, worked: rows.some(({ status }) => status === 'done'), ran: rowRanges(ran), first: rowRanges(ran.slice(0, ROWS_TRIED)),
+          before: before.length, earlier: rowRanges(before), harmless: rows.length > 0 && !rows.some(({ acted }) => acted),
+          skipped: Object.entries(skipped).map(([why, some]) => ({ why, n: some.length, rows: rowRanges(some.map(({ row }) => row)) })),
           proof: proof && { ...proof, others: proof.others.length, some: shown(proof.others) },
           // Without a table there is one run at a time, which is the thing to look at.
           filled: each ? {} : rows[0]?.filled || {}, last: !each && rows[0]?.folder ? path.join(name, rows[0].folder) : null,
@@ -102,7 +118,11 @@ function createListing(runsDir) {
       if (!isText(file)) return { entry: facts };
       const text = fs.readFileSync(file, 'utf8');
       return { entry: { ...facts, lines: text.split('\n').filter(line => line.trim()).length, words: text.match(/\S+/g)?.length ?? 0 } };
-    } catch (err) { return { entry: { ...facts, error: whyNot(err), ...(err.wrong && { wrong: err.wrong.length, good: err.good }) } }; }
+    } catch (err) {
+      // (That it may not be read can change, and nothing about the file tells: it is tried again the next time.)
+      const kept = NOT_ALLOWED.includes(err.code) ? { stamp: null } : {};
+      return { ...kept, entry: { ...facts, error: whyNot(err), ...(err.wrong && { wrong: err.wrong.length, good: err.good }) } };
+    }
   });
 
   // The files of a run: its tables and texts, each by itself, and the pictures and downloads
@@ -117,15 +137,17 @@ function createListing(runsDir) {
     ];
   }
 
-  // What is noted of files: their ids, and what is known of each.
+  // What is noted: { files, given }, the first by the id of each file, and the second a list of
+  // [who, line], for all the lines of lists that were ever given out.
   const noted = () => entryOf(NOTED, [path.join(runsDir, NOTED)], () => {
     let text = '';
     try { text = fs.readFileSync(path.join(runsDir, NOTED), 'utf8'); } catch { /* nothing yet */ }
-    return { entry: Object.fromEntries(text.split('\n').flatMap((line) => { try { const { file, ...about } = JSON.parse(line); return [[file, about]]; } catch { return []; } })) };
+    const notes = text.split('\n').flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; /* empty, or cut off */ } });
+    return { entry: { files: Object.fromEntries(notes.map(({ file, given, ...about }) => [file, about])), given: notes.flatMap(({ given = [] }) => given) } };
   });
 
   function list() {
-    const known = noted();
+    const known = noted().files;
     let there = [];
     try { there = fs.readdirSync(runsDir, { withFileTypes: true }).filter(e => !e.name.startsWith('.')); } catch { /* none yet */ }
     const all = there.filter(e => e.isDirectory()).map(({ name }) => ({ name, log: statOf(path.join(runsDir, name, LOG_NAME)) }));
@@ -136,8 +158,10 @@ function createListing(runsDir) {
       ...there.filter(e => e.isFile()).map(({ name }) => ({ id: name, ...known[name] })),
       ...jobs.flatMap(({ name, saved }) => [...new Set(['table.csv', ...saved])].map(file => ({ id: `${name}/${file}`, job: name }))),
       ...runs.flatMap(filesOf),
-      ...[...new Set([...Object.keys(known), ...jobs.map(({ form }) => form.each)].filter(path.isAbsolute))].map(id => ({ id })),
     ];
+    // And those that a person chose, or that a job goes through, wherever they are.
+    const listed = new Set(files.map(({ id }) => id));
+    for (const id of new Set([...Object.keys(known), ...jobs.map(({ form }) => form.each)])) if (id.includes('/') && !listed.has(id)) files.push({ id, ...(!path.isAbsolute(id) && { run: path.dirname(id) }) });
     const facts = (file) => ({ ...factsOf(path.resolve(runsDir, file.id)), ...file });
     // (A job whose table is not there, since someone threw it away, is as old as its settings.)
     const own = (file) => (file.at || file.id !== `${file.job}/table.csv` ? file : { ...file, at: statOf(path.join(runsDir, file.job, JOB_FILE))?.mtimeMs });
@@ -158,17 +182,18 @@ function createListing(runsDir) {
     if (!file) throw new Error('that file is no longer there');
     const size = statOf(file)?.size ?? 0;
     const text = () => ({ text: partOf(file, 0, Math.min(size, TEXT_GIVEN)), cut: size > TEXT_GIVEN });
+    const cell = (value) => (value.length > CELL_GIVEN ? `${value.slice(0, CELL_GIVEN)}…` : value);
     if (isText(file)) return text();
     if (!size || size > READ_WHOLE || !isTable(file)) return {};
     try {
       const { columns, rows, news, mended } = openTable(file, runsDir);
-      const { column } = noted()[id] || {};
+      const { column } = noted().files[id] || {};
       return {
         columns, mended, empty: columns.map(column => rows.filter(({ values }) => !values[column].trim()).length), count: rows.length,
-        added: columns.filter(name => (column ? name === column : news.includes(name))),
-        rows: rows.filter(({ n }, i) => i < most || also.includes(n)).map(({ n, values, went }) => ({ n, cells: columns.map(column => values[column].slice(0, CELL_GIVEN)), ...(went && { went }) })),
+        added: columns.filter(name => (column ? name === column : news.some(text => squash(text) === squash(name)))),
+        rows: rows.filter(({ n }, i) => i < most || also.includes(n)).map(({ n, values, went }) => ({ n, cells: columns.map(column => cell(values[column])), ...(went && { went }) })),
       };
-    } catch (err) { return { error: whyNot(err), wrong: err.wrong?.slice(0, ROWS_SHOWN), ...(!['EPERM', 'EACCES'].includes(err.code) && text()) }; }
+    } catch (err) { return { error: whyNot(err), wrong: err.wrong?.slice(0, ROWS_GIVEN), ...(!NOT_ALLOWED.includes(err.code) && text()) }; }
   }
 
   // A folder named by the page, when it is there: one in the runs folder, or the run of a job inside the job's.

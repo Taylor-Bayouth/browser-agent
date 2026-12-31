@@ -109,7 +109,7 @@ function withMore(name, columns) {
   const most = 70;
   const [, first, had] = /^(.*?)(?: with (.+))?$/s.exec(name);
   const all = [had, ...columns].filter(Boolean).join(' and ');
-  return `${titleOf(first) || 'Table'} with ${titleOf(all.length > most ? columns.join(' and ') : all, most)}`;
+  return `${titleOf(first) || 'Table'} with ${titleOf(all.length > most ? columns.join(' and ') : all, most) || 'more'}`;
 }
 
 const lineCount = (text) => (text ? text.replace(/\n$/, '').split('\n').length : 0);
@@ -141,7 +141,7 @@ function fileTools(dir, onWrite) {
   const log = path.join(dir, LOG_NAME);
   const locate = (name) => {
     if (typeof name !== 'string' || !name || safeName(name, '') !== name) {
-      throw new Error(`"${name}" is not a plain file name. Files live directly in the working folder: use a name such as data.csv or report.md`);
+      throw new Error(`"${name}" is not a plain file name. Files live directly in the working folder: use a name such as kettles-under-100.csv`);
     }
     const file = path.join(dir, name);
     // The log by any spelling (sameFile), and by its own name before it exists.

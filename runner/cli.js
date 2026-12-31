@@ -300,5 +300,6 @@ const waitingLine = (out) => (out.isTTY ? (left) => out.write(`\r\x1b[K${left > 
 
 main().catch(err => {
   console.error(`failed: ${err?.message || err}`);
+  if (err?.others) console.error(`--done ${err.others} leaves it as done, and --retry ${err.others} runs it again.`);
   process.exit(1);
 });

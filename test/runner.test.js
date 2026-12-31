@@ -90,17 +90,19 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
       [call('write_file', { name: 'shops.csv', text: 'name,sells,mail\nAda,mugs, plates,ada@b.test\n' })],
       [call('write_file', { name: 'shops.csv', text: 'name,sells,mail\nAda,"mugs, plates",ada@b.test\n' })],
       [call('append_file', { name: 'shops.csv', text: 'Bob,"said ""hi"", twice",bob@b.test\nCy,maps, trains,cy@b.test' })],
-      [call('append_file', { name: 'shops.csv', text: 'Cy,maps,cy@b.test' })],
+      [call('append_file', { name: 'shops.csv', text: 'Cy,maps,cy@b.test\n\nDee' })],
       [call('append_file', { name: 'shops.csv', text: 'Di,"not closed,di@b.test' })],
-      [call('append_file', { name: 'new.csv', text: 'a;b\n1,5;2\n' }), call('write_file', { name: 'notes.md', text: 'name\na, b, c\n' })],
+      [call('append_file', { name: 'shops.csv', text: 'Eve,cups, bowls\n' })],
+      [call('append_file', { name: 'new.csv', text: 'a;b\n1,5; 2\n' }), call('write_file', { name: 'notes.md', text: 'name\na, b, c\n' })],
       [done()],
     ]);
     const said = answers(seen.at(-1));
-    assert.strictEqual(said[0], 'error: nothing was written: a row has 4 values, and the first line names 3: Ada,mugs,plates,ada@b.test\nPut quotes around every value that has a comma in it, such as "Oslo, Norway", and send it again');
-    assert.match(said[2], /^error: nothing was written: a row has 4 values, and the first line names 3: Cy,maps,trains/, 'what is added goes under the first line of the file');
+    assert.strictEqual(said[0], 'error: nothing was written: a row has 4 values, and the first line names 3: Ada,mugs, plates,ada@b.test\nPut quotes around every value that has a comma in it, such as "Oslo, Norway", and send it again');
+    assert.match(said[2], /^error: nothing was written: a row has 4 values, and the first line names 3: Cy,maps, trains/, 'what is added goes under the first line of the file');
     assert.match(said[4], /^error: nothing was written: line 2 has a quote that is not closed/);
+    assert.match(said[5], /^error: nothing was written: a row has a space after some of its commas and not after others, .*: Eve,cups, bowls\n/, 'three values, but one text cut in two and none for the last column');
     assert.deepStrictEqual(said.filter(answer => answer.startsWith('ok')).length, 4, 'other separators, and other files, are as they are');
-    assert.strictEqual(fs.readFileSync(path.join(dir, 'shops.csv'), 'utf8'), 'name,sells,mail\nAda,"mugs, plates",ada@b.test\nCy,maps,cy@b.test\n', 'none of a refused text is there');
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'shops.csv'), 'utf8'), 'name,sells,mail\nAda,"mugs, plates",ada@b.test\nCy,maps,cy@b.test\n\nDee\n', 'none of a refused text is there');
     assert.ok(!fs.existsSync(path.join(dir, '.versions')), 'and nothing was replaced by it');
   });
 

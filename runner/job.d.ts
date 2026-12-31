@@ -10,7 +10,7 @@ export interface JobRow {
   proof: string | null;
   /** Whether its run may have changed something on a site; so has one of which nothing is known. Such a row is not to be done again without a thought. */
   acted: boolean;
-  /** It was done with the goal, or the columns to fill in, as they were before. */
+  /** It was done with the goal, the columns to fill in, or texts, that have changed since. */
   before: boolean;
 }
 
@@ -98,7 +98,11 @@ export function watchJob(name: string, options?: JobOptions & { onPass?: (result
  * cannot start, `ended` says why, and `next` is when to try again.
  */
 export function runDue(name: string, options: JobOptions, last: JobResult): Promise<JobResult>;
-/** How a job stands, by its folder. It only reads. `due` is how many rows a call would run now; `error` says why it could not start, or is null. */
+/**
+ * How a job stands, by its folder. It only reads. `due` is how many rows a call would run now; `error` says why it could
+ * not start, or is null. When that is because rows are not what they were when they were run, `others` names those that
+ * a person can settle ('14,27-30', for `done` or `retry`), and `moved` says that they stand under other numbers now.
+ */
 export function readJob(dir: string): {
   settings: Partial<JobSettings>;
   rows: JobRow[];
@@ -107,6 +111,8 @@ export function readJob(dir: string): {
   /** All there ever were, oldest first. */
   changes: Array<{ label: string; column: string; was: string; now: string; when: string }>;
   error: string | null;
+  others: string | null;
+  moved: boolean;
 };
 /** What a table has: `each` is a CSV file, or the name of a job in runsDir. Throws when there is none. */
 export function openTable(each: string, runsDir: string): {

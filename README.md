@@ -245,11 +245,11 @@ show what comes of it:
   Click the words you want to be different. The windows stay as you last used them.
   Everything else is for that goal alone, going ahead without asking above all.
 - **A table** is one of your files, or another one on this Mac. The page shows its
-  columns: a click puts one in the goal, and "a column to fill in" adds one. A table
-  that has not been tried begins with **Try 3 rows**, so that you can read what comes
-  of them before **Run the other 237**. Not right yet? Change the goal, and try the
-  same three again. (Where something was sent or changed on a site it is the next
-  three: nothing is done twice.)
+  columns: a click puts one in the goal. What it is to find or write goes in a column
+  that you name, such as `text`: left empty, nothing of it is in the table. It begins
+  with **Try 3 rows**, so that you can read what comes of them before **Run the other
+  237**. Not right yet? Change the goal, and try the same three again. (Where something
+  was sent or changed on a site it is the next three: nothing is done twice.)
 - **Repeat** asks one thing: what it is to tell you of when it changes. Left
   empty, it tells you every time.
 - **What is set once is under Settings**: the model and whether it can read images,
@@ -273,17 +273,18 @@ show what comes of it:
   front: how it ended, the summary, what the page said that shows it, the files that
   were saved, and buttons to look at them, continue in the same folder, or run it
   again with the same options. When it was for the rows of a table, the page goes to
-  that table, with the rows just done on top.
-- **Your files** are all in one list, whichever run saved them: how many rows or
-  lines each has, when it was last updated, and where it came from. Click one to look
-  inside. On the page of a table you say what is to be done with every row, or give
-  each row a line of its own from a list. What comes of it is a new table, named by
-  what was added (`Products with price and text`), and the one it was made from stays
-  as it is. While rows are left it says how many are done, what has changed, when it
-  looks again, and which rows need you, each with what its run did and two buttons: it
-  was done, or run it again. A table with lines that do not add up says which, and
-  makes one of the others. A CSV file that you drop on the page is copied to your
-  files. To be rid of a file, show it in the Finder and throw it away.
+  that table, with the rows just done, up to ten, on top.
+- **Your files** are all in one list, whichever run saved them (of the newest 200):
+  how many rows or lines each has, when it was last updated, and where it came from.
+  Click one to look inside. On the page of a table you say what is to be done with every
+  row, or give each row a line of its own from a list. What comes of it is a new table,
+  named by what was added (`Products with price and text`), and the one it was made from
+  stays as it is. While rows are left it says how many are done, what has changed, when
+  it looks again, and which rows need you, each with what its run did and two buttons:
+  it was done, or run it again. A table with lines that do not add up says which, and
+  makes one of the others. A CSV file that you drop on the page is copied to your files.
+  To be rid of a file, show it in the Finder and throw it away: a finished table does
+  not need the one it was made from.
 - **Earlier runs** are one line at the end, to open: how each ended, with its
   summary, files and log, and Continue to carry on in its folder.
 - **Settings** has what `.env` holds, so nothing has to be edited by hand: the
@@ -342,15 +343,18 @@ Text with commas in it needs quotes around it in a CSV file. Where that was
 forgotten the file is read all the same, as long as it is clear what belongs
 together: "mugs, plates", with a space after the comma in a file that has none after
 the others, or a number such as 12,500. If it is not, the table is refused, and it
-says which line went wrong. A run cannot save such a row in the first place.
+says which line went wrong. A run that forgets the quotes is told so while it writes,
+and sends the row again.
 
 To give every row something of its own, such as a code or a link, choose **Add a column
 from a list** on the table's page on the start page. Drop the files with the list
 there, or paste it: one line goes to each row, and it says how far they go before
 anything is made. A code goes to one row only, and someone who is in the table twice,
-by the e-mail address, gets one. That holds from one table to the next: use the list
-again, and who has a code keeps it, and the others get those that are left. Rows that
-are left without are skipped when the goal names that column.
+by name and e-mail address, gets one. (Without an address, a row is known by all of its
+texts.) That holds from one table to the next: use the list again, and who has a code
+keeps it, and the others get those that are left, also when the first table was renamed
+or thrown away since. Rows that are left without are skipped when the goal names that
+column. When you have more codes, add them to the same table: it can go on with those rows.
 
 A job is a folder in the runs folder. `table.csv` in it is your table with what
 the runs filled in and, for each row, how it stands, a summary and the folder of
@@ -358,9 +362,14 @@ its run. Try it on a few rows first with `--limit 3`. Then the same name carries
 on (`browser-agent --job prices`, or Run on the start page): the goal and the
 options are remembered, new rows at the end of your table are picked up, and rows
 that are done are left alone. That goes for a goal you have changed as well: the rows
-after that have the new one, and `--retry 2-4` runs those before it again. The other
-rules follow from one, that nothing is done twice:
+after that have the new one, and `--retry 2-4` runs those before it again. And it goes
+for a text that the job before has written anew: what was sent is not sent again. The
+other rules follow from one, that nothing is done twice:
 
+- **A row goes by its number**, so put new ones at the end. If rows were moved, the job
+  goes no further until they are back. If you put a text right in a row that was sent or
+  changed something, say what is to become of it: `--done 14` leaves it as done, and
+  `--retry 14` runs it again as it is now. The start page has a button for each.
 - **A row that began to change something and did not end well is not tried
   again**, also when the program was cut off in the middle. It says `check`.
   Look at it, then `--retry 14,27-30` runs it again, or `--done 14` counts it as
@@ -409,7 +418,7 @@ Started again, it goes on where it was.
 
 The clock never repeats a job that changes things on a site. On one like `update`
 above it looks for what is new: rows that were added, and rows for which the job
-before has found something else. So these two, each in a terminal of its own, keep
+before has found something else. (Run by hand, that is only the rows that were added.) So these two, each in a terminal of its own, keep
 the shop in step with the prices:
 
 ```bash

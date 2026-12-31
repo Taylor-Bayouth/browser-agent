@@ -188,7 +188,7 @@ function createStartServer({
     if (!goal) return goOn(folder, options);
     prefs.save(body, 'form');
     // A table that gets more columns is named by them. Anything else goes by its goal.
-    const place = dir || (options.each && options.fill?.length ? unusedPath(path.join(runsDir, withMore(tableName(options.each), options.fill))) : runner.newRunDir(goal, runsDir));
+    const place = dir || (options.each && options.fill?.length ? unusedPath(path.join(runsDir, withMore(tableName(openTable(options.each, runsDir)), options.fill))) : runner.newRunDir(goal, runsDir));
     if (there || options.each || options.every) return goOn(path.basename(place), { ...NOTHING, ...options, goal });
     return carryOut((given) => follow(goal, { ...options, ...given, dir: place }), (result) => { state.result = shown(result); });
   }
@@ -197,7 +197,7 @@ function createStartServer({
   const at = (each) => listing.place(each) || each;
   // What a table is called: a job's by the job, and without the (1) that tells it from another.
   const plain = (name) => name.replace(/ \(\d+\)$/, '');
-  const tableName = (each) => { const { file, each: from } = openTable(each, runsDir); return plain(path.basename(from, from === file ? path.extname(file) : '')); };
+  const tableName = ({ file, each }) => plain(path.basename(each, each === file ? path.extname(file) : ''));
 
   // Carry out `work`: one run, or a job with as many as there are in it. It calls
   // follow() for each, and gets to the first of them in one go: with none on its way by
@@ -320,8 +320,9 @@ function createStartServer({
   const setUp = async ({ goal, ...form }, name) => change(name, { ...NOTHING, ...forRun({ ...usual(), ...form, each: at(form.each) }), goal: String(goal ?? '').trim() });
 
   // A table that the page makes goes in the runs folder, as a file that was not there: what it
-  // was made of stays as it is. `about` is what nothing in the table itself says of it.
-  const note = (about) => fs.appendFileSync(path.join(runsDir, NOTED), `${JSON.stringify(about)}\n`, { mode: 0o600 });
+  // was made of stays as it is. `about` is what nothing in the table itself says of it. (Each
+  // line begins with its line break, so that one cut off by a crash does not run into the next.)
+  const note = (about) => fs.appendFileSync(path.join(runsDir, NOTED), `\n${JSON.stringify(about)}`, { mode: 0o600 });
   function make(name, table, about) {
     fs.mkdirSync(runsDir, { recursive: true });
     const file = unusedPath(path.join(runsDir, name), '.csv');
@@ -329,10 +330,28 @@ function createStartServer({
     writeTable(file, table);
     return { id: path.basename(file) };
   }
-  // Who has one of these lines already, in a table that was made here.
-  const givenOut = (lines) => Object.entries(listing.noted()).flatMap(([file, { column }]) => {
-    try { return column ? linesIn(readTable(path.join(runsDir, file)), column, new Set(lines)) : []; } catch { return []; /* it is gone */ }
-  });
+  // Who has which of these lines already: { given, lost }, the first as linesIn() gives it. They
+  // are written down when they are given out, for a table may be renamed or thrown away later; and
+  // the tables that were made here say it as they are now. `lost` are the lines that stand in no
+  // table any more: a person can have those given out `anew`.
+  function givenOut(lines, anew) {
+    const some = new Set(lines);
+    const { files, given } = listing.noted();
+    let unsure = false;   // one that was made here is there, and cannot be read: it may have them all
+    const inTable = (id, columns) => {
+      const file = path.resolve(runsDir, id);
+      try { const table = readTable(file); return columns.flatMap(name => linesIn(table, name, some)); } catch { unsure ||= Boolean(files[id]?.column) && fs.existsSync(file); return []; }
+    };
+    const noted = given.filter(([, line]) => some.has(line));
+    const now = Object.entries(files).flatMap(([id, { column }]) => (column ? inTable(id, [column]) : []));
+    const there = new Set(now.map(([, line]) => line));
+    // (A list of codes that lies among the files has nobody beside them.)
+    if (noted.some(([, line]) => !there.has(line))) {
+      for (const { id, job, columns = [] } of listing.list().files) for (const [who, line] of inTable(id, columns)) if (job || /^[^"[]*@/.test(who)) there.add(line);
+    }
+    const isLost = ([, line]) => !unsure && !there.has(line);
+    return { given: [...noted.filter(pair => !anew || !isLost(pair)), ...now], lost: new Set(noted.filter(isLost).map(([, line]) => line)).size };
+  }
 
   // The jobs an earlier version kept in one file, each made into the folder that a job
   // is now. The file stays, under another name.
@@ -415,6 +434,7 @@ function createStartServer({
     // a person found to be; take it off the clock.
     'POST /jobs/save': async (body) => {
       const name = String(body.name ?? '').trim();
+      if (name && name !== body.folder && isJob(path.join(runsDir, name))) throw new Error(`there is one named ${name} already: give this another name`);
       const { settings: { every } } = await setUp(body, name);
       if (!every) clocks.delete(name);
       else if (clocks.has(name)) clocks.get(name).last.next = new Date();   // it is looked at again, as it is now
@@ -495,17 +515,21 @@ function createStartServer({
       return { id: path.basename(file) };
     },
     // The same table with a column from a list: a line of its own for each row. With `look`
-    // nothing is made yet, and it only says how far the list goes.
-    'POST /table/column': ({ each, lists, column, look }) => {
+    // nothing is made yet, and it only says how far the list goes. (Of a table that a job fills
+    // in, the rows that are not done are left `out`.)
+    'POST /table/column': ({ each, lists, column, look, anew }) => {
       const table = openTable(at(each), runsDir);
+      const rows = table.rows.filter(row => row.ready);
+      const out = table.rows.length - rows.length;
       const list = readList(lists);
       list.name = columnName(column) || list.name;
-      const given = givenOut(list.lines);
-      const { name, got, short, twice, ...more } = withList({ ...table, rows: table.rows.filter(row => row.ready) }, list, given);
-      const said = { column: name, there: table.columns.includes(name), lines: list.lines.length, given: new Set(given.map(([, line]) => line)).size, first: got[0] ?? '', rows: got.length + short + twice, short, twice };
+      const { given, lost } = givenOut(list.lines, anew);
+      const { name, got, short, twice, ...more } = withList({ ...table, rows }, list, given);
+      const said = { column: name, there: table.columns.includes(name), lines: list.lines.length, given: new Set(given.map(([, line]) => line)).size, first: got[0] ?? '', lost, rows: got.length + short + twice, short, twice, out };
       if (look || !got.length) return said;
-      const called = tableName(at(each));
-      return { ...said, ...make(said.there ? called : withMore(called, [name]), { ...more, file: table.file }, { column: name, lists: lists.map(({ name }) => name).filter(Boolean) }) };
+      const called = tableName(table);
+      const about = { column: name, lists: lists.map(({ name }) => name).filter(Boolean), ...(out && { out }), given: linesIn(more, name, new Set(list.lines)) };
+      return { ...said, ...make(said.there ? called : withMore(called, [name]), { ...more, file: table.file }, about) };
     },
     // The same table without the lines that do not add up.
     'POST /table/mend': ({ each }) => {

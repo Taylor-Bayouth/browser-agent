@@ -471,7 +471,7 @@ async function run(goal, opts = {}) {
     const endRun = async (call, args) => {
       const met = args.success === true;
       const values = args.values || {};
-      if (met && [...wanted.keys()].some(key => values[key] === undefined)) return answer(call, `error: values must hold ${[...wanted.keys()].join(', ')}: what the pages show for each, or an empty text for one they do not show`);
+      if (met && [...wanted.keys()].some(key => values[key] === undefined)) return answer(call, `error: values must hold ${[...wanted.keys()].join(', ')}: what you wrote, or what the pages show, or an empty text for what they do not show`);
       let success = met;
       if (met && asked) {
         success = await waitFor(asked);
