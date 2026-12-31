@@ -348,6 +348,7 @@ async function openTestBrowser(briefs, opts = {}) {
     preflight: false,
     outputDir: opts.outputDir || scratchDir(),
     pageInResults: opts.pageInResults,
+    beside: opts.beside,
     config: deepMerge(TEST_CONFIG, opts.config || {}),
   });
   return { browser, session, driver: lastDriver };
@@ -1134,6 +1135,61 @@ async function osGateSuite() {
     tell({ userIdleMs: 50 });
     await paused;
     assert.deepStrictEqual([aside.away, events], [false, []]);
+  });
+
+  await test('step aside, side by side: the browser only waits, and carries on sooner when the person stays with the two windows', async () => {
+    let quiet = 60000;
+    let where = 'here';
+    const restored = [];
+    const { aside, events } = stepAsideWith(() => quiet, { resumeAfterMs: 10000, beside: async () => where, restore: async (how) => { restored.push(how); } });
+    quiet = 50;   // the person reaches for Stop, on the page beside it
+    await aside.poll();
+    assert.deepStrictEqual([aside.away, aside.hidden, aside.secondsLeft], [true, false, 3]);
+    quiet = 2900;
+    await aside.poll();
+    assert.strictEqual(aside.away, true);
+    quiet = 3000;
+    await aside.poll();
+    assert.deepStrictEqual([aside.away, restored], [false, [{ toFront: true, hidden: false }]]);
+    // While they write there it does not take the keyboard from them, however long they think.
+    quiet = 50;
+    where = 'busy';
+    await aside.poll();
+    quiet = 30000;
+    await aside.poll();
+    assert.strictEqual(aside.away, true);
+    where = 'here';
+    await aside.poll();
+    assert.strictEqual(aside.away, false);
+    // In another app they are left alone for as long as they always were.
+    quiet = 50;
+    await aside.poll();
+    where = 'elsewhere';
+    quiet = 9999;
+    await aside.poll();
+    assert.deepStrictEqual([aside.away, aside.secondsLeft], [true, 1]);
+    quiet = 10000;
+    await aside.poll();
+    assert.deepStrictEqual([aside.away, restored.length, events], [false, 3, []], 'and nothing was ever put away');
+    // The window beside it is gone: then it covers the screen again, and goes.
+    where = null;
+    quiet = 50;
+    await aside.poll();
+    assert.deepStrictEqual([aside.away, aside.hidden, events], [true, true, ['hide']]);
+    quiet = 10000;
+    await aside.poll();
+    assert.deepStrictEqual([aside.hidden, restored.at(-1)], [false, { toFront: true, hidden: true }]);
+  });
+
+  await test('step aside, side by side: becoming the person\'s in the middle of a look leaves nothing held', async () => {
+    let tell;
+    const { aside, events } = stepAsideWith(() => 50, { beside: () => new Promise(resolve => { tell = resolve; }) });
+    aside.poll();
+    await new Promise(resolve => setImmediate(resolve));
+    const paused = aside.pause();
+    tell(null);
+    await paused;
+    assert.deepStrictEqual([aside.away, aside.hidden, events], [false, false, []]);
   });
 
   await test('step aside: the input gate waits while the browser is away, and sees the input itself', async () => {
@@ -2090,7 +2146,8 @@ async function withLaunchMocks(world, fn) {
     if (!answers(port)) throw new Error(`no CDP on ${port}`);
     return { webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/browser/test` };
   };
-  fakeCDP.New = async () => ({});
+  fakeCDP.New = async ({ port, url }) => { world.did = [...(world.did || []), `open ${url}`]; };
+  fakeCDP.Close = async ({ id }) => { world.did = [...(world.did || []), `close ${id}`]; };
   require.cache[cdpPath].exports = fakeCDP;
   delete require.cache[launchPath];
 
@@ -2128,6 +2185,9 @@ async function launchSuite() {
     assert.deepStrictEqual(prefs.profile, { name: 'Agent' });
     assert.deepStrictEqual(prefs.browser.window_placement, { maximized: true });
     assert.deepStrictEqual(prefs.browser.theme, { color_scheme2: 0, user_color2: 0xFF336699 | 0, color_variant2: 3 });
+    // A window of the host's own is dark as well, whatever the Mac is.
+    applyThemeColor(dir, '#336699', { dark: true });
+    assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).browser.theme.color_scheme2, 2);
     // "none", nothing, or a word that is not a colour: the file is not touched.
     const before = fs.readFileSync(file, 'utf8');
     for (const color of ['none', '', undefined, 'orange']) assert.strictEqual(applyThemeColor(dir, color), false);
@@ -2147,6 +2207,9 @@ async function launchSuite() {
     assert.strictEqual(isBrowserCommandFor(chrome(9222), PROFILE), true);
     assert.strictEqual(isBrowserCommandFor(chrome(9222, ' --no-first-run'), PROFILE), true);
     assert.strictEqual(isBrowserCommandFor(`Google Chrome --user-data-dir=${PROFILE}-2`, PROFILE), false, 'a longer path is another profile');
+    assert.strictEqual(isBrowserCommandFor(`Google Chrome --user-data-dir=${PROFILE} mail --no-first-run`, PROFILE), false, 'and so is one that goes on after a space');
+    assert.strictEqual(isBrowserCommandFor(`Google Chrome --user-data-dir=${PROFILE} mail --no-first-run`, `${PROFILE} mail`), true);
+    assert.strictEqual(isBrowserCommandFor(`Google Chrome --user-data-dir=${PROFILE}\n`, PROFILE), true, 'as ps ends its line');
     assert.strictEqual(isBrowserCommandFor(`Google Chrome Helper --type=renderer --user-data-dir=${PROFILE}`, PROFILE), false);
     assert.strictEqual(isBrowserCommandFor('Google Chrome', PROFILE), false);
   });
@@ -2234,6 +2297,73 @@ async function launchSuite() {
       const args = world.spawned[0].args;
       assert.ok(!args.some(a => a.startsWith('--remote-allow-origins')), 'the flag that lets web pages onto the debugging port is gone');
       assert.ok(args.includes(`--user-data-dir=${PROFILE}`));
+    });
+  });
+
+  const answersOnItsPort = ({ args }) => ({ [Number(args.find(a => a.startsWith('--remote-debugging-port=')).split('=')[1])]: 500 });
+
+  await test('Chrome starts signed in as it was left, with one new tab and nothing of what was open', async () => {
+    const world = { lock: null, browsers: {}, onSpawn(given) { this.browsers = answersOnItsPort(given); } };
+    await withLaunchMocks(world, async ({ launch }) => {
+      await launch({ port: 9222, userDataDir: PROFILE, timeout: 5000 });
+      const { args } = world.spawned[0];
+      assert.ok(args.includes('--restore-last-session'), 'or the sign-ins that last only a session are gone');
+      assert.ok(args.includes('--no-startup-window'), 'and without this its old tabs load');
+      assert.ok(!args.some(a => a.startsWith('--window-')), 'its size is its own affair');
+      assert.deepStrictEqual(world.did, ['open chrome://newtab/']);
+    });
+    // Should an old tab be there all the same, it goes, once there is another to keep the window open.
+    const late = { lock: null, browsers: {}, onSpawn(given) { this.browsers = answersOnItsPort(given); this.tabs = { [Object.keys(this.browsers)[0]]: [{ id: 'OLD', type: 'page' }, { id: 'W', type: 'service_worker' }] }; } };
+    await withLaunchMocks(late, async ({ launch }) => { await launch({ port: 9222, userDataDir: PROFILE, timeout: 5000 }); });
+    assert.deepStrictEqual(late.did, ['open chrome://newtab/', 'close OLD']);
+    // For a private window nothing is opened: that one brings its own.
+    const bare = { lock: null, browsers: {}, onSpawn(given) { this.browsers = answersOnItsPort(given); } };
+    await withLaunchMocks(bare, async ({ launch }) => { await launch({ port: 9222, userDataDir: PROFILE, noWindow: true, timeout: 5000 }); });
+    assert.strictEqual(bare.did, undefined);
+    // One that is running is left as it is.
+    const open = { lock: 'host-201', alive: [201], commands: { 201: chrome(9224) }, browsers: { 9224: 201 }, tabs: { 9224: [{ id: 'MINE', type: 'page' }] } };
+    await withLaunchMocks(open, async ({ launch }) => { await launch({ port: 9222, userDataDir: PROFILE }); });
+    assert.strictEqual(open.did, undefined);
+  });
+
+  await test('Chrome can be started at a place on the screen, where all of its windows then open', async () => {
+    const world = { lock: null, browsers: {}, onSpawn(given) { this.browsers = answersOnItsPort(given); } };
+    await withLaunchMocks(world, async ({ launch }) => {
+      await launch({ port: 9222, userDataDir: PROFILE, place: { left: 227, top: 38, width: 1285, height: 943.5 }, timeout: 5000 });
+      assert.deepStrictEqual(world.spawned[0].args.filter(a => a.startsWith('--window-')), ['--window-position=227,38', '--window-size=1285,944']);
+    });
+  });
+
+  await test('a Chrome for the person has no debugging port: nothing can see what is typed there', async () => {
+    const world = {
+      lock: null, alive: [], commands: {},
+      onSpawn({ args }) { this.lock = 'host-601'; this.alive = [601]; this.commands = { 601: `Google Chrome ${args.join(' ')}` }; },
+    };
+    await withLaunchMocks(world, async ({ openChrome, pagesOpenIn }) => {
+      assert.deepStrictEqual(await pagesOpenIn(PROFILE), [], 'none is running yet');
+      assert.strictEqual(await openChrome({ userDataDir: PROFILE, restore: true, place: { left: 227, top: 38, width: 1285, height: 944 } }), 601);
+      const [{ args }] = world.spawned;
+      assert.ok(!args.some(a => a.startsWith('--remote-debugging')), args.join(' '));
+      assert.ok(['--restore-last-session', '--window-position=227,38', `--user-data-dir=${PROFILE}`].every(a => args.includes(a)));
+      assert.strictEqual(await pagesOpenIn(PROFILE), null, 'what is open in it is not known, which is not to be taken for nothing');
+      // And one page can have a window of its own.
+      await openChrome({ userDataDir: PROFILE, app: 'file:///start.html' });
+      assert.strictEqual(world.spawned[1].args.at(-1), '--app=file:///start.html');
+      assert.ok(!world.spawned[1].args.includes('--restore-last-session'), 'its windows of before stay away');
+    });
+    const none = { lock: null, spawnError: Object.assign(new Error('spawn /nope/Chrome ENOENT'), { code: 'ENOENT' }) };
+    await withLaunchMocks(none, async ({ openChrome }) => {
+      await assert.rejects(() => openChrome({ userDataDir: PROFILE, executablePath: '/nope/Chrome' }), /Could not start Chrome at \/nope\/Chrome/);
+    });
+  });
+
+  await test('what is open in a Chrome is asked of that Chrome', async () => {
+    const tabs = [{ type: 'page', url: 'https://example.test/cart' }, { type: 'iframe', url: 'https://ads.test/' }, { type: 'page', url: 'about:blank' }];
+    await withLaunchMocks({ lock: 'host-101', alive: [101], commands: { 101: chrome(9223) }, browsers: { 9223: 101 }, tabs: { 9223: tabs } }, async ({ pagesOpenIn }) => {
+      assert.deepStrictEqual(await pagesOpenIn(PROFILE), ['https://example.test/cart', 'about:blank']);
+    });
+    await withLaunchMocks({ lock: 'host-101', alive: [101], commands: { 101: chrome(9223) }, browsers: { 9223: 777 } }, async ({ pagesOpenIn }) => {
+      assert.strictEqual(await pagesOpenIn(PROFILE), null, 'another program answers there');
     });
   });
 
@@ -4262,6 +4392,46 @@ async function browserSuite() {
     await browser.close();
   });
 
+  await test('step aside, side by side: a call waits while the person uses either window, and the browser is put in its place again', async () => {
+    const PAGE_PID = 5151;
+    let quiet = 60000;
+    let front = CHROME_PID;
+    let writing = false;
+    let place = { left: 300, top: 38, width: 1212, height: 944 };
+    nextDriver({ idle: () => ({ userIdleMs: quiet, doubleClickMs: 500 }), frontapp: () => ({ pid: front }), raise: ({ pid }) => { front = pid; return { raised: true }; } });
+    const beside = { place: () => place, pid: () => PAGE_PID, busy: () => writing };
+    const { browser, session } = await openTestBrowser([makeBrief], { pageInResults: false, beside, config: { executor: { stepAsideOnUserInput: true, stepAsideResumeSeconds: 2 } } });
+    try {
+      const windows = [];
+      session.minimizeWindow = async () => { windows.push('minimized'); };
+      session.restoreWindow = async () => { windows.push('filled the screen'); };
+      session.placeWindow = async ({ left }) => { windows.push(`placed at ${left}`); };
+      const aside = browser._exec.backend.stepAside;
+      const poll = async (now) => { if ('quiet' in now) quiet = now.quiet; if ('front' in now) front = now.front; await aside.poll(); };
+      await browser.observe();
+      // They write on the page beside it.
+      writing = true;
+      await poll({ front: PAGE_PID, quiet: 50 });
+      assert.deepStrictEqual([windows, browser.holdState()], [[], { reason: 'user-active', secondsLeft: 2 }]);
+      let clicked = false;
+      const call = browser.call(toolCall('click', { ref: '@e1' })).then(r => { clicked = r.ok; });
+      await poll({ quiet: 9000 });
+      await new Promise(r => setTimeout(r, 100));
+      assert.deepStrictEqual([clicked, front], [false, PAGE_PID], 'the call waits, and the keyboard stays theirs');
+      // They have sent it, and made that window wider.
+      writing = false;
+      place = { ...place, left: 380 };
+      await call;
+      assert.deepStrictEqual([clicked, windows, front], [true, ['placed at 380'], CHROME_PID]);
+      // With that window gone it is as without one: put away, and back over all of the screen.
+      place = null;
+      await poll({ quiet: 50 });
+      assert.deepStrictEqual([windows.at(-1), browser.holdState()], ['minimized', { reason: 'away', secondsLeft: 2 }]);
+      await poll({ quiet: 2000 });
+      assert.deepStrictEqual([windows.at(-1), browser.holdState()], ['filled the screen', null]);
+    } finally { await browser.close(); }
+  });
+
   await test('step aside: from stepBack to the next call the browser is the person\'s, and toFront brings it back when it was away', async () => {
     let quiet = 60000;
     nextDriver({ idle: () => ({ userIdleMs: quiet, doubleClickMs: 500 }) });
@@ -5577,6 +5747,22 @@ async function connectSuite() {
     assert.strictEqual(await session.maximizeWindow(), false);
   });
 
+  await test('placeWindow: the window is made an ordinary one, put at its place, and looked at until it is there', async () => {
+    const { session, asked } = sessionOnWindow({ state: 'maximized' });
+    const { Browser } = session._client;
+    let bounds = { left: 0, top: 38, width: 1512, height: 944 };
+    let tries = 0;
+    Browser.setWindowBounds = async ({ bounds: given }) => { asked.push(given); if (given.width && ++tries > 1) bounds = given; };   // (still on its way back from the Dock at first)
+    Browser.getWindowBounds = async () => ({ bounds });
+    const place = { left: 227.4, top: 38, width: 1284.6, height: 944 };
+    assert.strictEqual(await session.placeWindow(place), true);
+    const once = [['getWindowForTarget', 'T1'], { windowState: 'normal' }, { left: 227, top: 38, width: 1285, height: 944 }];
+    assert.deepStrictEqual(asked, [...once, ...once]);
+    // Chrome that cannot do it does not stop the run.
+    const { session: stuck } = sessionOnWindow({ state: 'normal', fail: true });
+    assert.strictEqual(await stuck.placeWindow(place), false);
+  });
+
   await test('a controller on a Chrome the host manages leaves its window alone', async () => {
     let touched = false;
     const session = makeFakeSession([makeBrief()]);
@@ -5639,6 +5825,11 @@ async function connectSuite() {
           },
         },
         SystemInfo: { getProcessInfo: async () => { world.pidAsks = (world.pidAsks || 0) + 1; return { processInfo: [{ type: 'GPU', id: 9 }, { type: 'browser', id: 4242 }] }; } },
+        Browser: {
+          getWindowForTarget: async () => ({ windowId: 7, bounds: { windowState: 'normal', ...world.bounds } }),
+          setWindowBounds: async ({ bounds }) => { world.bounds = bounds; },
+          getWindowBounds: async () => ({ bounds: world.bounds }),
+        },
       };
       (world.clients = world.clients || {})[id] = listeners;
       return client;
@@ -5717,6 +5908,34 @@ async function connectSuite() {
       assert.deepStrictEqual(world.disposed, ['PRIVATE']);
       assert.deepStrictEqual(world.tabs.map(t => t.id), ['GMAIL'], 'the person\'s own tab is left alone');
     });
+  });
+
+  await test('privateWindow: one that may stay is left open for the person when that is said, and else removed as any other', async () => {
+    for (const [opts, how, disposed] of [[{ keepable: true }, { keep: true }, undefined], [{ keepable: true }, undefined, ['PRIVATE']], [{}, { keep: true }, ['PRIVATE']]]) {
+      await withBrowser({ tabs: [{ id: 'GMAIL' }] }, async ({ connect }, world) => {
+        const session = await connect({ port: 9222, privateWindow: true, ...opts });
+        assert.deepStrictEqual(world.contextAsks, [{ disposeOnDetach: !opts.keepable }]);
+        await session.close(how);
+        assert.deepStrictEqual(world.disposed, disposed, JSON.stringify([opts, how]));
+      });
+    }
+  });
+
+  await test('openBrowser puts the window beside the host\'s own, and close can leave a private one there', async () => {
+    const place = { left: 300, top: 38, width: 1212, height: 944 };
+    const browserPath = require.resolve('../lib/browser');
+    const cached = require.cache[browserPath];
+    for (const keep of [true, false]) {
+      await withBrowser({ tabs: [{ id: 'GMAIL' }] }, async (_, world) => {
+        delete require.cache[browserPath];   // (anew, to take the made-up browser)
+        try {
+          const browser = await require('../lib/browser').openBrowser({ port: 9222, preflight: false, privateWindow: true, keepable: true, beside: { place: () => place }, outputDir: scratchDir(), config: TEST_CONFIG });
+          assert.deepStrictEqual(world.bounds, place);
+          await browser.close({ keep });
+          assert.deepStrictEqual(world.disposed, keep ? undefined : ['PRIVATE']);
+        } finally { require.cache[browserPath] = cached; }
+      });
+    }
   });
 
   await test('privateWindow cannot be combined with url, or with a session passed in', async () => {

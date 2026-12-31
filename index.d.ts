@@ -306,6 +306,14 @@ export interface ExtractOptions {
   frameRefusal?: (url: string | null) => string | null | Promise<string | null>;
 }
 
+/** A place on the screen, in points. */
+export interface Place {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 export interface LaunchOptions {
   /** CDP debugging port. Default: 9222 */
   port?: number;
@@ -315,6 +323,10 @@ export interface LaunchOptions {
   userDataDir?: string;
   /** Tint Chrome's window with this colour ("#rrggbb") when it starts, so it is plain which window is controlled. "none" or unset: leave its theme alone. */
   themeColor?: string;
+  /** Where on the screen the windows of a Chrome that is started now open, its popups too. Default: where Chrome puts them. */
+  place?: Place;
+  /** Start Chrome without a window, for a private one to be opened in it. Default: false, one new tab. */
+  noWindow?: boolean;
   /** Launch Chrome in headless mode. Default: false */
   headless?: boolean;
   /** Switch Chrome's sandbox off. Only for an environment where Chrome cannot run with it. */
@@ -342,6 +354,8 @@ export declare class Session {
   browserHasQuit(): boolean;
   /** Make the window of the tab this session is on fill the screen, if it is an ordinary window. True when the window was changed. */
   maximizeWindow(): Promise<boolean>;
+  /** Put that window at a place on the screen, also when it is minimized or maximized. True once it is there. */
+  placeWindow(place: Place): Promise<boolean>;
   /**
    * The address of the page the session is on right now, asked of the browser
    * (after following a tab an action may have opened). No page read.
@@ -467,7 +481,9 @@ export interface ExecutorOptions {
    * When the person touches the mouse or keyboard, minimize the browser and
    * hold every call and input; once they have been quiet for
    * `stepAsideResumeSeconds`, restore it full screen, bring it to the front and
-   * carry on. Default: true.
+   * carry on. A browser beside the host's window (openBrowser's `beside`) only
+   * holds, for 3 seconds at most while the person stays with those two.
+   * Default: true.
    */
   stepAsideOnUserInput?: boolean;
   /** Seconds without input before a browser put away comes back. Default: 10. */
@@ -646,6 +662,21 @@ export interface OpenBrowserOptions {
   port?: number;
   /** false to skip setup (driver, input permission, launching and raising Chrome). Default: true. */
   preflight?: boolean;
+  /** The folder of the Chrome to work in, and with it what is signed in there. One that is not there yet is made. Default: ~/.browser-agent/profile. */
+  userDataDir?: string;
+  /**
+   * A window of the host's own that the browser works next to, instead of
+   * filling the screen. The functions are asked whenever it matters. While the
+   * person uses the Mac the browser then only waits, and is not minimized.
+   */
+  beside?: {
+    /** Where the browser's window goes, or null while there is no such place. */
+    place: () => Place | null;
+    /** The process of the host's window. */
+    pid?: () => number | null;
+    /** Whether the person is in the middle of something there, such as writing: the browser does not come to the front then. */
+    busy?: () => boolean;
+  };
   /** Use an existing session from connect() instead of connecting. */
   session?: Session;
   /** Substring of the tab URL to attach to. */
@@ -664,6 +695,8 @@ export interface OpenBrowserOptions {
    * Default: false.
    */
   privateWindow?: boolean;
+  /** Let close({ keep: true }) leave the private window open. It then stays until that Chrome quits, also if this program is cut off. Default: false. */
+  keepable?: boolean;
   /**
    * Work in a new tab of Chrome's ordinary windows, closed by close(), instead
    * of the tab used most recently. Not with `url` or `session`. Default: false.
@@ -707,17 +740,19 @@ export declare class Browser {
   /**
    * Why input is being held back right now, or null when it is not: the
    * browser is not in front, the person is using the Mac, or (with
-   * stepAsideOnUserInput) it is put away and comes back in `secondsLeft`.
+   * stepAsideOnUserInput) it is put away. `secondsLeft` is how long until it
+   * carries on if they stop now, when that is known.
    */
-  holdState(): { reason: 'not-frontmost' | 'user-active' } | { reason: 'away'; secondsLeft: number } | null;
+  holdState(): { reason: 'not-frontmost' } | { reason: 'user-active'; secondsLeft?: number } | { reason: 'away'; secondsLeft: number } | null;
   /**
    * Stop the input driver, and close the CDP session if this controller opened
    * it. Waits for a call already in flight. Before anything is shut down, the
    * front goes back to the app the browser took it from when the controller
    * was set up, whatever is in front by then; when that app is not known or
-   * has quit, to the app this program was started from.
+   * has quit, to the app this program was started from. With `keep`, a private
+   * window opened with `keepable` stays open for the person.
    */
-  close(): Promise<void>;
+  close(opts?: { keep?: boolean }): Promise<void>;
 }
 
 // ─── Exports ─────────────────────────────────────────────────────────────────
