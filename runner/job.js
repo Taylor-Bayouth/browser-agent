@@ -50,7 +50,7 @@ const { run } = require('./index');
 const { JOB_FILE, replaceFile, writerOf, unusedPath, expandHome, runsFolder, isJob } = require('./files');
 const { notify } = require('./notify');
 const { OPTIONS, KEPT, spanOf } = require('./options');
-const { standInsIn } = require('./standins');
+const { standInsIn, hasWords } = require('./standins');
 const { readTable, writeTable, rowRanges, rowNumbers } = require('./table');
 const { localTime, oneLine, sameText, squash } = require('./words');
 
@@ -160,7 +160,7 @@ function openTable(each, runsDir) {
 }
 
 // The columns a job names, as its table spells them, or as they were when they were filled in
-// `before`: those a row's run is given, and those it fills in.
+// `before`: those in its goal, whose texts a row needs, and those a row's run fills in.
 function columnsNamed({ goal, proof, fill: asked = [] }, columns, before) {
   const columnOf = (text, some = columns) => some.find(column => squash(column) === squash(text));
   const needed = [...new Set([...standInsIn(goal), ...standInsIn(proof)].map((text) => {
@@ -168,6 +168,7 @@ function columnsNamed({ goal, proof, fill: asked = [] }, columns, before) {
     if (!column) throw new Error(`the goal names {{${text}}}, and ${columns.length ? `the table has no such column: it has ${columns.join(', ')}` : 'there is no table'}`);
     return column;
   }))];
+  if (needed.length && !hasWords(goal)) throw new Error(`the goal only names columns. Say what to do with them, such as: Look up {{${needed[0]}}}`);
   const fill = asked.map(text => columnOf(text) || columnOf(text, before) || text);
   const clash = fill.find(column => needed.includes(column));
   if (clash) throw new Error(`${clash} cannot be both given to the run and filled in by it: fill in a column of another name`);
@@ -201,7 +202,13 @@ function openJob(dir, opts = {}) {
   settings.each = each;
   const record = openRecord(path.join(dir, 'rows.jsonl'));
   const { needed, fill } = columnsNamed(settings, columns, [...record.filled.values()].flatMap(Object.keys));
-  const textsOf = (row) => Object.fromEntries((needed.length ? needed : columns).map(column => [column, row.values[column]]));
+  // What the run of a row is told: all of it, but for what it is to fill in.
+  const pick = (names) => (row) => Object.fromEntries(names.map(column => [column, row.values[column]]));
+  const told = columns.filter(column => !fill.includes(column));
+  const toldOf = pick(told);
+  // What a row goes by, in the record and among the others: the texts that the goal names, or all of
+  // them when it names none. Whoever two rows have the address of is one person, whatever else they say.
+  const textsOf = pick(needed.length ? needed : columns);
 
   // Another table can be the one it had under another name, or with more in it. Then some row that was
   // run stands in it as it did. Beside the rows of any other, what was done would be somebody else's.
@@ -214,6 +221,13 @@ function openJob(dir, opts = {}) {
 
   // Why a row is not run, if it is not: { status, summary }, or null.
   const keyOf = (row) => JSON.stringify([textsOf(row), ofChanges && row.n]);
+  // (Of one that says something else beside those texts, it is said which they are: a person may want it done as well.)
+  const rowAt = new Map(rows.map(row => [row.n, row]));
+  const sameAs = (row, n) => {
+    const other = rowAt.get(n);
+    const isAll = !other || told.every(column => sameText(row.values[column], other.values[column]));
+    return isAll ? `the same as row ${n}` : `the same ${needed.join(' and ')} as row ${n}`;
+  };
   const firstWith = new Map([...rows].reverse().map(row => [keyOf(row), row.n]));
   // (One that was done comes before the others, also when it is not there any more: a row above it may have been taken out.)
   if (!opts.again) for (const [n, { status, given }] of record.rows) if (['done', 'check'].includes(status)) firstWith.set(JSON.stringify([given, ofChanges && n]), n);
@@ -224,7 +238,7 @@ function openJob(dir, opts = {}) {
     if (!row.ready) return { status: 'waiting', summary: `row ${row.n} is not done yet in ${path.basename(each)}` };
     if (empty) return { status: 'skipped', summary: `${empty} is empty` };
     if (fill.length && fill.every(column => row.values[column]?.trim())) return { status: 'skipped', summary: `${fill.join(', ')} ${fill.length > 1 ? 'are' : 'is'} there already` };
-    if (same !== row.n && !settings.readOnly && !named?.has(row.n)) return { status: 'skipped', summary: `the same as row ${same}` };
+    if (same !== row.n && !settings.readOnly && !named?.has(row.n)) return { status: 'skipped', summary: sameAs(row, same) };
     return null;
   };
 
@@ -313,21 +327,26 @@ function openJob(dir, opts = {}) {
   // own texts make no difference: "Order 1001 placed" and "Order 1002 placed" are the same.
   // Null when no row changed anything. (Nor does a row count that a person found done.)
   const proofs = () => {
-    const kinds = new Map();
-    for (const row of rows) {
-      const stands = standing(row);
-      if (stands.status !== 'done' || entryOf(row).proof === undefined) continue;
-      const own = Object.values(textsOf(asDone(row))).map(squash).filter(text => text.length > 1);
-      const kind = own.reduce((words, text) => words.replaceAll(text, '…'), squash(stands.proof)).replace(/\d+/g, '#');
-      if (!kinds.has(kind)) kinds.set(kind, []);
-      kinds.get(kind).push(stands);
-    }
-    const [most, ...others] = [...kinds.values()].sort((a, b) => b.length - a.length);
+    const done = rows.map(row => [row, standing(row)]).filter(([row, { status }]) => status === 'done' && entryOf(row).proof !== undefined);
+    const kindsBy = (textsOf) => {
+      const kinds = new Map();
+      for (const [row, stands] of done) {
+        const own = Object.values(textsOf(asDone(row))).map(squash).filter(text => text.length > 1).sort((a, b) => b.length - a.length);
+        const kind = own.reduce((words, text) => words.replaceAll(text, '…'), squash(stands.proof)).replace(/\d+/g, '#');
+        if (!kinds.has(kind)) kinds.set(kind, []);
+        kinds.get(kind).push(stands);
+      }
+      return [...kinds.values()].sort((a, b) => b.length - a.length);
+    };
+    // (A page can greet someone by a name that the goal does not. But "new" in some column is no name:
+    // the rest of a row counts as its own only where more rows were told the same that way.)
+    const [named, whole] = [textsOf, toldOf].map(kindsBy);
+    const [most, ...others] = whole[0]?.length > named[0]?.length ? whole : named;
     return [most, ...others].flat().some(row => row?.proof != null) ? { words: most[0].proof || '', rows: most.length, others: others.flat() } : null;
   };
 
   return {
-    dir, file, settings, fill, rows, record, asksElse: Boolean(had.goal) && asked(had) !== asked(settings), textsOf, isOther, passedOver, isDue, changes, label, standing, proofs,
+    dir, file, settings, fill, rows, record, asksElse: Boolean(had.goal) && asked(had) !== asked(settings), textsOf, toldOf, isOther, passedOver, isDue, changes, label, standing, proofs,
     save(log) {
       const stands = rows.map(row => [row, standing(row)]);
       // (What was filled in for the goal as it was before stays, in a column of its own.)
@@ -379,9 +398,10 @@ function tally({ settings, rows }) {
 // something stops it. Throws when it cannot start: then no row was run.
 //
 //   name       the job's name, which is its folder in runsDir
-//   goal       what to do for a row. {{column}} stands for the row's text there:
-//              the run is given the texts the goal names, or all of them when it
-//              names none. A row without a text the goal names is skipped
+//   goal       what to do for a row. {{column}} stands for the row's text there.
+//              The run is told all of the row, but for what it is to fill in. A row
+//              without a text the goal names is skipped, and so is one in which
+//              those are the same as in another, unless the job only reads
 //   each       the table: a CSV file, or the name or folder of another job.
 //              Without one the goal is done once
 //   fill       columns for the run to fill in. A text already there stays, and a
@@ -494,7 +514,7 @@ async function goThrough(job, opts) {
     let heard = 0;
     const result = await (opts.run || run)(settings.goal, {
       finishedWhen: `What the goal asks is done${settings.each ? ' for this one row' : ''}.`,
-      ...(settings.each && DEFAULTS), ...passing(opts), ...settings, fill: job.fill, autoApprove, dir: folder, ownTab: true, values: entry.given,
+      ...(settings.each && DEFAULTS), ...passing(opts), ...settings, fill: job.fill, autoApprove, dir: folder, ownTab: true, values: job.toldOf(row),
       notes: path.join(dir, 'notes.md'),
       onAct: settings.readOnly ? undefined : () => { record.keep(entry); acted = true; },
       hear: opts.hear && (() => { told.push(...opts.hear()); return told.slice(heard, heard = told.length); }),

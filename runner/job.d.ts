@@ -31,7 +31,11 @@ export interface JobSettings {
 
 /** All options of run() but those a job sets for each row, and: */
 export interface JobOptions extends Omit<RunOptions, 'dir' | 'values' | 'notes' | 'ownTab' | 'onAct'> {
-  /** What to do for a row. {{column}} stands for the row's text there. Needed the first time, and then remembered with the other settings. */
+  /**
+   * What to do for a row. {{column}} stands for the row's text there. The run is told all of the row, but for what it fills in; a row
+   * without a text the goal names is skipped, and so is one in which those are the same as in another, unless the job only reads. A goal
+   * that is nothing but columns is refused. Needed the first time, and then remembered with the other settings.
+   */
   goal?: string;
   /** The table: a CSV file, or the name or folder of another job, whose finished rows are taken from there. Without one the goal is done once. */
   each?: string;

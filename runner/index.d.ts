@@ -39,7 +39,7 @@ export interface RunOptions {
   readOnly?: boolean;
   /** Work in a new tab, closed when the run ends, instead of the tab used last. Default off. */
   ownTab?: boolean;
-  /** Texts the run works with, by name. The model is shown them as information, and {{name}} in what it types or in an address it loads is replaced with the text itself. */
+  /** Texts the run works with, by name. The model is shown them as information, those that the goal names first and the beginning of a long one, and {{name}} in what it types or in an address it loads is replaced with the text itself. */
   values?: Record<string, string>;
   /** What the run hands back: done has to give a text for each name, and the result has them in `filled`. */
   fill?: string[];

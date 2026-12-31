@@ -161,8 +161,8 @@ function createTrail() {
 //   ownTab     work in a new tab, closed when the run ends, instead of the tab
 //              used last: nothing an earlier run left open is in the way
 //   values     { name: text }: texts the run works with. The model is shown them
-//              as information, and {{name}} in what it types or in an address it
-//              loads is replaced with the text itself
+//              as information, those that the goal names first, and {{name}} in what
+//              it types or in an address it loads is replaced with the text itself
 //   fill       [name, …]: what the run hands back. done then asks for a text for
 //              each, and the result has them in `filled`
 //   proof      a text that a page shows only once the goal is met, such as

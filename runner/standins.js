@@ -26,6 +26,8 @@ const SITE_NAME = /^(?=.{3,253}$)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$/i;
 
 // The names a text has stand-ins for, passwords left out.
 const standInsIn = (text) => [...new Set(String(text ?? '').split(STAND_IN).filter((_, i) => i % 2).map(inside).filter(name => !PASSWORD.test(name)))];
+// Whether there is a word beside them: {{name}} {{email}} says who, and not what to do.
+const hasWords = (text) => String(text ?? '').split(STAND_IN).some((part, i) => i % 2 === 0 && /[\p{L}\p{N}]/u.test(part));
 
 function makePassword() {
   const sets = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnopqrstuvwxyz', '23456789', '-_!@#%+='];
@@ -145,4 +147,4 @@ function createStandIns(values, keychain = macKeychain) {
   };
 }
 
-module.exports = { createStandIns, standInsIn };
+module.exports = { createStandIns, standInsIn, hasWords };

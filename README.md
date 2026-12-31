@@ -248,7 +248,9 @@ examples under the empty box show what comes of it:
   Click the words you want to be different. The windows stay as you last used them.
   Everything else is for that goal alone, going ahead without asking above all.
 - **A table** is one of your files, or another one on this Mac. The page shows its
-  columns: a click puts one in the goal. What it is to find or write goes in a column
+  columns: a click puts one in the goal, where it is a pill, and the row's own text goes
+  in its place. Each run sees all of its row, so you need a pill only where the exact
+  text belongs. What it is to find or write goes in a column
   that you name, such as `text`: left empty, nothing of it is in the table. It begins
   with **Try 3 rows**, so that you can read what comes of them before **Run the other
   237**. Not right yet? Change the goal, and try the same three again. (Where something
@@ -338,8 +340,14 @@ browser-agent --job update --each prices \
   "In the admin at admin.example, set the price of {{product}} to {{price}}"
 ```
 
-`{{product}}` stands for the row's text in that column. The first job reads and
-fills in two columns. The second takes its rows from the first: `--each` is a
+`{{product}}` stands for the row's text in that column (on the start page it is a pill).
+Name a column where its exact text belongs. Each run is told the rest of its row as well,
+to know who or what it is about: "Write to {{contact}} about what they are known for"
+needs no more than that. (Of a long text that the goal does not name it is shown the first
+1,000 characters. And what no run should know, leave out of the table you give it.) A goal
+that is nothing but columns says nothing to do, and is refused.
+
+The first job reads and fills in two columns. The second takes its rows from the first: `--each` is a
 CSV file or the name of another job, whose finished rows are ready for it. To
 leave some out, take them out of a copy of its `table.csv` and give that.
 
@@ -389,8 +397,12 @@ other rules follow from one, that nothing is done twice:
 - **The model still asks** before it sends, buys or cannot undo something, for
   every row. Answer `yes to all` once the first ones look right, or start with
   `--auto-approve`.
-- **A row that lacks a text the goal names is skipped**, as is one that repeats
-  another or has every column to fill in already. The table says which.
+- **A row goes by what the goal names.** One that lacks such a text is skipped. So is one
+  that has the same as another, whatever else it says: two rows with one address are one
+  person to write to. If they are two after all, name another column in the goal, or run the
+  row with `--retry 14`; on the start page there is a button for it. (A job that only looks
+  goes through all of them.) One that has every column to fill in already is skipped as
+  well. The table says which, and why.
 - **It stops** after five rows in a row that were not done: then it is not the
   rows.
 

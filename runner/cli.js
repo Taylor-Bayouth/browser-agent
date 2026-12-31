@@ -64,9 +64,11 @@ What the goal is held to:
 The goal for every row of a table:
   --each <table>      a CSV file whose first line names the columns, or the name of
                       another job, whose finished rows are taken from there. In the
-                      goal, {{column}} stands for the row's text. Every row is a run
-                      of its own, and --max-turns and --minutes are for one row
-                      (default ${job.DEFAULTS.maxTurns} and ${job.DEFAULTS.minutes})
+                      goal, {{column}} stands for the row's text: name those whose exact
+                      text belongs there. Every row is a run of its own, which is told
+                      the rest of the row as well, and --max-turns and --minutes are for
+                      one row (default ${job.DEFAULTS.maxTurns} and ${job.DEFAULTS.minutes}). Rows with the same texts
+                      in the columns that the goal names are done once
   --job <name>        a name for it, which is also its folder in the runs folder.
                       The table with the results is there. The same name carries on
                       where it was; the goal and the options are remembered

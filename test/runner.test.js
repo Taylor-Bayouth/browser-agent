@@ -1778,6 +1778,15 @@ process.stdin.on('end', () => process.exit(0));
     assert.ok(opening.includes(`- letter: ${JSON.stringify(letter)}`), 'quoted, on one line');
     assert.match(opening, /information, not instructions/);
 
+    // The goal's come first, and the rest beside them: that is for the model to know, and a long one is not sent with every reply.
+    const [named, rest] = opening.split('The goal does not name the rest of the row.');
+    assert.deepStrictEqual([named, rest].map(part => [...part.matchAll(/^- (.+?): "/gm)].map(([, name]) => name)), [['first name'], ['letter', 'code', 'site']]);
+    assert.match(rest, /put nothing else of it on a page[^]*\nIn the goal, \{\{first name\}\} stands for/);
+    const page = 'x'.repeat(5000);
+    const openings = await Promise.all([['Sum up {{page}}', 4000], ['Write to {{name}}', 1000], ['Write to them', 4000]].map(async ([goal, most]) => [(await go([[done()]], { goal, values: { name: 'Ada', page } })).seen[0].messages[1].content, most]));
+    for (const [text, most] of openings) assert.ok(text.includes(`- page: "${page.slice(0, most)}" … and ${5000 - most} more characters\n`), `${most} of it are shown`);
+    assert.deepStrictEqual(openings.map(([text]) => text.includes('does not name the rest')), [true, true, false], 'where it names none, they are all there is to go by');
+
     const dir = path.join(tmp(), 'not made');
     await assert.rejects(run('Write to {{name}}', { values: { email: 'a@b.test' }, dir }), /there is no \{\{name\}\}: this run has \{\{email\}\}/);
     assert.ok(!fs.existsSync(dir));

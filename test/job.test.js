@@ -192,7 +192,7 @@ async function pageWith(complete) {
     const { complete, seen } = model(({ Product }) => [found({ price: Product === 'Lamp' ? '' : '$39', in_stock: 'yes' }, `read\n${Product}`)]);
     const lines = [];
     const result = await go('prices', { each: table, goal: 'Read the price of {{product}}', fill: ['price', 'in stock'], readOnly: true, complete, log: (line) => lines.push(line) });
-    assert.deepStrictEqual(seen, [{ Product: 'Kettle, red' }, { Product: 'Lamp' }], 'each run knows its own row, and only what the goal names');
+    assert.deepStrictEqual(seen, [{ Product: 'Kettle, red', maker: 'Acme' }, { Product: 'Lamp', maker: '' }], 'each run knows its own row, also what the goal does not name of it');
     assert.deepStrictEqual(lines.filter(line => line.startsWith('===')), ['=== row 2 (Kettle, red): done · price: $39, in stock: yes', '=== row 4 (Lamp): done · price: (empty), in stock: yes']);
     const [kettle, lamp] = result.rows.map(row => row.folder);
     assert.strictEqual(read('prices'), 'Product,maker,price,in stock,run status,run summary,run folder\n' +
@@ -235,7 +235,7 @@ async function pageWith(complete) {
     const next = { each: 'texts', goal: 'Shorten {{text}}', fill: ['short'], complete: translate.complete };
     await go('short', next);
     await go('texts', { retry: [3], complete: write.complete });
-    assert.deepStrictEqual([(await go('short', next)).ran, translate.seen.at(-1)], [[3], { text: `text ${n}` }]);
+    assert.deepStrictEqual([(await go('short', next)).ran, translate.seen.at(-1)], [[3], { name: 'Bob', mail: 'bob@b.test', text: `text ${n}` }]);
   });
 
   await test('a job takes its rows from another: those it has done, under the same numbers', async () => {
@@ -332,7 +332,7 @@ async function pageWith(complete) {
     const settings = { each: table, goal: 'Write to {{name}}' };
     await go('mail', { ...settings, complete: model(({ name }) => [click(), done('x', name === 'Ada')]).complete });
     fs.writeFileSync(table, 'id,name\n9,Ada\n2,Bob\n');
-    assert.deepStrictEqual(standing(await go('mail')), ['2 done', '3 check'], 'a column no run was given may change');
+    assert.deepStrictEqual(standing(await go('mail')), ['2 done', '3 check'], 'a column that the goal does not name may change');
 
     // A row was put in at the top: every number now stands for another row, and none of them can be settled.
     fs.writeFileSync(table, 'id,name\n0,Zoe\n1,Ada\n2,Bob\n');
@@ -345,7 +345,7 @@ async function pageWith(complete) {
     assert.deepStrictEqual(how(), ['row 2', '2-3', false]);
     const again = model(() => [click(), done('sent')]);
     assert.deepStrictEqual(standing(await go('mail', { done: [2], retry: [3], complete: again.complete })), ['2 done', '3 done']);
-    assert.deepStrictEqual([again.seen, how(), read('mail').split('\n').slice(1, 3).map(line => line.split(',').slice(0, 5).join())], [[{ name: 'Rob' }], [undefined, null, false], ['1,Adah,done,,x', '2,Rob,done,,sent']], 'what came of the one that was left stays');
+    assert.deepStrictEqual([again.seen, how(), read('mail').split('\n').slice(1, 3).map(line => line.split(',').slice(0, 5).join())], [[{ id: '2', name: 'Rob' }], [undefined, null, false], ['1,Adah,done,,x', '2,Rob,done,,sent']], 'what came of the one that was left stays');
 
     // Where no step was taken that can change something, one that was put right is run again. But what is there is not done
     // anew for rows that were moved.
@@ -386,11 +386,29 @@ async function pageWith(complete) {
     assert.strictEqual(writer.seen.length, 3);
   });
 
-  await test('a goal that names no column is given the whole row; one that names a wrong column is refused', async () => {
+  await test('a run is told all of its row but for what it fills in, and a row goes by what the goal names of it', async () => {
+    const { table, go, read } = place('name,mail,about,line\nAda,ada@b.test,maps,\nA. Lovelace,ada@b.test,engines,\nBob,bob@b.test,,\nBob,bob@b.test,,\n');
+    const writer = model(({ name }) => [click(), call('done', { success: true, summary: 'sent', changed: true, proof: '', values: { line: `Hi ${name}` } })]);
+    const mail = { each: table, goal: 'Write to {{mail}}', fill: ['line'], complete: writer.complete };
+    // Nobody is written to twice, whatever else the table says of them; and what is no plain copy can be told from one that is.
+    const once = await go('mails', mail);
+    assert.deepStrictEqual(once.rows.map(row => row.summary), ['sent', 'the same mail as row 2', 'sent', 'the same as row 4']);
+    assert.deepStrictEqual(writer.seen, [{ name: 'Ada', mail: 'ada@b.test', about: 'maps' }, { name: 'Bob', mail: 'bob@b.test', about: '' }]);
+    // A person can say that it is somebody else, and what the goal does not name can change without a row being another.
+    fs.writeFileSync(table, 'name,mail,about,line\nAda,ada@b.test,looms,\nA. Lovelace,ada@b.test,engines,\nBob,bob@b.test,,\nBob,bob@b.test,,\n');
+    assert.deepStrictEqual([(await go('mails', { retry: [3], complete: writer.complete })).ran, writer.seen.at(-1).name], [[3], 'A. Lovelace']);
+    assert.match(read('mails'), /^A\. Lovelace,ada@b\.test,engines,Hi A\. Lovelace,done,/m);
+    // Without a column in the goal it is the same, and two rows are one only when all of their texts are.
+    const all = await go('all', { ...mail, goal: 'Write to them' });
+    assert.deepStrictEqual([all.ran, all.rows[3].summary, Object.keys(writer.seen.at(-1))], [[2, 3, 4], 'the same as row 4', ['name', 'mail', 'about']]);
+  });
+
+  await test('a goal that names no column is given the whole row; one that names a wrong column, or nothing but columns, is refused', async () => {
     const { table, go, file } = place('name,phone\nAda,\n');
     const { complete, seen } = model(() => [click(), done('filled in')]);
     await go('form', { each: table, goal: 'Fill in the form', complete });
     assert.deepStrictEqual(seen, [{ name: 'Ada', phone: '' }]);
+    for (const goal of ['{{name}}', '{{name}}{{phone}}', ' {{ Name }}, {{phone}}! ']) await assert.rejects(go('other', { each: table, goal }), /the goal only names columns\. Say what to do with them, such as: Look up \{\{name\}\}$/);
     await assert.rejects(go('other', { each: table, goal: 'Call {{mobile}}' }), /the goal names \{\{mobile\}\}, and the table has no such column: it has name, phone/);
     await assert.rejects(go('other', { each: table, goal: 'Look up {{phone}}', fill: ['Phone'] }), /phone cannot be both given to the run and filled in by it/);
     await assert.rejects(go('other', { goal: 'Call {{phone}}' }), /there is no table/);
@@ -842,7 +860,8 @@ async function pageWith(complete) {
     for (price of ['$41', '$39', '$41']) await read();
     assert.deepStrictEqual(standing(await go('tell', { complete: teller.complete })), ['2 done', '3 done', '4 done'], 'the third is not taken for the first');
     assert.deepStrictEqual(teller.seen.map(t => t.now), ['$41', '$39', '$41']);
-    assert.deepStrictEqual(teller.seen[0], { sku: 'K1', was: '$39', now: '$41' });
+    const { when, ...first } = teller.seen[0];
+    assert.deepStrictEqual(first, { product: 'Kettle', sku: 'K1', changed: 'price', was: '$39', now: '$41' });
   });
 
   await test('without a table, the goal is done once', async () => {
@@ -896,6 +915,14 @@ async function pageWith(complete) {
     assert.deepStrictEqual(shown((await go('orders', { done: [6] })).proof), shown(proof));
     const looked = await go('looked', { each: table, goal: 'Look at {{name}}', complete: model(() => [click(), call('done', { success: true, summary: 'seen', changed: false, proof: '' })]).complete });
     assert.deepStrictEqual([looked.rows[0].status, looked.proof], ['done', null]);
+    // Nor does a name that the page has from the rest of the row; but a word that merely stands in some column is none.
+    const people = place('mail,name,list\nada@b.test,Ada,new\nbob@b.test,Bob,old\ncy@b.test,Cy,old\n');
+    for (const [name, said] of [['greeted', row => `Thanks, ${row.name}! We wrote to ${row.mail}`], ['plain', () => 'New message sent']]) {
+      const browser = siteBrowser(['ada@b.test Ada', 'bob@b.test Bob', 'cy@b.test Cy'].map(text => text.split(' ')).flatMap(([mail, name]) => [{ shows: '' }, { shows: `[@t1] "${said({ mail, name })}"` }]));
+      const { complete } = model(row => [call('navigate', { memo: 'm', url: '/' }), click(), call('done', { success: true, summary: 'sent', changed: true, proof: said(row) })]);
+      const { proof } = await people.go(name, { each: people.table, goal: 'Write to {{mail}}', browser, complete });
+      assert.deepStrictEqual([name, proof.rows, proof.others], [name, 3, []]);
+    }
     // The next job takes the table without the column, and one that only reads has none of its own.
     await go('look', { each: 'orders', goal: 'Look at {{name}}', readOnly: true, limit: 0 });
     assert.ok(read('look').startsWith('name,run status,run summary,run folder\n'));

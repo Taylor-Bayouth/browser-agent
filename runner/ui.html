@@ -160,12 +160,29 @@
   .composer:focus-within { border-color: color-mix(in srgb, var(--brand) 55%, var(--line)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand) 14%, transparent), var(--shadow); }
   .continuing { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 18px; background: var(--accent-soft); color: var(--accent-ink); font-size: 13.5px; font-weight: 500; border-bottom: 1px solid color-mix(in srgb, var(--brand) 25%, transparent); }
   .continuing span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .composer textarea { display: block; width: 100%; min-height: 88px; max-height: 46vh; padding: 20px 22px 10px; border: 0; outline: 0; resize: none; background: transparent; font-size: 17px; line-height: 1.5; }
-  .composer textarea::placeholder { color: var(--ink-3); }
+  /* A column that is named in a goal: the row's own text goes there. */
+  .column { padding: 1px .5em 2px; border: 0; border-radius: 7px; background: var(--accent-soft); color: var(--accent-ink); }
+  .column.lost { background: var(--bad-soft); color: var(--bad); }
+  /* The goal box: a field, and under it what one reads in it, set the same way and so in the same
+     places. The field itself shows the caret, what is selected and the wavy lines. */
+  .goalbox { display: grid; max-height: 46vh; overflow-y: auto; }
+  .goalbox > * { grid-area: 1 / 1; min-width: 0; min-height: 88px; margin: 0; padding: 20px 22px 10px; border: 0; font: 400 17px/1.5 var(--sans); white-space: pre-wrap; overflow-wrap: break-word; }
+  .goalbox textarea { width: 100%; height: 100%; outline: 0; resize: none; overflow: hidden; background: none; caret-color: var(--ink); -webkit-text-fill-color: transparent; }
+  #goalText { -webkit-user-select: none; user-select: none; }
+  #goalText.unsaid { color: var(--ink-3); }
+  /* A pill there takes the room of {{name}}: a brace at each end is the gap beside it, the next one is
+     inside it, and a _ reads as a space. (No room of its own, or the field and the text would part.) */
+  #goalText .column { padding: 0; box-shadow: -4px 0 var(--accent-soft), 4px 0 var(--accent-soft); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+  #goalText .column.lost { box-shadow: -4px 0 var(--bad-soft), 4px 0 var(--bad-soft); }
+  #goalText.unsaid .column { opacity: .7; }
+  #goalText i { font-style: normal; color: transparent; }
   /* What a table has, and what is written down: lines of words with fields in them. */
   .say { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 0 22px 10px; color: var(--ink-2); font-size: 14px; }
-  .say .example { padding: 3px 11px; font: 500 12.5px/1.6 var(--mono); }
-  .say .example small { color: var(--warn); font-size: 11.5px; }
+  .say .column { padding: 3px 10px 4px 8px; font-weight: 500; }
+  .say .column::before { content: '+'; margin-right: 5px; opacity: .65; }
+  .say .column:hover { background: color-mix(in srgb, var(--brand) 22%, var(--accent-soft)); }
+  .say .column small { color: var(--warn); font-size: 11.5px; }
+  .say > p { flex-basis: 100%; color: var(--ink-3); font-size: 13px; }
   .say .input { width: auto; max-width: 100%; height: 30px; padding: 0 10px; border-radius: 8px; }
   .c-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 14px 14px; }
   /* What can be added to a goal: a table, a clock. */
@@ -539,7 +556,10 @@
       <button class="btn ghost sm" id="continuingCancel" type="button">Start a new one instead</button>
     </div>
     <label class="sr" for="goal">What should the browser do?</label>
-    <textarea id="goal" rows="2" autofocus placeholder="Find the best-reviewed pour-over kettle under $100, and say why."></textarea>
+    <div class="goalbox">
+      <div id="goalText" aria-hidden="true"></div>
+      <textarea id="goal" rows="2" autofocus placeholder="Find the best-reviewed pour-over kettle under $100, and say why."></textarea>
+    </div>
     <div class="say" id="columns" hidden></div>
     <div class="say" id="writes" hidden><span id="fillBefore"></span><input class="input" id="fill" aria-label="What it writes down" autocomplete="off" autocapitalize="off" placeholder="price, in stock"><span id="fillAfter"></span></div>
     <div class="c-row">
@@ -1238,7 +1258,6 @@
   function putGoal(goal, folder = '') {
     $('goal').value = goal;
     form.folder.value = folder;
-    grow();
     formChanged();
   }
   // The windows it works in stay as they are. The rest was for one goal. (One that was typed, and made way
@@ -1262,12 +1281,7 @@
     const said = String(f[name]).trim();
     return said !== '' && said !== String(S.factory[name] ?? '');
   }
-  function grow() {
-    const box = $('goal');
-    box.style.height = 'auto';
-    box.style.height = `${box.scrollHeight + 2}px`;
-  }
-  $('goal').addEventListener('input', () => { grow(); formChanged(); });
+  $('goal').addEventListener('input', () => { drawGoal(); formChanged(); });
   $('fill').addEventListener('input', formChanged);
   $('composer').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); start(); } });
 
@@ -1341,9 +1355,10 @@
     const here = $('composer').parentNode.id === 'fileForm';
     const elsewhere = !here && S.files.some(({ id }) => id === idOf(f.each));   // it can be looked at, on its page
     redraw($('columns'), [table, elsewhere], () => !table.each ? [] : table.error ? [h('span', { class: 'err', text: sentence(table.error) }), elsewhere && h('a', { class: 'link', href: addressOfFile(table.each), text: 'Look at it' })] : table.columns && [
-      h('span', {}, elsewhere ? h('a', { class: 'link', href: addressOfFile(table.each), title: 'Look at them' }, count(table.rows, 'row')) : count(table.rows, 'row'), table.of > table.rows && `, the ones that are done of ${lots(table.of)}`, ', with'),
-      table.columns.map(column => h('button', { type: 'button', class: 'example', title: `Put the row's ${column} in the goal. A row without one is skipped.`, onclick: () => putColumn(column) },
-        column, table.empty[column] && h('small', { text: ` ${lots(table.empty[column])} empty` }))),
+      table.columns.map(column => h('button', { type: 'button', class: 'column', title: `Put the row's ${column} in the goal. A row without one is skipped, and so is one that has the same as another.`, onclick: () => putColumn(column) },
+        asWords(column), table.empty[column] && h('small', { text: ` ${lots(table.empty[column])} empty` }))),
+      h('p', {}, elsewhere ? h('a', { class: 'link', href: addressOfFile(table.each), title: 'Look at them' }, count(table.rows, 'row')) : count(table.rows, 'row'), table.of > table.rows && `, the ones that are done of ${lots(table.of)}`,
+        '. Each run sees all of its row: put a column in where its exact text goes.'),
     ]);
     $('columns').hidden = !f.each;
     $('writes').hidden = !f.every && !f.each && !f.fill;
@@ -1352,7 +1367,8 @@
     $('fill').placeholder = f.every && !onlyNew ? 'price' : 'a column, such as text';
     $('fill').size = Math.max($('fill').placeholder.length, $('fill').value.length) + 1;
 
-    $('goal').placeholder = table.columns ? `What should it do for every row? Click ${table.columns[0]}, or another column, to put it in.` : NO_GOAL;
+    $('goal').placeholder = table.columns ? `What should it do for every row? For example: look up {{${table.columns[0]}}} and …` : NO_GOAL;
+    drawGoal();
 
     // The sentence.
     $('windows').textContent = f.signedIn ? 'your signed-in windows' : 'a private window';
@@ -1389,6 +1405,93 @@
     drawForm();
   }
 
+  // The goal box. It holds the goal as it is, with {{name}} where a row's own text goes: that is what
+  // is saved, copied and sent. What one reads in it is drawn under it, with a pill for each column. So
+  // the browser goes on doing all that it does in a field, such as undoing, pasting and spelling.
+  const STAND_IN = /(\{\{[^{}]+\}\})/;   // (as in ./standins.js)
+  const plainly = (name) => name.replace(/\s+/g, ' ').trim().toLowerCase();
+  const asWords = (name) => name.trim().replace(/_+/g, ' ');
+  // Its parts: { text }, and of a column also its name. (A password's stand-in is no column.)
+  const partsOf = (goal) => goal.split(STAND_IN).map((text, i) => ({ text, name: i % 2 && !/^\{\{\s*password:/i.test(text) ? text.slice(2, -2) : null }));
+  // The same to be read somewhere else, where it is the goal for a table.
+  const asRead = (goal) => partsOf(goal).map(({ text, name }) => (name === null ? text : h('span', { class: 'column', text: asWords(name) })));
+  let pills = [];          // where they are in the box: [from, to]
+  function drawGoal() {
+    const { value, placeholder } = $('goal');
+    const has = (columns, name) => columns?.some(column => plainly(column) === plainly(name));
+    // One that the table does not have is shown to be missing, and so is one that there is no table for.
+    // (Until the table was read it is taken to have it. And {{…}} that is no column of anything is only text.)
+    const each = form.each?.value;
+    const isColumn = (name) => name !== null && Boolean(each || S?.files.some(file => has(file.columns, name)));
+    const isLost = (name) => !each || (table.columns ? !has(table.columns, name) : false);
+    const parts = partsOf(value || placeholder).map(({ text, name }) => ({ text, name: isColumn(name) ? name : null, lost: isColumn(name) && isLost(name) }));
+    let at = 0;
+    pills = !value ? [] : parts.map(({ text, name }) => [name, at, at += text.length]).filter(([name]) => name !== null).map(([, ...ends]) => ends);
+    $('goalText').classList.toggle('unsaid', !value);
+    const clear = (text) => h('i', { text });
+    redraw($('goalText'), parts, () => [parts.map(({ text, name, lost }) => (name === null ? text : [clear('{'),
+      h('span', { class: `column${lost ? ' lost' : ''}` }, clear('{'), name.split(/(_)/).map((part, i) => (i % 2 ? clear(part) : part)), clear('}')), clear('}')])), '\u200b']);
+  }
+  // Put a text in the place of a part of the goal, so that ⌘Z takes it back.
+  function write(text, from, to) {
+    const box = $('goal');
+    box.focus();
+    box.setSelectionRange(from, to);
+    if (document.execCommand(text ? 'insertText' : 'delete', false, text)) return;
+    box.setRangeText(text, from, to, 'end');
+    box.dispatchEvent(new Event('input'));
+  }
+  // A column goes in as a word of its own. The space after it makes way for a comma, or for the one that is typed.
+  let spare = -1;          // where the caret is just after such a space
+  function putColumn(column) {
+    const { value, selectionStart: from, selectionEnd: to } = $('goal');
+    const before = !from || /[\s([{<"'“‘«/@#=]$/.test(value.slice(0, from)) ? '' : ' ';
+    const after = /^[\s)\]>"'”’».,;:!?…/]/.test(value.slice(to)) ? '' : ' ';
+    write(`${before}{{${column}}}${after}`, from, to);
+    spare = after ? $('goal').selectionEnd : -1;
+  }
+  // A pill is one thing. Backspace takes it whole, with a space that would be one too many.
+  let byArrow = false;     // the caret is moved by an arrow key
+  $('goal').addEventListener('keydown', (e) => {
+    const { value, selectionStart: from, selectionEnd: to } = e.target;
+    byArrow = /^Arrow(Left|Right)$/.test(e.key);
+    if (e.isComposing || e.metaKey || e.ctrlKey || from !== to) return;
+    const put = (text, a, b) => { e.preventDefault(); if (a < b) write(text, a, b); };
+    const came = from === spare;
+    spare = -1;
+    if (came && e.key === ' ') put('', 0, 0);
+    else if (came && (/^[)\]>'”’».,;:!?…/]$/.test(e.key) || (e.key === '"' && value.slice(0, from).split('"').length % 2 === 0))) put(e.key, from - 1, from);
+    if (e.key !== 'Backspace' && e.key !== 'Delete') return;
+    const back = e.key === 'Backspace';
+    const gap = came ? 1 : !e.altKey ? 0 : (back ? /\s*$/.exec(value.slice(0, from)) : /^\s*/.exec(value.slice(from)))[0].length;
+    const pill = pills.find(([a, b]) => (back ? b === from - gap : a === from + gap));
+    if (!pill) return;
+    const [a, b] = [Math.min(pill[0], from), Math.max(pill[1], from)];
+    put('', a, b + (value[b] === ' ' && (!a || /\s/.test(value[a - 1])) ? 1 : 0));
+    if (value[a - 1] === ' ' && pills.some(([, to]) => to === a - 1)) spare = a;   // (and the next Backspace the pill before it)
+  });
+  // The caret stands before a pill or after it: an arrow goes over it, and a click goes to the nearer
+  // end. What is selected has a pill whole.
+  let ends = [0, 0];       // where the caret was, or what is selected
+  let dragging = false;    // it is being selected with the mouse
+  function settle() {
+    const box = $('goal');
+    if (document.activeElement !== box) return;
+    const now = [box.selectionStart, box.selectionEnd];
+    const [at, moves] = [now[0] === now[1], box.selectionDirection === 'backward' ? 0 : 1];
+    const next = now.map((place, i) => {
+      const [from, to] = pills.find(([from, to]) => from < place && place < to) || [place, place];
+      if (byArrow && (at || i === moves)) return place > ends[i] ? to : from;
+      return at ? (place - from < to - place ? from : to) : dragging ? place : i ? to : from;
+    }).sort((a, b) => a - b);
+    if (next.join() !== now.join()) box.setSelectionRange(...next, box.selectionDirection);
+    if (next[1] !== spare) spare = -1;
+    ends = next;
+  }
+  document.addEventListener('selectionchange', settle);
+  $('goal').addEventListener('pointerdown', () => { dragging = true; byArrow = false; });
+  for (const over of ['pointerup', 'pointercancel']) window.addEventListener(over, () => { if (dragging) { dragging = false; settle(); } });
+
   // The table: one that an earlier run or a job has saved, or a file on this Mac.
   let table = {};          // what is known of the one in the form: { each, columns, rows, error }
   const NO_GOAL = $('goal').placeholder;
@@ -1399,13 +1502,6 @@
   }
   // (It may have been changed in another program meanwhile.)
   window.addEventListener('focus', () => { if (table.each) lookAtTable(table.each); });
-  function putColumn(column) {
-    const box = $('goal');
-    box.setRangeText(`{{${column}}}`, box.selectionStart, box.selectionEnd, 'end');
-    box.focus();
-    grow();
-    formChanged();
-  }
   $('table').addEventListener('click', () => openMenu($('table'), [
     { text: 'Another file on this Mac…', hint: 'A CSV file, whose first line names the columns', pick: () => call('POST', '/choose').then(({ id }) => { if (id) { choose('each', id); soon(); } }, err => complain(err.message)) },
     ...S.files.filter(hasRows).map(file => ({ text: nameOf(file.id), hint: [amountOf(file)[0], when(file.at), short(sentence(originOf(file)), 70)].join(' · '), on: file.id === idOf(form.each.value), pick: () => choose('each', file.id) })),
@@ -1458,7 +1554,7 @@
   $('examples').append(...Object.entries(TO_TRY).map(([text, given]) => h('button', { type: 'button', class: 'example', text, onclick: () => again(given().goal, { ...S.defaults, ...given() }) })));
 
   function complain(text) {
-    $('formError').textContent = text ? sentence(text.replace(/^--/, '')) : '';
+    $('formError').replaceChildren(...asRead(text ? sentence(text.replace(/^--/, '')) : ''));
     $('formError').hidden = !text;
   }
   $('continuingCancel').addEventListener('click', () => {
@@ -1476,7 +1572,7 @@
     const [, column] = (!each && /\{\{([^{}]+)\}\}/.exec(goal)) || [];
     const wrong = !goal ? 'Type what the browser should do.'
       : each && fill && fill.split(',').every(isFull) ? `${fill} is there already in every row: fill in a column of another name.`
-      : column && S.files.some(file => file.columns?.includes(column.trim())) ? `The goal names {{${column}}}, and there is no table to take it from.` : '';
+      : column && S.files.some(file => file.columns?.some(name => plainly(name) === plainly(column))) ? `The goal names {{${column}}}, and there is no table to take it from.` : '';
     complain(wrong);
     if (!goal) $('goal').focus();
     return !wrong;
@@ -1667,7 +1763,7 @@
     const line = (name, ...said) => [h('dt', { text: name }), h('dd', {}, said)];
     const facts = [file.rows != null && (!job || job.form.each) && count(file.rows, 'row'), columns && !job && count(columns.length, 'column'), file.lines != null && count(file.lines, 'line'), file.size > 0 && sizeOf(file.size), `updated ${when(file.at).replace(/^(Today|Yesterday)/, word => word.toLowerCase())}`];
     const lines = [
-      job && line('Goal', job.goal, h('div', { class: 'chips' }, tagsOf({ ...job.form, each: '' }))),
+      job && line('Goal', job.form.each ? asRead(job.goal) : job.goal, h('div', { class: 'chips' }, tagsOf({ ...job.form, each: '' }))),
       run && line('Saved by', h('a', { class: 'link', href: addressOf(run.name), text: run.goal || run.name }), h('small', { text: isLive(file) ? 'Going now' : outcome(run).title })),
       parentOf(file) && line('Made from', linkTo(parentOf(file)), file.column && `, with a line of ${file.lists.join(' and ') || 'a list'} for each row`, file.out && `, without ${file.column ? `${count(file.out, 'row')} not done` : count(file.out, 'line')}`,
         source?.at > file.at && job && !job.error && !job.gone && !job.due && !S.running && h('small', {}, `${nameOf(source.id)} has changed since. `, h('button', { class: 'link', title: 'What is done stays done', onclick: () => begin({ folder: job.name, limit: 0 }).catch(sorry) }, 'Take over what is new')),
@@ -1918,7 +2014,7 @@
     const settle = (rows, text) => h('button', { class: 'link', onclick: () => settled(rows) }, text);
     const runAgain = (rows, text) => !inBox(job) && h('button', { class: 'link', disabled: S.running, onclick: () => begin({ folder: job.name, retry: rows }).catch(sorry) }, text);
     const [first] = /^\d*/.exec(job.others);   // (the row that the error is about, and all that are like it)
-    if (job.error) return h('div', { class: 'standing' }, job.stands && h('p', { text: sentence(job.stands) }), h('p', { class: 'err', text: sentence(job.error) }),
+    if (job.error) return h('div', { class: 'standing' }, job.stands && h('p', { text: sentence(job.stands) }), h('p', { class: 'err' }, asRead(sentence(job.error))),
       job.left > 0 && !job.moved && h('p', { text: 'Has its table another name or place now? Choose it again with “Change the goal”: what was done stays done.' }),
       job.others && h('div', { class: 'settle' }, settle(first, `Leave row ${first} as done`), runAgain(first, `Run row ${first} again`)),
       job.others && job.others !== first && h('div', { class: 'settle' }, `The same goes for rows ${job.others}. `, settle(job.others, 'Leave them all as done'), runAgain(job.others, 'Run them all again')),
@@ -1936,7 +2032,8 @@
       job.before > 0 && h('ul', {}, h('li', {}, !job.form.each ? 'It was done before the goal was changed. ' : `${count(job.before, 'row')} ${job.before > 1 ? 'were' : 'was'} done before the goal or ${job.before > 1 ? 'their' : 'its'} texts were changed. `,
         job.harmless && !inBox(job) && [runAgain(job.earlier, job.before > 1 ? 'Do them again' : 'Do it again'), '. What is new takes the place of what is there.'])),
       job.skipped.length > 0 && h('ul', {}, job.skipped.map(({ why, n, rows }) => h('li', {}, `${count(n, 'row')} skipped (${why}): ${short(rows, 60)}. `,
-        job.harmless && job.tried > 0 && why.startsWith('the same as') && runAgain(rows, n > 1 ? 'Run them as well' : 'Run it as well')))),
+        // (A plain copy of a row that something was sent for is not to be done twice. One that only has the same address may be somebody else.)
+        job.tried > 0 && why.startsWith('the same ') && (job.harmless || !why.startsWith('the same as')) && runAgain(rows, n > 1 ? 'Run them as well' : 'Run it as well')))),
       job.toCheck > 0 && h('ul', {},
         job.check.map(({ row, label, summary, folder }) => h('li', { class: 'check' },
           h('a', { href: addressOf(folder), title: 'What this run did', text: sentence(label) }), ` may have been done: ${short(summary, 200)}`,
@@ -1983,7 +2080,6 @@
     const id = idOf(jobNamed(folder) ? folder : form.each.value);
     location.hash = S.files.some(file => file.id === id) ? addressOfFile(id) : '';
     route();
-    grow();   // (the box was out of sight until now)
     $('goal').focus();
   }
   $('openRuns').addEventListener('click', () => reveal({ runs: true }));
@@ -2012,14 +2108,13 @@
       filled = true;
       setUpForm();
       fillForm(S.defaults);
-      if ($('goal').value) grow();
     }
     $('setup').hidden = ready();
     $('setupSub').textContent = S.settings.model ? 'The model is set. It still needs a key.' : 'It takes a model id and, for most servers, a key.';
     $('going').hidden = !S.running;
     $('goingText').textContent = S.question ? 'It waits for your answer.' : 'A run is going.';
     $('goingLink').textContent = S.question ? 'Answer it' : 'Watch it';
-    $('goingGoal').textContent = S.running ? [rowOfJob(), S.goal].filter(Boolean).join(': ') : '';
+    $('goingGoal').replaceChildren(...(S.running ? [rowOfJob() && `${rowOfJob()}: `, ...theGoal(S)] : []));
     canStart(!S.running);
     $('start').title = S.running ? 'A run is going. One run works at a time.' : '';
     drawFiles();
@@ -2176,6 +2271,8 @@
   let resultFor = null;    // the run whose end is on the page
   // Which row of a job's table it is on, in words: "Row 3 (Kettle), 2 of 12".
   const rowOfJob = () => (S.options?.row ? `${sentence(S.options.row.label)}, ${S.options.row.at} of ${S.options.row.of}` : '');
+  // Its goal, in which only a row of a table has columns.
+  const theGoal = ({ goal, options }) => (options?.row ? asRead(goal) : [goal]);
   const HELD = {
     'not-frontmost': 'Its Chrome window is not in front, so it waits. It uses the real mouse and keyboard, and only in its own window.',
     'user-active': 'Waiting while you use the mouse or keyboard. It carries on when you stop.',
@@ -2195,7 +2292,7 @@
       pill.className = `pill ${state[0]}`;
       if ($('stateText').textContent !== state[1]) $('stateText').textContent = state[1];
       $('stop').disabled = S.stopping;
-      $('runGoal').textContent = S.goal;
+      $('runGoal').replaceChildren(...theGoal(S));
       const o = S.options;
       redraw($('runChips'), o, () => [
         o.job && tag(o.job), o.row && tag(rowOfJob()), o.continued && tag('Continues an earlier run'), tagsOf({ ...o.form, model: o.model }, true),
@@ -2355,7 +2452,7 @@
     const main = saved.find(file => file.columns) || saved.find(file => file.lines);
     const line = (name, ...said) => [h('dt', { text: name }), h('dd', ...said)];
     const lines = [
-      r.goal && line('Goal', { text: r.goal }),
+      r.goal && line('Goal', {}, table ? asRead(r.goal) : r.goal),
       // One that was changed shows where it started, and why it moved.
       r.finishLine && line('Finish line', { text: r.finishLine },
         versions.length > 1 && h('small', { text: `It was first: ${versions[0].line} Changed because: ${versions.at(-1).why || 'no reason was given'}` })),
