@@ -1137,6 +1137,21 @@ async function osGateSuite() {
     assert.deepStrictEqual([aside.away, events], [false, []]);
   });
 
+  await test('step aside: the click that started the run is not using the Mac, however late the browser was there', async () => {
+    let [at, quiet] = [5000, 800];
+    const { aside, events } = stepAsideWith(() => quiet, { now: () => at, pollMs: 1e6 });
+    aside.start();
+    try {
+      await aside.poll();
+      [at, quiet] = [5100, 900];
+      await aside.poll();
+      assert.deepStrictEqual([aside.away, events], [false, []]);
+      [at, quiet] = [5400, 300];   // but this was after it
+      await aside.poll();
+      assert.deepStrictEqual([aside.away, events], [true, ['hide']]);
+    } finally { await aside.stop(); }
+  });
+
   await test('step aside, side by side: the browser only waits, and carries on sooner when the person stays with the two windows', async () => {
     let quiet = 60000;
     let where = 'here';
@@ -4375,7 +4390,7 @@ async function browserSuite() {
     session.minimizeWindow = async () => { windows.push('minimized'); return true; };
     session.restoreWindow = async () => { windows.push('restored'); return true; };
     await browser.observe();
-    quiet = 50;   // the person touches the mouse
+    quiet = 0;    // the person touches the mouse
     const aside = browser._exec.backend.stepAside;
     await aside.poll();
     assert.strictEqual(aside.away, true);
@@ -4411,7 +4426,7 @@ async function browserSuite() {
       await browser.observe();
       // They write on the page beside it.
       writing = true;
-      await poll({ front: PAGE_PID, quiet: 50 });
+      await poll({ front: PAGE_PID, quiet: 0 });
       assert.deepStrictEqual([windows, browser.holdState()], [[], { reason: 'user-active', secondsLeft: 2 }]);
       let clicked = false;
       const call = browser.call(toolCall('click', { ref: '@e1' })).then(r => { clicked = r.ok; });
@@ -4425,7 +4440,7 @@ async function browserSuite() {
       assert.deepStrictEqual([clicked, windows, front], [true, ['placed at 380'], CHROME_PID]);
       // With that window gone it is as without one: put away, and back over all of the screen.
       place = null;
-      await poll({ quiet: 50 });
+      await poll({ quiet: 0 });
       assert.deepStrictEqual([windows.at(-1), browser.holdState()], ['minimized', { reason: 'away', secondsLeft: 2 }]);
       await poll({ quiet: 2000 });
       assert.deepStrictEqual([windows.at(-1), browser.holdState()], ['filled the screen', null]);
@@ -5936,6 +5951,20 @@ async function connectSuite() {
         } finally { require.cache[browserPath] = cached; }
       });
     }
+    // Chrome is started where the host's window is to leave room, and put where it has.
+    const setup = require('../lib/preflight');
+    const { preflight } = setup;
+    const wide = { left: 500, top: 38, width: 1012, height: 944 };
+    let started;
+    await withBrowser({ tabs: [{ id: 'GMAIL' }] }, async (_, world) => {
+      delete require.cache[browserPath];
+      setup.preflight = async (how) => { started = how.place; return { port: 9222 }; };
+      try {
+        const browser = await require('../lib/browser').openBrowser({ beside: { place: () => (started ? wide : place) }, outputDir: scratchDir(), config: TEST_CONFIG });
+        assert.deepStrictEqual([started, world.bounds], [place, wide]);
+        await browser.close();
+      } finally { require.cache[browserPath] = cached; setup.preflight = preflight; }
+    });
   });
 
   await test('privateWindow cannot be combined with url, or with a session passed in', async () => {
