@@ -370,8 +370,8 @@ export declare class Session {
   switchToTab(id: string): Promise<void>;
   /**
    * Close a tab (moving off it first when it is the current one); the last tab
-   * is not closed. Resolves once the tab is no longer listed, or after two
-   * seconds when its page refuses to close.
+   * is not closed. Resolves once the tab is no longer listed; rejects when it
+   * is still open after two seconds (its page may be asking whether to leave).
    */
   closeTab(id: string): Promise<void>;
   /**

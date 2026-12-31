@@ -2951,6 +2951,18 @@ async function dialogsTabsFilesSuite() {
     await browser.close();
   });
 
+  await test('closing the tab being read when its page refuses: an error, which says where the session is now', async () => {
+    const { browser, session } = await openTestBrowser([makeBrief]);
+    session.tabList.push({ id: 'T2', url: 'http://example.test/two', title: 'Two' });
+    await browser.observe();
+    // As Session.closeTab does it: off the tab first, and then the tab stays open.
+    session.closeTab = async () => { await session.switchToTab('T2'); throw new Error('the tab is still open'); };
+    const kept = await browser.call(toolCall('close_tab', { tab: 1 }));
+    assert.strictEqual(kept.ok, false);
+    assert.match(kept.summary, /could not close tab 1: the tab is still open, and moved to tab 2$/);
+    await browser.close();
+  });
+
   // File choosers.
   await test('upload_file: only a file in the upload folder can be given', () => {
     const dir = scratchDir();
@@ -5910,7 +5922,7 @@ async function connectSuite() {
     });
   });
 
-  await test('closing a tab lasts until Chrome no longer lists it; a page that refuses to close does not hold it up', async () => {
+  await test('closing a tab lasts until Chrome no longer lists it; a page that refuses to close is an error', async () => {
     const world = { tabs: [{ id: 'A' }, { id: 'B' }, { id: 'C' }] };
     await withBrowser(world, async ({ connect }) => {
       const session = await connect({ port: 9222 });
@@ -5923,13 +5935,13 @@ async function connectSuite() {
       await session.closeTab('B');
       assert.deepStrictEqual((await session.tabs()).map(t => t.id), ['A', 'C']);
 
-      // "Leave this page?": the tab stays. (The clock is run ahead, so that the
-      // test does not sit out the whole limit.)
+      // "Leave this page?": the tab stays, and the caller is told. (The clock is
+      // run ahead, so that the test does not sit out the whole limit.)
       Target.closeTarget = async () => {};
       const { now } = Date;
       let ahead = 0;
       Date.now = () => now() + (ahead += 500);
-      try { await session.closeTab('C'); } finally { Date.now = now; }
+      try { await assert.rejects(session.closeTab('C'), /still open/); } finally { Date.now = now; }
       assert.deepStrictEqual((await session.tabs()).map(t => t.id), ['A', 'C']);
       assert.strictEqual(await session.followActiveTab(true), false, 'a tab that stayed is not taken for a new one');
     });

@@ -320,7 +320,7 @@ async function run(goal, opts = {}) {
       if (!signedIn || !browser.session?.closeTab) return;
       let closed = 0;
       for (const id of openedTabs) {
-        try { await browser.session.closeTab(id); closed++; } catch { /* already closed, or the last tab */ }
+        try { await browser.session.closeTab(id); closed++; } catch { /* already closed, the last tab, or one that refuses to close */ }
       }
       if (closed) log(`closed ${plural(closed, 'tab')} this run opened`);
     };
