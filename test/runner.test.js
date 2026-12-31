@@ -1375,9 +1375,11 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
     // Started in a folder of its own, with a home of its own: it reads and writes nothing of the person's.
     const home = tmp();
     const runsDir = path.join(home, 'my runs');
-    const child = spawn(process.execPath, [cli, '--no-open', '--private', '--no-step-aside', '--max-turns', '7', '--model', 'flag-model', '--runs-dir', runsDir],
-      { cwd: home, env: { PATH: process.env.PATH, HOME: home }, stdio: ['ignore', 'ignore', 'pipe'] });
-    try {
+    const children = [];
+    const start = async () => {
+      const child = spawn(process.execPath, [cli, '--no-open', '--private', '--no-step-aside', '--max-turns', '7', '--model', 'flag-model', '--runs-dir', runsDir],
+        { cwd: home, env: { PATH: process.env.PATH, HOME: home }, stdio: ['ignore', 'ignore', 'pipe'] });
+      children.push(child);
       const address = await new Promise((resolve, reject) => {
         let said = '';
         const late = setTimeout(() => reject(new Error(`no address after 10 s: ${said}`)), 10000);
@@ -1388,12 +1390,32 @@ const { test, finished, tmp, fakeBrowser, siteBrowser, call, done, scripted, go,
         });
         child.on('exit', code => { clearTimeout(late); reject(new Error(`it ended (${code}): ${said}`)); });
       });
+      return { child, address };
+    };
+    try {
+      const { child, address } = await start();
       const url = new URL(address);
       assert.strictEqual((await fetch(address)).status, 200);
       const state = await (await fetch(`${url.origin}/state`, { headers: { 'x-token': url.searchParams.get('t') } })).json();
       assert.deepStrictEqual([state.running, state.defaults.signedIn, state.defaults.stepAside, state.factory.stepAside, state.defaults.maxTurns, state.settings.model, state.where.runsDir, state.runs, state.jobs],
         [false, false, false, true, 7, 'flag-model', runsDir, [], []]);
-    } finally { child.removeAllListeners('exit'); child.kill(); }
+
+      // Started again, it takes the place of the one that was open, which ends by itself.
+      const ended = new Promise(resolve => child.on('exit', resolve));
+      const second = await start();
+      assert.deepStrictEqual([await ended, second.address === address, (await fetch(second.address)).status], [0, false, 200]);
+      // Not while a run is going there: that one is left alone. And what the address leads to can be gone, or something else.
+      const asked = [];
+      const other = require('http').createServer((req, res) => { asked.push([req.method, req.url, req.headers['x-token']]); res.end(asked.length > 1 ? 'hello' : '{"busy":true}'); });
+      await new Promise(resolve => other.listen(0, '127.0.0.1', resolve));
+      const elsewhere = `http://127.0.0.1:${other.address().port}/?t=abc`;
+      fs.writeFileSync(path.join(home, '.browser-agent', 'open.json'), JSON.stringify({ address: elsewhere }));
+      await assert.rejects(start(), (err) => err.message.startsWith('it ended (0): browser-agent is open already, and a run is going there') && err.message.includes(elsewhere));
+      assert.deepStrictEqual(asked, [['POST', '/quit', 'abc']]);
+      assert.strictEqual((await fetch((await start()).address)).status, 200);
+      other.close();
+      other.closeAllConnections();
+    } finally { for (const child of children) { child.removeAllListeners('exit'); child.kill(); } }
   });
 
   await test('an option is told about wherever it can be given, and takes only what it can be', () => {

@@ -205,7 +205,7 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   // No goal: the start page, which has a box for it and for everything else.
   // (A job has its goal from the first time.)
-  if (!args.goal && !args.job) { require('./ui').openStartPage(args); return; }
+  if (!args.goal && !args.job) return require('./ui').openStartPage(args);
   const attended = Boolean(process.stdin.isTTY);
   const need = (what, question, options) => {
     if (!attended) usage(`no ${what} given, and this is not a terminal to ask on. Set it in the environment or in .env`);

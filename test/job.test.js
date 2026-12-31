@@ -1202,6 +1202,40 @@ async function pageWith(complete) {
     } finally { page.close(); }
   });
 
+  await test('a start page that is started again goes on with what the one before was watching, and waits for a run that is going', async () => {
+    let answers = [];
+    const run = async (goal, { dir, ask }) => {
+      answers.push(goal);
+      if (goal === 'Ask me') await ask('Which one?');
+      return { status: 'done', success: true, summary: 'found it', dir, files: [], turns: 1, tokens: { in: 0, out: 0, cached: 0 }, cost: null, filled: {}, proof: null };
+    };
+    const dir = tmp();
+    let quits = 0;
+    const first = await startPage({ dir, run, quit: () => { quits++; } });
+    let before;
+    try {
+      for (const [name, every] of [['kettle', '6h'], ['mug', '0.003m']]) { await first.api('POST', '/run', { goal: `Read the price of the ${name}`, folder: name, readOnly: true, every, maxTurns: '5' }); await first.state(); }
+      await first.api('POST', '/run', { goal: 'Ask me' });
+      await first.state(now => now.question);
+      assert.deepStrictEqual((await first.api('POST', '/quit')).body, { busy: true });
+      await first.api('POST', '/answer', { text: 'the blue one' });
+      await first.state();
+      before = (await first.api('POST', '/quit')).body;
+      assert.deepStrictEqual([before.runsDir, before.watching.map(([name, { maxTurns }]) => [name, maxTurns])], [first.runsDir, [['kettle', 5], ['mug', 5]]]);
+      await new Promise(resolve => setTimeout(resolve, 700));
+      assert.strictEqual(quits, 1);
+    } finally { first.close(); }
+    answers = [];
+    const second = await startPage({ dir, run, before });
+    try {
+      const { jobs } = await second.state(now => !now.running && answers.length && now.jobs.every(({ next }) => next) && Date.parse(now.jobs[0].next) - Date.now() > 5 * 3600000);
+      assert.deepStrictEqual([jobs.map(({ name }) => name), [...new Set(answers)]], [['kettle', 'mug'], ['Read the price of the mug']], 'the one that is due is run, and the other waits for its hour as before');
+    } finally { second.close(); }
+    // (In another runs folder one of that name is another.)
+    const elsewhere = await startPage({ dir, run, before: { ...before, runsDir: tmp() } });
+    try { assert.deepStrictEqual((await elsewhere.state()).jobs.map(({ next }) => next), [null, null]); } finally { elsewhere.close(); }
+  });
+
   await test('the jobs on the clock go in turn: the one that has been due the longest is next', async () => {
     const ran = [];
     const page = await pageWith(async ({ messages }) => {
