@@ -72,6 +72,14 @@ async function pageWith(complete) {
     assert.deepStrictEqual(read('name,sells,mail\nAda,mugs, plates, and more,ada@b.test\nBob,"quoted, already",bob@b.test\nCy, plain,cy@b.test\n'),
       [['Ada', 'mugs, plates, and more', 'ada@b.test'], ['Bob', 'quoted, already', 'bob@b.test'], ['Cy', 'plain', 'cy@b.test']]);
     assert.deepStrictEqual(read('name, sells, mail\nAda, "mugs, plates" , ada@b.test\n'), [['Ada', 'mugs, plates', 'ada@b.test']], 'spaces after every comma are no part of the text');
+    assert.deepStrictEqual(read('name,sells,note\nAda,mugs, plates,\nBob,x,\n'), [['Ada', 'mugs, plates', ''], ['Bob', 'x', '']], 'also when the last value is empty, and the line could pass for a whole one');
+    // A number with a comma in it, if the other lines do not speak against it.
+    assert.deepStrictEqual(read('name,mail,readers\nAda,ada@b.test,12,500\nBob,bob@b.test,about 1,200,000 a month\nCy,cy@b.test,900\nDi, D.,di@b.test,$1,250\n'),
+      [['Ada', 'ada@b.test', '12,500'], ['Bob', 'bob@b.test', 'about 1,200,000 a month'], ['Cy', 'cy@b.test', '900'], ['Di, D.', 'di@b.test', '$1,250']]);
+    for (const [text, why] of [
+      ['a,b,c\nx,12,500\ny,z,12,500\n', 'two such numbers can stand side by side'], ['a,mail,b,c\nx,x@b.test,3,90\ny,z,y@b.test,12,500\n', 'an address would stand in another column'],
+      ['a,b\nx,12,50\ny,1\n', 'that is no number'], ['a,b\nx,2012,500\ny,1\n', 'nor is that'], ['a,b\nx,y,\n', 'nor does an empty value too many explain itself'],
+    ]) assert.throws(() => read(text), /A value with "," in it needs quotes around it/, why);
     for (const [text, why] of [
       ['a,b,c\nx,y,z,w\n', 'nothing says which belong together'], ['a, b, c\nx,y, z,w\n', 'where the first line has spaces after its commas too, that says nothing'],
       ['a,b,c\nx, y, z, w\n', 'too few are left'], ['a,b,c\nw,x, y,z,1\n', 'too many are left'],

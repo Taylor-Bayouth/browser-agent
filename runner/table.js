@@ -63,19 +63,26 @@ function records(text, separator) {
   return found;
 }
 
-// The values of a record, or null when there are more than `width`. Text with commas in it
-// and no quotes around it has come apart: in a file whose first line has no spaces after
-// its commas (`tidy`), a value that has one in front goes on with the text before it. That
-// counts only when the record comes out right then.
-function valuesOf({ cells, loose }, { width, separator, tidy }) {
-  if (isEmpty(cells.slice(width))) return cells;
-  const joined = [];
-  for (const [i, cell] of cells.entries()) joined.push(i && loose[i] ? `${joined.pop()}${separator} ${cell}` : cell);
-  return tidy && joined.length >= width && isEmpty(joined.slice(width)) ? joined : null;
-}
-
 // What a value looks like, to show a person how a line came apart without quoting it.
-const kindOf = (value) => (!value.trim() ? 'nothing' : /^\S+@\S+\.\S+$/.test(value) ? 'e-mail address' : /^(https?:\/\/|www\.)\S+$/i.test(value) ? 'link' : /^[\d\s.,$€£%+()/-]+$/.test(value) ? 'number' : 'text');
+const kindOf = (value) => (!value.trim() ? 'nothing' : /^[^\s,;]+@[^\s,;]+\.[^\s,;]+$/.test(value) ? 'e-mail address' : /^(https?:\/\/|www\.)\S+$/i.test(value) ? 'link' : /^[\d\s.,$€£%+()/-]+$/.test(value) ? 'number' : 'text');
+
+// The values of a record, or null when there are more than the first line has (`width`).
+// Text with commas in it and no quotes around it has come apart. It is put together again
+// where the file itself says how it was meant, and only when the record then comes out
+// right: where the first line has no spaces after its commas (`tidy`), a value that has one
+// in front goes on with the text before it. With `kinds`, so do three digits after a comma
+// with the number before them (12,500), if every other value is then of a kind that its
+// column has in the other lines. (An empty value too many counts as well: that is what a
+// line looks like whose text has come apart, and whose last value is empty.)
+const isOneNumber = (a, b) => /(?:^|[\s$€£~(+-])\d{1,3}$/.test(a) && /^\d{3}(?!\d)/.test(b);
+function valuesOf({ cells, loose }, { width, separator, tidy }, kinds) {
+  if (cells.length <= width) return cells;
+  const goesOn = (i) => (loose[i] ? tidy : Boolean(kinds) && isOneNumber(cells[i - 1], cells[i]));
+  const values = [];
+  for (const [i, cell] of cells.entries()) values.push(i && goesOn(i) ? `${values.pop()}${separator}${loose[i] ? ' ' : ''}${cell}` : cell);
+  const fits = (value, c) => !value || !kinds[c]?.size || kinds[c].has(kindOf(value)) || /\d,\d{3}(?!\d)/.test(value);
+  return values.length === width && (!kinds || values.every(fits)) ? values : null;
+}
 
 // Read a table: { columns, separator, rows: [{ n, values }], mended, wrong }. `n` is the number
 // a spreadsheet shows beside the row (the header is 1), so that a row named to a
@@ -99,13 +106,19 @@ function readTable(file, { leaveOut = false } = {}) {
   const twice = columns.find((column, i) => columns.findIndex(other => other.toLowerCase() === column.toLowerCase()) < i);
   if (twice) throw new Error(`${name} has two columns named ${twice}`);
 
-  const shape = { width: columns.length, separator, tidy: !all[0].loose.includes(true) };
+  const shape = { width: all[0].cells.length, separator, tidy: !all[0].loose.includes(true) };
+  const read = all.map(record => valuesOf(record, shape));
+  // What the lines that add up say of those that do not. (Where two numbers stand side by side in
+  // them, as 12 and 500 would, a comma between two is no sign that they are one.)
+  const good = read.includes(null) ? read.slice(1).filter(Boolean) : [];
+  const kinds = separator === ',' && !good.some(cells => cells.some((cell, c) => c && isOneNumber(cells[c - 1], cell)))
+    && columns.map((_, c) => new Set(good.map(cells => kindOf(cells[c] ?? ''))));
   const rows = [];
   const mended = [];
   const wrong = [];
   for (const [i, record] of all.entries()) {
     if (!i || isEmpty(record.cells)) continue;
-    const cells = valuesOf(record, shape);
+    const cells = read[i] || (kinds && valuesOf(record, shape, kinds));
     if (!cells) { wrong.push(record); continue; }
     if (cells !== record.cells) mended.push(i + 1);
     const values = Object.fromEntries(columns.map((column, c) => {
@@ -131,7 +144,7 @@ function misfit(text) {
   let all;
   try { all = records(text, separatorOf(text)); } catch (err) { return err.message; }
   const [first, ...others] = all;
-  const wrong = others.find(({ cells }) => !isEmpty(cells.slice(first.cells.length)));
+  const wrong = others.find(({ cells }) => cells.length > first.cells.length);
   return wrong ? `a row has ${wrong.cells.length} values, and the first line names ${first.cells.length}: ${wrong.cells.join(',').slice(0, 80)}` : null;
 }
 

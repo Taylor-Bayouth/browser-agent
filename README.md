@@ -340,9 +340,9 @@ leave some out, take them out of a copy of its `table.csv` and give that.
 
 Text with commas in it needs quotes around it in a CSV file. Where that was
 forgotten the file is read all the same, as long as it is clear what belongs
-together ("mugs, plates": a comma with a space after it, in a file that has none
-after the others). If it is not, the table is refused, and it says which line went
-wrong. A run cannot save such a row in the first place.
+together: "mugs, plates", with a space after the comma in a file that has none after
+the others, or a number such as 12,500. If it is not, the table is refused, and it
+says which line went wrong. A run cannot save such a row in the first place.
 
 To give every row something of its own, such as a code or a link, choose **Add a column
 from a list** on the table's page on the start page. Drop the files with the list
