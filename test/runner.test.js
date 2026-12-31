@@ -731,6 +731,9 @@ const { test, finished, tmp, inHome, fakeChromes, startPage, fakeBrowser, siteBr
     browser.call = async () => { throw new Error('the driver stopped'); };
     const { result } = await go([[call('click', { memo: 'm', ref: '@e1' })]], { browser });
     assert.deepStrictEqual([result.status, result.success, result.summary], ['failed', false, 'the driver stopped']);
+    // A key that the model's server refuses is said to be that, whatever the server calls it.
+    const refused = await run('x', { dir: tmp(), browser: fakeBrowser(), statusIcon: false, log: () => {}, complete: async () => { throw Object.assign(new Error('401 User not found.'), { status: 401 }); } });
+    assert.match(refused.summary, /refused the API key.*401 User not found.*Settings/);
   });
 
   await test('an abort signal stops the run before the next turn', async () => {
@@ -1148,7 +1151,7 @@ const { test, finished, tmp, inHome, fakeChromes, startPage, fakeBrowser, siteBr
       },
       models: async (url, init) => {
         asked.push({ url, auth: init.headers.authorization || null });
-        if (url.includes('refuses')) return { ok: false, status: 401, json: async () => ({}) };
+        if (url.includes('refuses') || (url.endsWith('/key') && url.includes('openrouter') && init.headers.authorization === 'Bearer sk-or-gone')) return { ok: false, status: 401, json: async () => ({}) };
         if (url.includes('down')) throw new Error('connect ECONNREFUSED');
         return { ok: true, status: 200, json: async () => ({ data: [{ id: 'b' }, { id: 'a' }, { id: 'b' }, { nope: 1 }] }) };
       },
@@ -1209,6 +1212,10 @@ const { test, finished, tmp, inHome, fakeChromes, startPage, fakeBrowser, siteBr
       assert.strictEqual(asked.at(-1).auth, null);
       assert.strictEqual((await api('POST', '/models', { baseURL: 'https://refuses.example/v1' })).body.error, 'the server wants a key');
       assert.strictEqual((await api('POST', '/models', { baseURL: 'https://refuses.example/v1', apiKey: 'k' })).body.error, 'the server refused the key');
+      // OpenRouter lists its models for any key, or none: there the key itself is asked about.
+      const router = async (apiKey) => (await api('POST', '/models', { baseURL: 'https://openrouter.ai/api/v1', apiKey })).body;
+      assert.deepStrictEqual([await router('sk-or-good'), asked.at(-1).url], [{ models: ['a', 'b'] }, 'https://openrouter.ai/api/v1/key']);
+      assert.deepStrictEqual([await router('sk-or-gone'), await router('')], [{ error: 'the server refused the key' }, { error: 'the server wants a key' }]);
       assert.match((await api('POST', '/models', { baseURL: 'https://down.example/v1' })).body.error, /could not be reached: connect ECONNREFUSED/);
       assert.match((await api('POST', '/models', { baseURL: 'file:///etc/passwd' })).body.error, /http:\/\/ or https:\/\//);
 

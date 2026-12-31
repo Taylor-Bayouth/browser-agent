@@ -63,9 +63,15 @@ async function modelsOf(form, env, get) {
   // The key that was typed; or the saved one, for the server it was saved for and no other.
   const saved = form.removeKey === true || server !== serverOf(env.OPENAI_BASE_URL) ? '' : env.OPENAI_API_KEY;
   const key = String(form.apiKey ?? '').trim() || saved;
+  const ask = (what) => get(`${server}/${what}`, { headers: key ? { authorization: `Bearer ${key}` } : {}, signal: AbortSignal.timeout(10000) });
   let res;
   try {
-    res = await get(`${server}/models`, { headers: key ? { authorization: `Bearer ${key}` } : {}, signal: AbortSignal.timeout(10000) });
+    res = await ask('models');
+    // OpenRouter shows its models to everyone, so that says nothing of the key. What it knows of the key does.
+    if (res.ok && /(^|\.)openrouter\.ai$/.test(new URL(server).hostname)) {
+      const known = key ? await ask('key') : { status: 401 };
+      if (known.status === 401 || known.status === 403) res = known;
+    }
   } catch (err) {
     throw new Error(err?.name === 'TimeoutError' ? 'the server did not answer in 10 seconds' : `the server could not be reached: ${err?.cause?.message || err?.message || err}`);
   }

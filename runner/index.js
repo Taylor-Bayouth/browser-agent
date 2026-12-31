@@ -678,7 +678,8 @@ async function run(goal, opts = {}) {
   } catch (err) {
     if (signal.aborted) return finish('stopped', 'stopped by the user');
     if (err === timeLimit || remainingMs() <= 0) return finish('stopped', timeLimit.message);
-    return finish('failed', err?.message || String(err));
+    const said = err?.message || String(err);
+    return finish('failed', err?.status === 401 ? `the model server refused the API key, or was given none (it said: ${said}). Put one that works under Settings on the start page, or in .env as OPENAI_API_KEY` : said);
   } finally {
     clearInterval(iconTimer);
     icon?.close();
