@@ -94,12 +94,22 @@ function folderCount(names) {
   return `${plural(names.length, 'file')}: ${shownTypes.join(', ')}`;
 }
 
-// A new folder for a run or a job, under runsDir: the goal's first words, for example
-// "Book a table at Nopa". When a run was is in its log, and the start page sorts by that.
-function newRunDir(goal, runsDir = 'runs') {
-  const words = goal.replace(/\bhttps?:\/\/(www\.)?/gi, '').replace(/[^\p{L}\p{N}'&+-]+/gu, ' ').trim();
-  const name = words.length > 50 ? words.slice(0, 51).replace(/\s+\S*$/, '') || words.slice(0, 50) : words;
-  return unusedPath(path.join(runsDir, name || 'Run'));
+// A name for a folder or a file: the first words of a text, for example "Book a table at Nopa".
+function titleOf(text, most = 50) {
+  const words = text.normalize('NFC').replace(/\bhttps?:\/\/(www\.)?/gi, '').replace(/[^\p{L}\p{M}\p{N}'&+-]+/gu, ' ').trim();
+  return words.length > most ? words.slice(0, most + 1).replace(/\s+\S*$/, '') || words.slice(0, most) : words;
+}
+// A new folder for a run or a job, under runsDir. When a run was is in its log, and the start
+// page sorts by that.
+const newRunDir = (goal, runsDir = 'runs') => unusedPath(path.join(runsDir, titleOf(goal) || 'Run'));
+// A table that gets more columns is named by them, which is what sets it apart from the one
+// it comes from: "Products with price", and then "Products with price and text". (Where that
+// gets long, what was added before is left out: "Products with sent".)
+function withMore(name, columns) {
+  const most = 70;
+  const [, first, had] = /^(.*?)(?: with (.+))?$/s.exec(name);
+  const all = [had, ...columns].filter(Boolean).join(' and ');
+  return `${titleOf(first) || 'Table'} with ${titleOf(all.length > most ? columns.join(' and ') : all, most) || 'more'}`;
 }
 
 const lineCount = (text) => (text ? text.replace(/\n$/, '').split('\n').length : 0);
@@ -127,10 +137,11 @@ function endsMidLine(file) {
 // the few words of it that go into the log. `onWrite(name, lines, replaced)`
 // hears of every file written, with its line count afterwards.
 function fileTools(dir, onWrite) {
+  const { misfit } = require('./table');   // (here, because that writes tables with replaceFile)
   const log = path.join(dir, LOG_NAME);
   const locate = (name) => {
     if (typeof name !== 'string' || !name || safeName(name, '') !== name) {
-      throw new Error(`"${name}" is not a plain file name. Files live directly in the working folder: use a name such as data.csv or report.md`);
+      throw new Error(`"${name}" is not a plain file name. Files live directly in the working folder: use a name such as kettles-under-100.csv`);
     }
     const file = path.join(dir, name);
     // The log by any spelling (sameFile), and by its own name before it exists.
@@ -149,6 +160,12 @@ function fileTools(dir, onWrite) {
     }
     return value;
   };
+  // A row whose columns nobody can tell apart later is refused while the model still has it
+  // at hand. `under` is the first line it goes under, when that is in the file already.
+  const mustAddUp = (name, body, under = '') => {
+    const wrong = /\.csv$/i.test(name) && misfit(`${under}${body}`);
+    if (wrong) throw new Error(`nothing was written: ${wrong}\nPut quotes around every value that has a comma in it, such as "Oslo, Norway", and send it again`);
+  };
   // Versions a rewrite replaced, kept in .versions/ in the folder (not listed
   // among the files), so no write_file can lose work: NAME.1, NAME.2, …
   const versions = path.join(dir, '.versions');
@@ -163,7 +180,7 @@ function fileTools(dir, onWrite) {
   return {
     write_file({ name, text: body }) {
       const file = locate(name);
-      text(body);
+      mustAddUp(name, text(body));
       // Replacing a file keeps what it held, and says how much changes.
       const had = fs.existsSync(file) ? lineCount(fs.readFileSync(file, 'utf8')) : null;
       const kept = had !== null ? keepVersion(name, file) : null;
@@ -176,6 +193,8 @@ function fileTools(dir, onWrite) {
     append_file({ name, text: body }) {
       const file = locate(name);
       const added = text(body).endsWith('\n') ? body : `${body}\n`;
+      const [first] = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split(/[\r\n]/) : [];
+      mustAddUp(name, added, first && `${first}\n`);
       // What is added starts on a line of its own: a file left in the middle of
       // a line (a header written without a line break after it) is given the
       // break first, so a first row is never joined to the header.
@@ -255,4 +274,4 @@ function addNote(file, note) {
   return 'added to the notes';
 }
 
-module.exports = { LOG_NAME, JOB_FILE, LIST_LIMIT, SHORTENED_MARK, replaceFile, partOf, writerOf, unusedPath, expandHome, runsFolder, isJob, newRunDir, filesIn, folderCount, fileTools, readNotes, addNote };
+module.exports = { LOG_NAME, JOB_FILE, LIST_LIMIT, SHORTENED_MARK, replaceFile, partOf, writerOf, unusedPath, expandHome, runsFolder, isJob, newRunDir, withMore, filesIn, folderCount, fileTools, readNotes, addNote };

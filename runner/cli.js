@@ -22,7 +22,7 @@ Gives the browser a goal. A model works toward it in a real Chrome, and what it
 produces (data, notes, downloads) is saved in a folder for the run.
 
 With no goal it opens the start page in your browser: a box for the goal, the
-settings, your jobs and your earlier runs. Options given with it are what the page
+settings, your files and your earlier runs. Options given with it are what the page
 starts from.
 With a goal it runs here in the terminal.
 
@@ -300,5 +300,6 @@ const waitingLine = (out) => (out.isTTY ? (left) => out.write(`\r\x1b[K${left > 
 
 main().catch(err => {
   console.error(`failed: ${err?.message || err}`);
+  if (err?.others) console.error(`--done ${err.others} leaves it as done, and --retry ${err.others} runs it again.`);
   process.exit(1);
 });

@@ -471,13 +471,14 @@ async function run(goal, opts = {}) {
     const endRun = async (call, args) => {
       const met = args.success === true;
       const values = args.values || {};
-      if (met && [...wanted.keys()].some(key => values[key] === undefined)) return answer(call, `error: values must hold ${[...wanted.keys()].join(', ')}: what the pages show for each, or an empty text for one they do not show`);
+      if (met && [...wanted.keys()].some(key => values[key] === undefined)) return answer(call, `error: values must hold ${[...wanted.keys()].join(', ')}: what you wrote, or what the pages show, or an empty text for what they do not show`);
       let success = met;
       if (met && asked) {
         success = await waitFor(asked);
         proof = success ? asked : '';
-      } else if (met && acted && !opts.readOnly && (args.changed ?? Boolean(args.proof))) {
-        // (A click on the way to what it looked up changes nothing that has to be shown.)
+      } else if (met && acted && !opts.readOnly && args.changed !== false) {
+        // (A click on the way to what it looked up changes nothing that has to be shown. A model that
+        // does not say which it was may have sent something.)
         // Words that did not come up can be put right once. A page that shows nothing
         // is no reason to go on: the person is told so.
         const words = quoted(args.proof);

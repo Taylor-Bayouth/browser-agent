@@ -4,7 +4,7 @@
 // The start page with a pretend model and a pretend browser, for working on
 // the page (runner/ui.html) without a key, a model or a Chrome:
 //
-//   node tools/demo-page.js            a few jobs and earlier runs to look at
+//   node tools/demo-page.js            some files, jobs and earlier runs to look at
 //   node tools/demo-page.js --empty    as on a first start: no model, no runs
 //
 // It prints the page's address. The runs are the real loop (runner/index.js)
@@ -15,8 +15,10 @@
 //
 // A goal that has a table, or something to write down, is done at a pretend shop,
 // whose prices are not the same each time it looks, and which saves a mug only as a
-// draft: products.csv in that folder is a table to try it with, and is what "Choose a
-// file" gives. Anything else is about Hacker News.
+// draft: products.csv in that folder is a table to try it with, and is what "Another
+// file on this Mac" gives; codes.txt is a list for "Add a column from a list". With
+// "write" in the goal it goes nowhere, and only writes a text. Anything else is about
+// Hacker News.
 //
 // Words in the goal change what the pretend run does:
 //   ask      it asks a question on the way
@@ -33,6 +35,7 @@ const path = require('path');
 const runner = require('../runner');
 const { createStartServer } = require('../runner/ui');
 const { runJob } = require('../runner/job');
+const { openLog } = require('../runner/log');
 const { toolDefinitions } = require('../lib/tools');
 
 const EMPTY = process.argv.includes('--empty');
@@ -55,18 +58,25 @@ const STORIES = [
 // is in the description of the tool that ends the run.
 let looks = 0;
 const savedAs = (what) => (what === 'Mug' ? 'Saved as a draft' : 'Product saved');
+const textAbout = (what, short) => (short ? `${what}: does what it should, and looks good doing it.`
+  : `${what}, for people who use theirs every day.\n\nIt does one thing, does it quietly, and is easy to clean. Reviewers like how it sits in the hand, and that it still works after five years.\n\nIt comes in two colours. The box has a list of its parts, each of which can be bought by itself.`);
 function shopping(goal, { values = {}, readOnly }) {
+  const wants = (word) => new RegExp(`\\b${word}\\b`, 'i').test(goal);
   const what = Object.values(values)[0] || 'the kettle';
-  const notmet = /\bnotmet\b/i.test(goal);
+  const [notmet, writes] = [wants('notmet'), wants('write')];
+  const changes = !readOnly && !writes;
   const price = `$${40 + what.length * 7 - (++looks % 4 === 0 ? 5 : 0)}`;
+  const found = (name) => (notmet ? '' : /price|cost/i.test(name) ? price : /text/i.test(name) ? textAbout(what, wants('short')) : 'yes');
   return [
-    { calls: [['navigate', { memo: `Looking for ${what}.`, url: 'https://shop.example/' }]] },
-    { calls: [['type', { ref: '@e3', text: what }], ['press', { key: 'Enter' }]] },
-    ...(readOnly ? [] : [{ calls: [['click', { memo: `This is ${what}, and here is the button to save it.`, ref: '@e7' }]], shows: savedAs(what) }]),
+    ...(writes ? [] : [
+      { calls: [['navigate', { memo: `Looking for ${what}.`, url: 'https://shop.example/' }]] },
+      { calls: [['type', { ref: '@e3', text: what }], ['press', { key: 'Enter' }]] },
+    ]),
+    ...(changes ? [{ calls: [['click', { memo: `This is ${what}, and here is the button to save it.`, ref: '@e7' }]], shows: savedAs(what) }] : []),
     { ends: (names) => ({
-      success: !notmet, summary: notmet ? 'The page went blank after the click on Save, and does not show whether it was saved.' : readOnly ? `shop.example has ${what} for ${price}.` : `Changed ${what} on shop.example, and the page says that it is saved.`,
-      ...(!readOnly && !notmet && { changed: true, proof: savedAs(what) }),
-      ...(names.length && { values: Object.fromEntries(names.map(name => [name, notmet ? '' : /price|cost/i.test(name) ? price : 'yes'])) }),
+      success: !notmet, summary: notmet ? 'The page went blank after the click on Save, and does not show whether it was saved.' : writes ? `Wrote a text about ${what}.` : readOnly ? `shop.example has ${what} for ${price}.` : `Changed ${what} on shop.example, and the page says that it is saved.`,
+      ...(changes && !notmet && { changed: true, proof: savedAs(what) }),
+      ...(names.length && { values: Object.fromEntries(names.map(name => [name, found(name)])) }),
     }) },
   ];
 }
@@ -223,6 +233,7 @@ async function seed(runsDir) {
 async function seedJobs(runsDir) {
   const products = path.join(DIR, 'products.csv');
   fs.writeFileSync(products, `product,url\n${['Kettle', 'Mug', 'Coffee grinder', 'Kitchen scale', 'Paper filters', 'Tea pot'].map((name, i) => `${name},https://shop.example/${i + 1}`).join('\n')}\n`);
+  fs.writeFileSync(path.join(DIR, 'codes.txt'), 'Voucher code\nKX7P2M\nQ4TN9A\nB83VHC\nZ6WD5R\n');
   const job = (name, opts, also) => runJob(name, { ...opts, runsDir, run: pretendRun(0, also), notify: () => {}, log: () => {} });
   await job('Prices', { goal: 'Find {{product}} on shop.example and read its price', each: products, fill: ['price', 'in stock'], readOnly: true, every: '6h' });
   await job('Prices', { again: true });
@@ -231,11 +242,38 @@ async function seedJobs(runsDir) {
   await job('Front page', { goal: 'Collect the title, points and comment count of the 30 stories on the Hacker News front page into a CSV.', readOnly: true, signedIn: false, every: '1d', limit: 0 });
 }
 
+// And files: a long table, some of whose texts have commas in them and no quotes, with the
+// notes on it; and the pictures of another run.
+function seedFiles(runsDir) {
+  const saved = (goal, hours, summary, files) => {
+    const dir = runner.newRunDir(goal, runsDir);
+    const at = Date.now() - hours * 3600000;
+    fs.mkdirSync(dir, { recursive: true });
+    const log = openLog(dir, () => {});
+    log.start(at - 14 * 60000, goal);
+    log.end({ status: 'done', success: true, summary, turns: 41, tokens: { in: 612000, out: 9400 }, cost: 0.184 });
+    for (const [file, text] of files) fs.writeFileSync(path.join(dir, file), text);
+    for (const file of fs.readdirSync(dir)) fs.utimesSync(path.join(dir, file), new Date(at), new Date(at));
+  };
+  const says = ['a steady pour, a good handle, and a quiet boil', 'the best they have tried this year', 'pretty, small, and slow', 'made for travel, and for one cup', 'heavy when it is full'];
+  const kettles = Array.from({ length: 214 }, (_, i) => [
+    `${['Stagg', 'Bonavita', 'Hario', 'Brewista', 'Timemore', 'Kinto'][i % 6]} ${100 + i}`, `https://shop.example/kettles/${i + 1}`, says[i % 5],
+    i % 23 === 9 ? '' : `$${39 + (i * 37) % 160}`, `4.${i % 10}`, `2026-1${i % 3}-0${i % 9 + 1}`,
+  ].join(','));
+  saved('Find about 200 pour-over kettles, and save what reviewers say of each and what it costs.', 16, 'Saved 214 kettles to kettles.csv, and how they were found to notes.md.', [
+    ['kettles.csv', `name,link,what they say,price,stars,seen\n${kettles.join('\n')}\n`],
+    ['notes.md', '# How they were found\n\nI looked at 9 shops, and at the reviews each of them links to.\n\n- 214 kettles are in kettles.csv.\n- 9 of them show no price anywhere: that cell is empty.\n- Kettles that nobody has reviewed since 2025 were left out.\n\n## Sources\n\n| Shop | Kettles |\n|---|---|\n| shop.example | 96 |\n| kettles.example | 71 |\n| The rest | 47 |\n'],
+  ]);
+  saved('Find 48 pictures of cats with hats, from at least three sites.', 19, 'Saved 48 pictures, from four sites.',
+    Array.from({ length: 48 }, (_, i) => [`cat-${i + 1}.${(i + 1) % 9 ? 'jpg' : 'png'}`, 'x'.repeat(5000)]));
+}
+
 async function main() {
   const runsDir = path.join(DIR, 'runs');
   if (!EMPTY && !fs.existsSync(runsDir)) {
     await seed(runsDir);
     await seedJobs(runsDir);
+    seedFiles(runsDir);
   }
   const env = EMPTY ? {} : { OPENAI_MODEL: 'gpt-5.1', OPENAI_API_KEY: 'demo-key-that-is-not-real', OPENAI_CONTEXT_LIMIT: '400000' };
   const page = () => fs.readFileSync(path.join(__dirname, '..', 'runner', 'ui.html'), 'utf8');

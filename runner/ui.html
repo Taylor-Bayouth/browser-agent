@@ -118,7 +118,7 @@
   .btn.lg { height: 44px; padding: 0 20px; font-size: 15px; border-radius: 12px; }
   .btn:disabled { opacity: .5; cursor: default; pointer-events: none; }
   kbd { font: 500 11.5px/1 var(--sans); opacity: .78; letter-spacing: .02em; }
-  .link { border: 0; background: none; padding: 0; color: var(--accent-ink); font-weight: 550; text-decoration: none; }
+  .link { border: 0; background: none; padding: 0; text-align: inherit; color: var(--accent-ink); font-weight: 550; text-decoration: none; }
   .link:hover { text-decoration: underline; }
 
   .seg { display: inline-flex; padding: 3px; border-radius: 10px; background: var(--sunken); border: 1px solid var(--line); }
@@ -165,7 +165,7 @@
   /* What a table has, and what is written down: lines of words with fields in them. */
   .say { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 0 22px 10px; color: var(--ink-2); font-size: 14px; }
   .say .example { padding: 3px 11px; font: 500 12.5px/1.6 var(--mono); }
-  .say .example.new { border-style: dashed; font-family: var(--sans); }
+  .say .example small { color: var(--warn); font-size: 11.5px; }
   .say .input { width: auto; max-width: 100%; height: 30px; padding: 0 10px; border-radius: 8px; }
   .c-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 14px 14px; }
   /* What can be added to a goal: a table, a clock. */
@@ -182,7 +182,7 @@
   /* What the run will do, in a sentence: the words that can be changed open a menu. */
   .c-foot { display: flex; gap: 12px; align-items: center; padding: 9px 12px 9px 22px; background: var(--sunken); border-top: 1px solid var(--line); font-size: 13.5px; line-height: 1.7; color: var(--ink-2); }
   .c-foot p { flex: 1; min-width: 0; }
-  .pick { padding: 0; border: 0; border-radius: 3px; background: none; font-weight: 550; color: var(--ink); text-align: left; text-decoration: underline dotted; text-decoration-color: var(--ink-3); text-underline-offset: 4px; }
+  .pick { padding: 0; border: 0; border-radius: 3px; background: none; font-weight: 550; color: var(--ink); text-align: left; text-decoration: underline; text-decoration-style: dotted; text-decoration-color: var(--ink-3); text-underline-offset: 4px; }
   .pick:hover { color: var(--accent-ink); }
   .pick.caution { color: var(--warn); }
   .c-foot .tag { margin-right: 6px; line-height: 1.3; }
@@ -193,7 +193,7 @@
   .menu b { display: block; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .menu span { display: block; margin-top: 1px; color: var(--ink-3); font-size: 12.5px; overflow-wrap: anywhere; }
   .menu .input { margin: 6px 5px 5px; width: calc(100% - 10px); }
-  .set h3, .section-head h2, .label-caps { font: 600 12px/1.2 var(--sans); letter-spacing: .07em; text-transform: uppercase; color: var(--ink-3); }
+  .set h3, .section-head h2, .label-caps, #fileInside h3 { font: 600 12px/1.2 var(--sans); letter-spacing: .07em; text-transform: uppercase; color: var(--ink-3); }
   .form-error { margin: 10px 4px 0; }
 
   .examples { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 20px; }
@@ -201,15 +201,14 @@
   .example { font-size: 13.5px; padding: 7px 13px; border-radius: 99px; border: 1px solid var(--line); background: transparent; color: var(--ink-2); }
   .example:hover { background: var(--surface); color: var(--ink); border-color: var(--line-2); }
 
-  /* Home: jobs and earlier runs */
+  /* Home: the files, and earlier runs */
   .section { margin-top: 56px; }
   .section-head { display: flex; align-items: center; gap: 10px; margin: 0 2px 12px; min-height: 30px; }
+  summary.section-head { cursor: pointer; width: fit-content; border-radius: 6px; list-style: none; }
+  summary.section-head::-webkit-details-marker { display: none; }
+  summary.section-head::after { content: 'Show'; color: var(--accent-ink); font-size: 13px; font-weight: 550; }
+  [open] > summary.section-head::after { content: 'Hide'; }
   .count { font: 600 11.5px/1 var(--sans); color: var(--ink-3); background: var(--sunken); border: 1px solid var(--line); border-radius: 99px; padding: 3px 7px; }
-  .job-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: 12px; }
-  .job { padding: 16px 16px 12px; display: flex; flex-direction: column; gap: 8px; box-shadow: none; }
-  .job h3 { font: 600 15px/1.3 var(--sans); overflow-wrap: anywhere; }
-  .job > p { color: var(--ink-2); font-size: 13.5px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-  .job .actions { display: flex; gap: 4px; margin-top: auto; padding-top: 6px; }
   .standing { display: grid; gap: 8px; color: var(--ink-2); font-size: 13.5px; overflow-wrap: anywhere; }
   .standing ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
   .standing li { padding: 8px 11px 9px; border-radius: 9px; background: var(--sunken); }
@@ -234,8 +233,20 @@
   .run-row .what::after { content: ''; position: absolute; inset: 0; }
   .run-row .g { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
   .run-row .m { display: block; color: var(--ink-3); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-  .run-row .acts { display: flex; gap: 2px; position: relative; z-index: 1; opacity: 0; transition: opacity .12s; }
-  .run-row:hover .acts, .run-row:focus-within .acts { opacity: 1; }
+  /* A file: its name and where it came from, how much is in it, and when it last changed. */
+  .file-row { grid-template-columns: 30px minmax(0, 1fr) 186px 154px; }
+  .file-row > svg.i { width: 30px; height: 20px; color: var(--ink-3); }
+  .file-row .much { min-width: 0; font-size: 14px; font-variant-numeric: tabular-nums; }
+  .file-row .much > :first-child { display: block; }
+  .file-row small { display: block; font-size: 12.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .file-row small.look { color: var(--warn); font-weight: 550; }
+  .file-row .link { position: relative; z-index: 1; font-size: 13px; }
+  .file-head { padding-top: 8px; padding-bottom: 8px; background: var(--sunken); font: 600 11.5px/1.4 var(--sans); color: var(--ink-3); }
+  .hero.small { padding: 34px 0 20px; }
+  .hero.small h1 { font-size: 32px; }
+  .hero.small .lede { display: none; }
+  .link svg.i { width: 11px; height: 11px; margin-right: 4px; }
+  .link:disabled { color: var(--ink-3); cursor: default; text-decoration: none; }
   /* How a run ended, small: the same face in the colour of how it went. */
   .mark { display: block; flex: none; --face-ground: var(--sunken); --face-body: var(--ink-3); }
   .mark.ok { --face-ground: var(--ok-soft); --face-body: var(--ok); }
@@ -279,14 +290,49 @@
   .summary li { margin-top: 3px; padding-left: 2px; white-space: pre-wrap; }
   .summary li::marker { color: var(--ink-3); }
   .summary .sheet { margin: 10px 0; overflow-x: auto; }
+  .summary h3 { margin: 20px 0 6px; font: 600 16px/1.35 var(--sans); }
+  .summary h3:first-child { margin-top: 0; }
   .summary table { border-collapse: collapse; font-size: 14px; line-height: 1.45; }
   .summary th, .summary td { padding: 6px 18px 6px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: normal; }
   .summary th { font-weight: 600; color: var(--ink-2); }
+  /* A file, as wide as the window. */
+  #file { max-width: 1320px; }
+  #file > :is(#fileHead, #fileForm) { max-width: 820px; margin: 0 auto 14px; }
+  #fileInside h3 { margin: 26px 2px 10px; }
+  #fileInside .actions { margin-top: 14px; }
+  #fileInside > .summary { max-width: 820px; margin: 0 auto; }
+  .ended { display: flex; align-items: center; gap: 10px; margin-top: 18px; font-size: 16px; }
+  /* The rows of a table. What was added to it stands out; a click on a row shows all of its texts. */
+  .rows { max-height: 76vh; overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+  .rows.whole { max-height: none; }
+  .rows table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13.5px; line-height: 1.5; }
+  .rows th { position: sticky; top: 0; z-index: 1; padding: 9px 14px; background: var(--sunken); border-bottom: 1px solid var(--line); text-align: left; font-weight: 600; color: var(--ink-2); white-space: nowrap; }
+  .rows td { padding: 9px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .rows tr:last-child td { border-bottom: 0; }
+  .rows tbody tr { cursor: pointer; }
+  .rows th small { margin-left: 7px; color: var(--warn); font-weight: 500; }
+  .rows td:nth-child(2) > div { min-width: 104px; }
+  .rows td > div { max-width: 230px; overflow-wrap: break-word; white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .rows td.new > div { width: max-content; max-width: 430px; }
+  .rows td.went > div { max-width: 190px; }
+  .rows tr:not(.open) .redo { display: none; }
+  .rows tr:not(.open) td > div { white-space: normal; }
+  .rows .new { background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface)); }
+  .rows th.new { background: var(--accent-soft); color: var(--accent-ink); }
+  .rows tr.open td > div { display: block; }
+  .rows.whole td:not(.new, .went) > div { display: -webkit-box; }
+  .rows .n { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .rows .n button { padding: 0; border: 0; background: none; color: inherit; }
+  .rows .check { color: var(--warn); font-weight: 600; }
+  label.btn:focus-within { outline: 2px solid var(--brand); outline-offset: 2px; }
   .files { display: flex; flex-wrap: wrap; gap: 6px; }
   .file { display: inline-flex; gap: 6px; align-items: center; font: 500 12.5px/1 var(--mono); height: 28px; padding: 0 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--raised); color: var(--ink); max-width: 280px; }
   .file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .file svg.i { width: 14px; height: 14px; color: var(--ink-3); }
   .file:hover { border-color: var(--line-2); background: var(--sunken); }
+  a.file { text-decoration: none; }
+  .file small { flex: none; color: var(--ink-3); font: 500 12px/1 var(--sans); }
+  .kv a.file { max-width: 100%; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
 
   .ask-card { margin-top: 14px; padding: 20px 22px 22px; border-color: color-mix(in srgb, var(--brand) 60%, var(--line)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand) 14%, transparent), var(--shadow); animation: rise .25s ease-out; }
@@ -364,6 +410,7 @@
   .preset[aria-pressed="true"] { border-color: var(--brand); background: var(--accent-soft); color: var(--accent-ink); }
   .check-row { display: flex; gap: 12px; align-items: center; margin-top: 14px; min-height: 30px; font-size: 13.5px; }
   .check-row .good { color: var(--ok); font-weight: 550; }
+  .check-row + .hint { margin-top: 10px; }
   details.adv { margin-top: 16px; }
   details.adv summary { color: var(--accent-ink); font-weight: 550; font-size: 13.5px; cursor: pointer; width: fit-content; border-radius: 4px; }
   .switch-row { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; margin-top: 12px; }
@@ -407,7 +454,10 @@
     .step .meta { display: none; }
     #orderText { display: none; }
     .tab { padding-left: 9px; padding-right: 9px; }
-    .run-row .acts { display: none; }
+    .file-row { grid-template-columns: 30px 1fr 1fr; }
+    .file-head { display: none; }
+    .file-row .what { grid-column: 2 / 4; }
+    .file-row .much:nth-child(3) { grid-column: 2; }
     .head-card { padding: 18px 18px 20px; }
     .goal { font-size: 21px; }
     .outcome h2 { font-size: 24px; }
@@ -422,6 +472,7 @@
   <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7.5h9M17.5 7.5H20M4 16.5h2.5M11 16.5h9"/><circle cx="15.2" cy="7.5" r="2.3"/><circle cx="8.8" cy="16.5" r="2.3"/></symbol>
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-table" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 10h17M3.5 14.5h17M9.5 10v9"/></symbol>
   <symbol id="i-file" viewBox="0 0 24 24"><path d="M7 3.5h7l4.5 4.5v11a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 19V5A1.5 1.5 0 0 1 7 3.5z"/><path d="M14 3.5V8h4.5"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
@@ -459,11 +510,11 @@
 
 <div class="banner lost" id="lost" role="alert" hidden><svg class="i"><use href="#i-alert"/></svg><p>Lost touch with browser-agent. Is it still running in the terminal?</p></div>
 
-<!-- Home: a goal, jobs, earlier runs -->
+<!-- Home: a goal, the files, earlier runs -->
 <main class="wrap" id="home" hidden>
-  <section class="hero">
+  <section class="hero" id="hero">
     <h1>What should the browser do?</h1>
-    <p class="lede">Give it a goal. A model works toward it in its own Chrome window, and saves what it finds in a folder.</p>
+    <p class="lede">Give it a goal. A model works toward it in its own Chrome window, and what it finds comes to your files.</p>
   </section>
 
   <div class="banner setup" id="setup" hidden>
@@ -473,10 +524,11 @@
   </div>
   <div class="banner" id="going" hidden>
     <span id="goingFace"></span>
-    <p><b>A run is going.</b> <span class="sub" id="goingGoal"></span></p>
-    <a class="btn sm" href="#run">Watch it</a>
+    <p><b id="goingText"></b> <span class="sub" id="goingGoal"></span></p>
+    <a class="btn sm" href="#run" id="goingLink"></a>
   </div>
 
+  <div id="homeForm">
   <section class="composer card" id="composer" aria-label="A new run">
     <div class="continuing" id="continuing" hidden>
       <svg class="i"><use href="#i-again"/></svg>
@@ -500,21 +552,22 @@
     </div>
   </section>
   <p class="err form-error" id="formError" role="alert" hidden></p>
+  </div>
 
   <div class="examples" id="examples">
     <span>Try</span>
   </div>
 
-  <section class="section" id="jobsSection" hidden>
-    <div class="section-head"><h2>Jobs</h2><span class="count" id="jobsCount"></span></div>
-    <div class="job-grid" id="jobs"></div>
+  <section class="section" id="filesSection" hidden>
+    <div class="section-head"><h2>Your files</h2><span class="count" id="filesCount"></span><span class="grow"></span><button type="button" class="btn ghost sm" id="openRuns"><svg class="i"><use href="#i-folder"/></svg>Show in the Finder</button></div>
+    <div class="run-list card"><div class="run-row file-row file-head"><span></span><span>Name, and where it is from</span><span>What is in it</span><span>Last update</span></div><ol class="run-list" id="files"></ol></div>
+    <div class="more-row"><button type="button" class="btn ghost sm" id="moreFiles" hidden></button></div>
   </section>
 
-  <section class="section" id="runsSection" hidden>
-    <div class="section-head"><h2>Earlier runs</h2><span class="count" id="runsCount"></span><span class="grow"></span><button type="button" class="btn ghost sm" id="openRuns"><svg class="i"><use href="#i-folder"/></svg>Open the runs folder</button></div>
+  <details class="section" id="runsSection" hidden>
+    <summary class="section-head"><h2>Earlier runs</h2><span class="count" id="runsCount"></span></summary>
     <ol class="run-list card" id="runs"></ol>
-    <div class="more-row"><button type="button" class="btn ghost sm" id="moreRuns" hidden></button></div>
-  </section>
+  </details>
 
   <p class="foot" id="foot"></p>
 </main>
@@ -576,6 +629,14 @@
     <h3>The opening message</h3><pre class="block" id="promptOpening" tabindex="0"></pre>
     <h3>The standing instructions</h3><pre class="block" id="promptInstructions" tabindex="0"></pre>
   </section>
+</main>
+
+<!-- One file: what is in it, where it came from, and what can be done with it -->
+<main class="wrap" id="file" hidden>
+  <nav class="crumbs"><a class="back" href="#files"><svg class="i"><use href="#i-back"/></svg>Your files</a></nav>
+  <section class="card head-card" id="fileHead"></section>
+  <div id="fileForm"></div>
+  <section id="fileInside"></section>
 </main>
 
 <!-- An earlier run, read from its folder -->
@@ -661,10 +722,10 @@
       <div><b id="lblIcon">Show an icon in the menu bar</b><span class="hint">It says what the run is doing, and has a Stop.</span></div>
     </div>
 
-    <h3>The runs folder</h3>
-    <p class="about">Each run and each job has a folder of its own in it. You can name it; otherwise it is named by the goal, and the next ones of that name get (1), (2) and so on.</p>
+    <h3>Where your files are</h3>
+    <p class="about">Each run has a folder of its own in it, named by its goal. A name that is taken gets (1), (2) and so on.</p>
     <div class="field">
-      <label class="sr" for="setRunsDir">Runs folder</label>
+      <label class="sr" for="setRunsDir">Where your files are</label>
       <input class="input mono" id="setRunsDir" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="runs">
       <span class="hint" id="runsDirHint"></span>
     </div>
@@ -696,13 +757,26 @@
 </dialog>
 
 <dialog id="jobDialog" class="small" aria-labelledby="jobTitle">
-  <div class="dlg-head"><h2 id="jobTitle">Save as a job</h2></div>
+  <div class="dlg-head"><h2 id="jobTitle">Save it for later</h2></div>
   <div class="dlg-body">
-    <p class="about">A job keeps this goal and its options in a folder of that name, to run again with one click. Auto-approve is not kept: it is chosen each time.</p>
+    <p class="about">It goes to your files under this name, to start with one click. Going ahead without asking is not kept: that is chosen each time.</p>
     <div class="field"><label for="jobName">Name</label><input class="input" id="jobName" maxlength="80" autocomplete="off"></div>
     <p class="err form-error" id="jobError" role="alert" hidden></p>
   </div>
   <div class="dlg-foot"><span class="grow"></span><button type="button" class="btn ghost" id="jobCancel">Cancel</button><button type="button" class="btn primary" id="jobSave">Save</button></div>
+</dialog>
+
+<dialog id="listDialog" class="small" aria-labelledby="listTitle">
+  <div class="dlg-head"><h2 id="listTitle">Add a column from a list</h2></div>
+  <div class="dlg-body">
+    <p class="about">Each row gets a line of the list to itself, such as a code or a link. Nobody gets two.</p>
+    <textarea class="copy-box" id="listText" spellcheck="false" aria-label="The list" placeholder="Drop the files with the list here, or paste it: a line for each"></textarea>
+    <div class="check-row"><label class="btn sm">Choose files…<input class="sr" type="file" id="listChoose" multiple accept=".txt,.csv,.tsv"></label><div class="files" id="listFiles"></div></div>
+    <p class="hint" role="status"><span id="listSays"></span> <button type="button" class="link" id="listAnew" hidden></button></p>
+    <p class="hint" id="listMore" hidden></p>
+    <div class="field"><label for="listName">Name of the column</label><input class="input" id="listName" autocomplete="off" autocapitalize="off"></div>
+  </div>
+  <div class="dlg-foot"><span class="grow"></span><button type="button" class="btn ghost" id="listCancel">Cancel</button><button type="button" class="btn primary" id="listAdd">Add the column</button></div>
 </dialog>
 
 <dialog id="copyDialog" class="small" aria-labelledby="copyTitle">
@@ -772,6 +846,11 @@
     setTimeout(() => note.remove(), Math.max(3200, text.length * 60));
   }
   const sorry = (err) => toast(sentence(err.message));
+  // For a button that makes something: a second click while the first is on its way makes nothing.
+  const once = (work) => async ({ currentTarget: button }) => {
+    button.disabled = true;
+    try { await work(); } catch (err) { sorry(err); button.disabled = false; }
+  };
   const sentence = (text) => (text ? text[0].toUpperCase() + text.slice(1) : '');
   const count = (n, word) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
   const short = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
@@ -836,9 +915,16 @@
     button.addEventListener('click', () => { api.value = !api.value; changed?.(); });
     return api;
   }
+  // The second of two quick clicks is for what the first was on, and not for what has come to
+  // stand there since.
+  let hit = null;
+  document.addEventListener('click', (e) => {
+    const on = e.target.closest('button, a');
+    if (e.detail > 1 && on !== hit) { e.preventDefault(); e.stopPropagation(); } else hit = on;
+  }, true);
   // A dialog closes when the dimmed page around it is clicked.
   for (const dialog of document.querySelectorAll('dialog')) {
-    dialog.addEventListener('mousedown', (e) => { if (e.target === dialog) dialog.close(); });
+    dialog.addEventListener('mousedown', (e) => { if (e.target === dialog && e.detail < 2) dialog.close(); });
   }
 
   // ——— The face ————————————————————————————————————————————————————
@@ -966,6 +1052,7 @@
 
   // `from` is the line the state was asked from.
   function take(state, from) {
+    const last = S;
     S = state;
     skew = Date.now() - state.now;
     // Another run than the one on the page: its steps start from the top.
@@ -980,6 +1067,8 @@
       // opened: not with every row of a job after that, nor with what the clock starts.
       if (jump || (first && state.running && location.hash === '')) location.hash = 'run';
       if (jump || first) route();
+      // (How the last one ended has an address of its own: whoever is reading that is left there.)
+      else if (last.result && !last.result.job && last.folder && where().view === 'run') { stay = window.scrollY; location.replace(`#run/${encodeURIComponent(last.folder)}`); }
       jump = false;
       // Its lines were asked for from where the last run had got to: ask again, from the top.
       if (from > 0) { drawAll(); soon(); return; }
@@ -997,6 +1086,7 @@
     drawHome();
     drawRun();
     drawEarlier();
+    drawFile();
     if (!$('settings').open) fillView();
   }
 
@@ -1004,20 +1094,26 @@
   function where() {
     const hash = location.hash.slice(1);
     if (hash === 'run') return { view: 'run' };
-    if (hash.startsWith('run/')) { try { return { view: 'earlier', name: decodeURIComponent(hash.slice(4)) }; } catch { /* not a name */ } }
+    if (hash === 'files') return { view: 'home', files: true };
+    const [, view, name] = /^(run|file)\/(.+)$/.exec(hash) || [];
+    if (view) { try { return { view: view === 'run' ? 'earlier' : 'file', name: decodeURIComponent(name) }; } catch { /* not a name */ } }
     return { view: 'home' };
   }
   let earlierShown = null;
+  let stay = 0;            // where one was reading how a run ended, when that got an address of its own
   let earlierTitle = '';
+  let listAt = 0;          // where in the list one was when a file was opened from it
   function route() {
     let at = where();
     // Nothing to show of a run when none was started since the page's server was.
     if (at.view === 'run' && S && S.id === 0) { history.replaceState(null, '', location.pathname + location.search); at = { view: 'home' }; }
-    for (const view of ['home', 'run', 'earlier']) $(view).hidden = view !== at.view;
+    if (!$('home').hidden && at.view === 'file') listAt = window.scrollY;
+    for (const view of ['home', 'run', 'earlier', 'file']) $(view).hidden = view !== at.view;
     if (at.view === 'earlier' && at.name !== earlierShown) loadEarlier(at.name);
     if (at.view !== 'earlier') earlierShown = null;
+    if (S) drawFile();
     drawTitle();
-    window.scrollTo(0, 0);
+    if (at.files && !listAt) $('filesSection').scrollIntoView(); else window.scrollTo(0, at.files ? listAt : 0);
   }
   window.addEventListener('hashchange', route);
   window.addEventListener('scroll', () => $('appHead').classList.toggle('scrolled', window.scrollY > 4), { passive: true });
@@ -1034,6 +1130,10 @@
       title = `${how.title} · Browser Agent`;
       shows = how.face;
     } else if (at.view === 'earlier' && earlierTitle) title = `${earlierTitle} · Browser Agent`;
+    else if (at.view === 'file') {
+      title = `${nameOf(at.name)} · Browser Agent`;
+      if (S?.result?.job && idOf(S.result.job) === at.name) shows = outcome(S.result).face;
+    }
     if (document.title !== title) document.title = title;
     tabIcon(shows);
   }
@@ -1127,7 +1227,6 @@
   // Put options into the form: the ones it starts from, or those of a run or a job.
   // What they leave out is what the page starts from.
   function fillForm(options) {
-    adding = false;
     mayOnce = null;
     for (const [name, control] of Object.entries(form)) control.value = options[name] ?? S.factory[name] ?? '';
     formChanged();
@@ -1139,7 +1238,22 @@
     grow();
     formChanged();
   }
-  const choose = (name, value) => { form[name].value = value; formChanged(); };
+  // The windows it works in stay as they are. The rest was for one goal. (One that was typed, and made way
+  // for that of a job, comes back.)
+  let typed = null;        // that goal, and its options
+  function clearForm() {
+    const [goal = '', options = { ...S.defaults, signedIn: form.signedIn.value }] = typed || [];
+    typed = null;
+    fillForm(options);
+    putGoal(goal);
+  }
+  // (Another table is another goal's, unless a job cannot go on with the one it had: that may be somewhere else now.)
+  const isStuck = (job) => Boolean(job?.error || job?.gone);
+  function choose(name, value) {
+    if (name === 'each' && idOf(value) !== idOf(form.each.value) && !isStuck(theJob(readForm()))) form.folder.value = '';
+    form[name].value = value;
+    formChanged();
+  }
   // Whether an option is set to something else than the page starts from.
   function differs(f, name) {
     const said = String(f[name]).trim();
@@ -1157,8 +1271,11 @@
   function formChanged() {
     complain('');   // what was wrong with it may not be any more
     drawForm();
+    if (S) drawFile();   // the box may belong on the page of a file now, or no longer
   }
   const theJob = (f) => S.jobs.find(job => job.name === f.folder);
+  // Whether the goal of a job is being changed: then the box says what comes next, and nothing else does.
+  const inBox = (job) => job.name === form.folder?.value;
 
   // Times, in words: "30 minutes", "2 hours"; "every hour", "every 6 hours".
   const minutesIn = (n) => (n >= 60 && n % 60 === 0 ? count(n / 60, 'hour') : count(n, 'minute'));
@@ -1167,19 +1284,31 @@
     const word = { m: 'minute', h: 'hour', d: 'day' }[unit?.toLowerCase()];
     return !word ? `every ${span}` : Number(n) === 1 ? `every ${word}` : `every ${n} ${word}s`;
   }
-  // A table by its name: of one that a job keeps, the job's.
-  function tableName(each) {
-    const [file, folder] = each.split('/').reverse();
-    return file === 'table.csv' && folder ? folder : file;
-  }
-
-  // What Start does. A table that has not been tried begins with three rows: whatever is
-  // wrong with all of them has then gone wrong three times.
+  // What Start does. Whatever is wrong with every row is to go wrong three times and not a
+  // thousand: so a table begins with three rows for as long as none was done, and so does one whose
+  // goal was changed. Then they are the same three, unless something was sent or changed for
+  // any row: that is not to be done twice.
   const TRY = 3;
+  const lots = (n) => n.toLocaleString('en-US');
+  const theRest = ({ worked, toCheck } = {}, due) => (worked || toCheck ? (due === 1 ? 'Run the other row' : `Run the other ${lots(due)}`) : `Run all ${lots(due)}`);
   function ways(f) {
-    if (f.each && table.rows > TRY && !theJob(f)?.tried) return [{ text: `Try ${TRY} rows`, limit: TRY }, { text: `Run all ${table.rows.toLocaleString('en-US')}` }];
-    return [{ text: f.every ? 'Start watching' : 'Start' }];
+    const job = theJob(f);
+    const other = Boolean(job) && idOf(job.form.each) !== idOf(f.each);   // (its table is somewhere else now: what was done stays done)
+    const { tried = 0, worked, due = table.rows, first, ran } = job && !other ? job : {};
+    const names = (text) => text.split(',').map(name => name.trim()).filter(Boolean).join();
+    const changed = other || tried > 0 && ($('goal').value.trim() !== job.goal || names(f.fill) !== names(job.form.fill));
+    if (f.each && !(f.every && tried)) {
+      // (For another goal it can be more rows, or fewer, that are due.)
+      const others = changed ? { text: 'Run the others' } : due > 0 && { text: theRest(job, due) };
+      if (changed && job.harmless) return [{ text: `Try ${Math.min(TRY, tried)} again`, retry: first }, due > 0 ? others : tried > TRY && { text: `Do all ${lots(tried)} again`, retry: ran }].filter(Boolean);
+      // (Something was sent for each row: the new goal is for rows that are still to come.)
+      if (changed && !due && job.skipped?.length === 0) return [{ text: 'Save the goal', limit: 0 }];
+      if (changed || (due > TRY && !worked)) return [{ text: `Try ${TRY} rows`, limit: TRY }, others];
+      if (due > 0 && tried) return [others];
+    }
+    return [{ text: f.every ? 'Start watching' : 'Start', ...(!f.each && !f.every && tried > 0 && { again: true }) }];
   }
+  let offered = [{}];      // what the buttons say, which is what a click does
 
   // The options that have no place of their own on the form.
   const EXTRAS = {
@@ -1200,25 +1329,27 @@
       button.nextSibling.hidden = !on;
       button.title = title;
     };
-    addon($('table'), f.each, f.each ? `Every row of ${tableName(f.each)}` : 'Use a table', f.each ? tilde(f.each) : 'Do it for every row of a table: each row is a run of its own');
+    addon($('table'), f.each, f.each ? `Every row of ${nameOf(f.each)}` : 'Use a table', f.each ? tilde(f.each) : 'Do it for every row of a table: each row is a run of its own');
     addon($('repeat'), f.every, f.every ? sentence(everyWords(f.every)) : 'Repeat', 'Do it again and again, for as long as browser-agent runs');
 
     // What the table has, and what is written down: a column to fill in, or what to watch.
     // (The clock does no row twice that may have changed something: it looks for new ones.)
     const onlyNew = Boolean(f.each && f.every && !f.readOnly);
-    const fills = Boolean(f.fill || adding);
-    redraw($('columns'), [table, fills, f.every && !onlyNew], () => !table.each ? [] : table.error ? [h('span', { class: 'err', text: sentence(table.error) })] : table.columns && [
-      `${count(table.rows, 'row')}, with`,
-      table.columns.map(column => h('button', { type: 'button', class: 'example', text: column, title: `Put the row's ${column} in the goal`, onclick: () => putColumn(column) })),
-      !fills && (!f.every || onlyNew) && h('button', { type: 'button', class: 'example new', onclick: () => { adding = true; drawForm(); $('fill').focus(); } }, '+ a column to fill in'),
+    const here = $('composer').parentNode.id === 'fileForm';
+    const elsewhere = !here && S.files.some(({ id }) => id === idOf(f.each));   // it can be looked at, on its page
+    redraw($('columns'), [table, elsewhere], () => !table.each ? [] : table.error ? [h('span', { class: 'err', text: sentence(table.error) }), elsewhere && h('a', { class: 'link', href: addressOfFile(table.each), text: 'Look at it' })] : table.columns && [
+      h('span', {}, elsewhere ? h('a', { class: 'link', href: addressOfFile(table.each), title: 'Look at them' }, count(table.rows, 'row')) : count(table.rows, 'row'), table.of > table.rows && `, the ones that are done of ${lots(table.of)}`, ', with'),
+      table.columns.map(column => h('button', { type: 'button', class: 'example', title: `Put the row's ${column} in the goal. A row without one is skipped.`, onclick: () => putColumn(column) },
+        column, table.empty[column] && h('small', { text: ` ${lots(table.empty[column])} empty` }))),
     ]);
     $('columns').hidden = !f.each;
-    $('writes').hidden = !f.every && !fills;
-    $('fill').hidden = onlyNew && !fills;
-    $('fillBefore').textContent = onlyNew ? `Each time it does the rows that are new${fills ? ', and fills in' : '.'}` : f.every ? 'Tell me when the' : f.each ? 'It fills in' : 'It writes down';
-    $('fillAfter').textContent = !f.every || onlyNew ? '' : f.fill ? 'changes' : 'changes. Left empty, it tells you every time.';
-    $('fill').placeholder = f.every && !onlyNew ? 'price' : 'price, in stock';
+    $('writes').hidden = !f.every && !f.each && !f.fill;
+    $('fillBefore').textContent = onlyNew ? 'Each time it does the rows that are new, and fills in' : f.every ? 'Tell me when the' : f.each ? 'It fills in' : 'It writes down';
+    $('fillAfter').textContent = f.every && !onlyNew ? `changes${f.fill ? '' : '. Left empty, it tells you every time.'}` : f.fill ? '' : 'Left empty, nothing it finds or writes goes into the table.';
+    $('fill').placeholder = f.every && !onlyNew ? 'price' : 'a column, such as text';
     $('fill').size = Math.max($('fill').placeholder.length, $('fill').value.length) + 1;
+
+    $('goal').placeholder = table.columns ? `What should it do for every row? Click ${table.columns[0]}, or another column, to put it in.` : NO_GOAL;
 
     // The sentence.
     $('windows').textContent = f.signedIn ? 'your signed-in windows' : 'a private window';
@@ -1230,21 +1361,34 @@
     const extras = Object.keys(EXTRAS).filter(name => f[name] !== '' && f[name] != null).map(name => [name, f[name]]);
     redraw($('extras'), extras, () => extras.length && ['Also: ', ...extras.map(([name, value]) => h('button', { type: 'button', class: 'tag', title: 'Take it out', onclick: () => choose(name, '') }, `${EXTRAS[name](value)} ×`))]);
 
-    const [main, other] = ways(f);
+    const [main, other] = offered = ways(f);
     $('startText').textContent = main.text;
     $('other').hidden = !other;
     $('other').textContent = other?.text ?? '';
-    $('examples').hidden = Boolean(f.goal || $('goal').value.trim() || f.each || f.every);
+    $('examples').hidden = Boolean(S.files.length || $('goal').value.trim() || f.each || f.every);
     // A folder that is there already is a job's, which this changes, or an earlier run's, which this carries on with.
+    // On the page of a table it says what is done there, and has the way out.
     const job = theJob(f);
-    $('continuing').hidden = !job && !S.runs.some(run => run.name === f.folder);
-    $('continuingText').textContent = `${job ? 'Changing the job' : 'Continuing in'} ${f.folder}`;
-    $('continuingText').title = job ? 'From when you start it or save it, the job is what the form says.' : 'The run carries on in that folder, from the files it holds.';
+    const run = S.runs.some(run => run.name === f.folder);
+    $('continuing').hidden = !job && !run && !here;
+    $('continuingText').textContent = job ? `Changing the goal of ${f.folder}` : run ? `Continuing in ${f.folder}` : `For every row of ${nameOf(f.each)}`;
+    $('continuingText').title = job ? 'From when you start it or save it, it is what the form says.' : run ? 'The run carries on in that folder, from the files it holds.' : '';
+    $('continuingCancel').textContent = run ? 'Start a new one instead' : 'Never mind';
+    $('table').parentNode.hidden = here && !table.error && !isStuck(job);
+    if (job) $('tableOff').hidden = true;   // (what it has done stands in its table: it can have another one, but not none)
+  }
+  // The box is on the page of the table that it is for, and otherwise on the first page.
+  const isFor = (file, f = readForm()) => (theJob(f) ? isFilled(file) && file.job === f.folder : Boolean(f.each) && idOf(f.each) === file.id);
+  function placeForm(file) {
+    const box = $(file && isFor(file) ? 'fileForm' : 'homeForm');
+    if ($('composer').parentNode === box) return;
+    box.append($('composer'), $('formError'));
+    drawForm();
   }
 
   // The table: one that an earlier run or a job has saved, or a file on this Mac.
   let table = {};          // what is known of the one in the form: { each, columns, rows, error }
-  let adding = false;      // a column to fill in was asked for
+  const NO_GOAL = $('goal').placeholder;
   async function lookAtTable(each) {
     const looked = table = { each };
     if (each) try { Object.assign(looked, await call('GET', `/table?each=${encodeURIComponent(each)}`)); } catch (err) { looked.error = err.message; }
@@ -1259,18 +1403,11 @@
     grow();
     formChanged();
   }
-  $('table').addEventListener('click', () => {
-    const saved = [
-      ...S.jobs.flatMap(job => (job.tables || []).filter(file => job.form.each || file !== 'table.csv').map(file => ({ each: `${job.name}/${file}`, hint: file === 'table.csv' ? 'The table of that job' : `What the job ${job.name} found changed` }))),
-      ...S.runs.flatMap(run => (run.tables || []).map(file => ({ each: `${run.name}/${file}`, hint: `Saved by ${quoted(short(run.goal || run.name, 44))}` }))).slice(0, 4),
-    ];
-    openMenu($('table'), [
-      { text: 'Choose a file…', hint: 'A CSV file, whose first line names the columns', pick: () => call('POST', '/choose').then(({ file }) => { if (file) choose('each', file); }, err => complain(err.message)) },
-      menuField('Or type where it is: ~/Desktop/products.csv', each => choose('each', each)),
-      ...saved.map(({ each, hint }) => ({ text: tableName(each), hint, on: each === form.each.value, pick: () => choose('each', each) })),
-    ]);
-  });
-  $('tableOff').addEventListener('click', () => { adding = false; choose('each', ''); $('table').focus(); });
+  $('table').addEventListener('click', () => openMenu($('table'), [
+    { text: 'Another file on this Mac…', hint: 'A CSV file, whose first line names the columns', pick: () => call('POST', '/choose').then(({ id }) => { if (id) { choose('each', id); soon(); } }, err => complain(err.message)) },
+    ...S.files.filter(hasRows).map(file => ({ text: nameOf(file.id), hint: [amountOf(file)[0], when(file.at), short(sentence(originOf(file)), 70)].join(' · '), on: file.id === idOf(form.each.value), pick: () => choose('each', file.id) })),
+  ]));
+  $('tableOff').addEventListener('click', () => { choose('each', ''); $('table').focus(); });
 
   // The clock. What is done again and again only looks, unless that is chosen otherwise.
   let mayOnce = null;      // what it was before the clock
@@ -1304,7 +1441,7 @@
     openMenu($('until'), all.map(n => ({ text: sentence(minutesIn(n)), hint: n === usual && 'As usual', on: n === now, pick: () => choose('minutes', n === usual ? '' : n) })));
   });
   $('more').addEventListener('click', () => openMenu($('more'), [
-    { text: 'Save as a job', hint: 'To run it again with one click', pick: openSaveJob },
+    { text: 'Save it for later', hint: 'It goes to your files, to start with one click', pick: openSaveJob },
     { text: 'Copy as a command', hint: 'The same run, for the terminal', pick: async () => { if (await copy(command({ ...S.defaults, ...readForm() }))) toast('Copied. Paste it in a terminal.'); } },
   ]));
 
@@ -1321,38 +1458,46 @@
     $('formError').textContent = text ? sentence(text.replace(/^--/, '')) : '';
     $('formError').hidden = !text;
   }
-  $('continuingCancel').addEventListener('click', () => putGoal($('goal').value));
-  // Whether there is something to do.
+  $('continuingCancel').addEventListener('click', () => {
+    const f = readForm();
+    if (theJob(f)) { clearForm(); return; }
+    if (!f.folder) form.each.value = form.fill.value = '';
+    putGoal($('goal').value);
+  });
+  // Whether there is something to do, and it can be done.
   function complete() {
-    const there = Boolean($('goal').value.trim());
-    complain(there ? '' : 'Type what the browser should do.');
-    if (!there) $('goal').focus();
-    return there;
+    const { each, fill } = readForm();
+    const goal = $('goal').value.trim();
+    // (A text that is there stays: where every row has one, there is no row to run.)
+    const isFull = (name) => table.columns?.some(column => column.toLowerCase() === name.trim().toLowerCase() && !table.empty[column]);
+    const [, column] = (!each && /\{\{([^{}]+)\}\}/.exec(goal)) || [];
+    const wrong = !goal ? 'Type what the browser should do.'
+      : each && fill && fill.split(',').every(isFull) ? `${fill} is there already in every row: fill in a column of another name.`
+      : column && S.files.some(file => file.columns?.includes(column.trim())) ? `The goal names {{${column}}}, and there is no table to take it from.` : '';
+    complain(wrong);
+    if (!goal) $('goal').focus();
+    return !wrong;
   }
 
   // Start a run, or go on with a job. The page goes along with it.
   async function begin(body) {
     if (!ready()) { openSettings(); return false; }
-    const { idle } = await call('POST', '/run', body);
-    if (idle) toast(idle); else jump = true;
+    const { idle, id } = await call('POST', '/run', body);
+    if (idle) { toast(idle); openFile(id); } else jump = true;
     soon();
     return true;
   }
   const canStart = (yes) => { $('start').disabled = $('other').disabled = !yes; };
-  async function start(way = ways(readForm())[0]) {
+  async function start(way = offered[0]) {
     if (!complete()) return;
     canStart(false);
     try {
-      if (await begin({ goal: $('goal').value, ...readForm(), ...(way.limit && { limit: way.limit }) })) {
-        // The windows it works in stay as they are. The rest was for that goal.
-        fillForm({ ...S.defaults, signedIn: form.signedIn.value });
-        putGoal('');
-      }
+      if (await begin({ goal: $('goal').value, ...readForm(), limit: way.limit, retry: way.retry, again: way.again })) clearForm();
     } catch (err) { complain(err.message); }
     canStart(!S.running);
   }
   $('start').addEventListener('click', () => start());
-  $('other').addEventListener('click', () => start(ways(readForm())[1]));
+  $('other').addEventListener('click', () => start(offered[1]));
 
   // The same run as a command for the terminal: a flag for each option that is set
   // to something else than the command starts from.
@@ -1383,12 +1528,337 @@
   }
   $('copyDone').addEventListener('click', () => $('copyDialog').close());
 
-  // ——— Home: jobs ————————————————————————————————————————————————
+  // ——— Home: the files ———————————————————————————————————————————
+  // A file is called what the Finder calls it, and a table without its .csv. The table that a
+  // job fills in goes by the name of its folder: the file itself is named table.csv in every one.
+  const jobNamed = (name) => S?.jobs.find(job => job.name === name);
+  const idOf = (each) => (jobNamed(each) ? `${each}/table.csv` : each);
+  function nameOf(id) {
+    const [file, folder] = idOf(id).split('/').reverse();
+    const name = file.replace(/\.[ct]sv$/i, '');
+    return !jobNamed(folder) || id.startsWith('/') ? name : file === 'table.csv' ? folder : `${folder}, ${name}`;
+  }
+  const addressOfFile = (id) => `#file/${encodeURIComponent(idOf(id))}`;
+  const linkTo = (id) => h('a', { class: 'link', href: addressOfFile(id) }, nameOf(id));
+  // The job a file is of, and whether it is the table that the job fills in; the run that saved it.
+  const jobOf = (file) => jobNamed(file.job);
+  const isFilled = (file) => file.id === `${file.job}/table.csv`;
+  const runOf = (file) => S.runs.find(run => run.name === file.run);
+  const isLive = (file) => S.running && file.id.startsWith(`${S.options.job || S.folder}/`);
+  // Whether it has rows to do something with. (Without a table a job writes down one, how it went.)
+  const hasRows = (file) => (file.rows > 0 || file.big) && !(isFilled(file) && !jobOf(file).form.each);
+  // The table it came from.
+  const parentOf = (file) => file.from ?? (!file.job ? null : isFilled(file) ? jobOf(file).form.each && idOf(jobOf(file).form.each) : `${file.job}/table.csv`);
+
+  // Where it came from, in a line; of what a run saved, also how that ended when it did not end well.
+  function originOf(file) {
+    const [job, run] = [jobOf(file), runOf(file)];
+    const goal = (text) => quoted(text.replace(/\{\{([^{}]+)\}\}/g, '$1'));
+    if (job && !isFilled(file)) return file.id.endsWith('/changes.csv') ? `What ${job.name} found changed` : `Beside ${job.name}`;
+    if (job) {
+      const { each, every } = job.form;
+      return `${[each && `every row of ${nameOf(each)}`, every && everyWords(every)].filter(Boolean).join(', ') || 'Saved for later'}: ${goal(job.goal)}`;
+    }
+    if (run?.goal) return `${isLive(file) || outcome(run).cls === 'ok' ? '' : `${outcome(run).title} · `}${goal(run.goal)}`;
+    if (file.run) return `In the folder ${file.run}`;
+    if (file.id === S.where.example) return 'A table to try it with';
+    if (file.from) return `From ${nameOf(file.from)}, ${file.column ? `with a line of ${file.lists.join(' and ') || 'a list'} for each row` : `without ${count(file.out, 'line')}`}`;
+    return file.id.startsWith('/') ? `Yours, in ${tilde(file.id.replace(/\/[^/]*$/, ''))}` : 'Put here by you';
+  }
+  // How much is in it, in two parts: its rows, and their columns or how far they have got.
+  function amountOf(file) {
+    const job = isFilled(file) && jobOf(file);
+    const rows = file.rows != null && count(file.rows, 'row');
+    if (job) {
+      const { row } = isLive(file) ? S.options : {};
+      const [much, far] = job.form.each ? [rows, job.stands] : [Object.values(job.filled).filter(Boolean).join(', ') || sentence(job.stands)];
+      return [much || sentence(far), job.error ? [much && far, 'cannot go on'].filter(Boolean).join(', ') : row ? (S.question ? 'waits for your answer' : `now ${row.at} of ${row.of}`) : job.next ? `next: ${when(job.next)}` : much && far];
+    }
+    if (rows) return [rows, file.columns.join(', ')];
+    if (file.lines != null) return [count(file.lines, 'line'), count(file.words, 'word')];
+    if (file.count) return [count(file.count, 'file'), file.types];
+    if (file.error) return ['Cannot be used yet', file.wrong ? `${lots(file.wrong)} of ${count(file.wrong + file.good, 'line')} do not add up` : 'cannot be read as a table'];
+    return [sizeOf(file.size), file.big ? 'too large to look into here' : /\.(\w+)$/.exec(file.id)?.[1].toLowerCase()];
+  }
+  const sizeOf = (bytes) => (bytes < 1024 ? `${bytes} bytes` : bytes < 1048576 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1048576).toFixed(1)} MB`);
+
+  let allFiles = false;
+  const FILES_FIRST = 8;
+  function drawFiles() {
+    // (What is not finished, waits for a person or is on the clock stays in sight, however old it is.)
+    const waits = (file) => { const job = isFilled(file) && jobOf(file); return job && (job.due > 0 || job.left > 0 || job.toCheck > 0 || job.others || job.next); };
+    const first = S.files.filter(file => !file.aside).filter((file, i) => i < FILES_FIRST || waits(file));
+    $('filesSection').hidden = !S.files.length;
+    $('hero').classList.toggle('small', S.files.length > 0);   // who has files knows what this is
+    $('filesCount').textContent = S.files.length;
+    $('moreFiles').hidden = S.files.length === first.length;
+    $('moreFiles').textContent = allFiles ? 'Show fewer' : `Show all ${S.files.length}`;
+    const files = allFiles ? S.files : first;
+    const drawn = redraw($('files'), [files.map(file => [file, originOf(file), amountOf(file)]), S.jobs, S.running, S.folder, form.folder?.value, new Date().toDateString()], () => files.map((file) => {
+      const job = isFilled(file) && jobOf(file);
+      const [much, more] = amountOf(file).filter(Boolean);
+      const live = isLive(file);
+      return h('li', { class: 'run-row file-row' },
+        live ? liveFace() : icon(job?.form?.every ? 'clock' : file.columns ? 'table' : file.count ? 'folder' : 'file'),
+        h('a', { class: 'what', href: file.count ? addressOf(file.run) : addressOfFile(file.id) }, h('span', { class: 'g', text: file.count ? `${file.first} and ${file.count - 1} more` : nameOf(file.id) }), h('span', { class: 'm', text: sentence(originOf(file)), title: originOf(file) })),
+        h('span', { class: 'much' }, h('span', { text: much }), h('small', { class: file.error || job?.error || (live ? S.question : job?.toCheck) ? 'look' : null, text: more ?? '', title: more })),
+        h('span', { class: 'much' }, h('span', { text: when(file.at) }), job && !live && (job.next ? stopWatching(job, 'link') : (job.due > 0 || job.form.every) && jobButtons(job, 'link').flat()[0])));
+    }));
+    if (drawn) drawForm();   // the folder it names may be a job's by now
+  }
+  $('moreFiles').addEventListener('click', () => { allFiles = !allFiles; drawFiles(); });
+
+  // ——— One file ————————————————————————————————————————————————————
+  // What is in it is asked for when it comes on show, and again when it has changed, or when
+  // rows of it have been run.
+  const ROWS_FIRST = 500;
+  let most = ROWS_FIRST;   // rows of it that are shown
+  let looked = {};
+  function insideOf(file) {
+    if (looked.id !== file.id) most = ROWS_FIRST;
+    const key = [file.id, file.at, file.error, most, S.running || S.id].join();
+    if (looked.key !== key) {
+      const mine = looked = { key, id: file.id, what: looked.id === file.id ? looked.what : null };
+      call('GET', `/file?id=${encodeURIComponent(file.id)}&most=${most}`).catch((err) => { mine.key = null; return { error: err.message }; }).then((what) => { mine.what = { ...what, key }; if (looked === mine) drawFile(); });
+    }
+    return looked.what;
+  }
+  // What came of a job, while it is the last thing that was done here.
+  const resultOf = (job) => (job && !S.running && S.result?.job === job.name ? S.result : null);
+  let made = null;         // the file that was made here a moment ago, and is not on the list yet
+  function openFile(id) { made = id; listAt = 0; location.hash = addressOfFile(id); soon(); }
+  function drawFile() {
+    const { view, name: id } = where();
+    const file = view === 'file' && S.files.find(file => file.id === id);
+    placeForm(file);
+    if (view !== 'file') return;
+    if (!file) {
+      $('fileInside').replaceChildren();
+      madeFrom.delete($('fileInside'));
+      redraw($('fileHead'), [id, made], () => [h('p', { class: 'empty', text: made === id ? 'Reading it…' : 'That file is no longer there.' }), h('div', { class: 'actions' }, h('a', { class: 'btn', href: '#files' }, 'Your files'))]);
+      return;
+    }
+    if (made === id) made = null;   // it is on the list now, and may go again
+    const what = insideOf(file) || {};
+    const uses = S.files.filter(other => parentOf(other) === id && (other.from || isFilled(other)));
+    const source = S.files.find(({ id }) => id === parentOf(file));
+    redraw($('fileHead'), [file, source, originOf(file), uses, S.jobs, isFor(file), what.error, what.mended, S.running, S.question, S.options, S.result, new Date().toDateString()], () => fileView(file, source, uses, what));
+    drawInside(file, what);
+  }
+  function fileView(file, source, uses, { error, wrong, mended, again, columns }) {
+    const job = isFilled(file) && jobOf(file);
+    const run = runOf(file);
+    const last = resultOf(job);
+    const line = (name, ...said) => [h('dt', { text: name }), h('dd', {}, said)];
+    const facts = [file.rows != null && (!job || job.form.each) && count(file.rows, 'row'), columns && !job && count(columns.length, 'column'), file.lines != null && count(file.lines, 'line'), file.size > 0 && sizeOf(file.size), `updated ${when(file.at).replace(/^(Today|Yesterday)/, word => word.toLowerCase())}`];
+    const lines = [
+      job && line('Goal', job.goal, h('div', { class: 'chips' }, tagsOf({ ...job.form, each: '' }))),
+      run && line('Saved by', h('a', { class: 'link', href: addressOf(run.name), text: run.goal || run.name }), h('small', { text: isLive(file) ? 'Going now' : outcome(run).title })),
+      parentOf(file) && line('Made from', linkTo(parentOf(file)), file.column && `, with a line of ${file.lists.join(' and ') || 'a list'} for each row`, file.out && `, without ${file.column ? `${count(file.out, 'row')} not done` : count(file.out, 'line')}`,
+        source?.at > file.at && job && !job.error && !job.gone && !job.due && !S.running && h('small', {}, `${nameOf(source.id)} has changed since. `, h('button', { class: 'link', title: 'What is done stays done', onclick: () => begin({ folder: job.name, limit: 0 }).catch(sorry) }, 'Take over what is new')),
+        source?.at > file.at && file.from && h('small', { text: `${nameOf(file.from)} has changed since${source.rows != null ? `: it has ${count(source.rows, 'row')} now` : ''}. This one stays as it was made.` })),
+      !job && !run && !parentOf(file) && line('From', originOf(file)),
+      uses.length > 0 && line('Used by', h('div', { class: 'files' }, uses.map(other => h('a', { class: 'file', href: addressOfFile(other.id) }, icon('table'), h('span', { text: nameOf(other.id) }), h('small', { text: other.job ? jobOf(other).stands : amountOf(other)[0] }))))),
+    ];
+    return [
+      h('div', { class: 'outcome' }, h('div', {}, h('h2', { text: nameOf(file.id) }), h('span', { class: 'stats', text: facts.filter(Boolean).join(' · ') }))),
+      isLive(file) && h('p', { class: 'summary' }, `${S.question ? 'It waits for your answer' : 'It is being worked on now'}${job && S.options.row ? `: ${S.options.row.label}, ${S.options.row.at} of ${S.options.row.of}` : ''}. `, toTheRun()),
+      S.running && !isLive(file) && hasRows(file) && h('p', { class: 'hint summary' }, S.question ? 'A run waits for your answer. ' : 'A run is going, and one works at a time. ', toTheRun()),
+      last && [h('p', { class: 'ended' }, face(outcome(last).face), h('b', { text: outcome(last).title }), h('span', { class: 'stats', text: [last.took > 0 && lasted(last.took), last.cost != null && dollars(last.cost)].filter(Boolean).join(' · ') })), last.summary && h('div', { class: 'summary' }, prose(sentence(last.summary)))],
+      wrong && file.wrong ? [h('p', { class: 'err summary', text: `${lots(file.wrong)} of ${count(file.wrong + file.good, 'line')} ${file.wrong > 1 ? 'do' : 'does'} not add up: more texts than the first line names. A text with a comma in it needs quotes around it.` }), h('pre', { class: 'block', text: wrong.map(({ line, text }) => `line ${line}:  ${text}`).join('\n') })]
+        : error && h('p', { class: 'err summary', text: sentence(error) }),
+      file.big && h('p', { class: 'hint summary', text: 'It is too large to be shown here. It can be used all the same.' }),
+      mended?.length > 0 && h('p', { class: 'hint summary', text: `${count(mended.length, 'row')} had commas without quotes around the text. ${mended.length > 1 ? 'They are' : 'It is'} put together again here: have a look at row ${mended[0]}.` }),
+      !job && again?.length > 0 && h('p', { class: 'hint summary', text: `${count(again.length, 'row')} ${again.length > 1 ? 'have' : 'has'} a name and an e-mail address that another row has as well, such as row ${again[0]}: each is done by itself.` }),
+      job && !isLive(file) && standing(job),   // (the row it is at is on record as one to check)
+      h('dl', { class: 'kv' }, lines.filter(Boolean).flat()),
+      h('div', { class: 'actions' }, fileButtons(file, job)),
+    ];
+  }
+  const toTheRun = () => h('a', { class: 'link', href: '#run', text: S.question ? 'Answer it' : 'Watch it' });
+  // What can be done with it: what comes next is first. A table is there to be used once its
+  // rows are done, and nobody is writing in it.
+  const isOpen = ({ due, left, others, form }) => (due > 0 || left > 0 || others) && !form.every;
+  const isUsable = (file) => hasRows(file) && !(isFilled(file) && isOpen(jobOf(file)));
+  function fileButtons(file, job) {
+    const here = isFor(file);
+    const next = job && (job.due || job.form.every || !hasRows(file));
+    const use = isUsable(file);
+    // Where a list had run out and this table has more of its lines, the goals that went through
+    // the one before can go on with it: nobody is done twice.
+    const goesOn = file.column && S.files.find(({ id }) => id === file.from)?.column === file.column ? S.jobs.filter(({ form }) => idOf(form.each) === file.from) : [];
+    return [
+      goesOn.map(({ name, goal, form }) => h('button', { class: 'btn primary', disabled: S.running, title: goal, onclick: () => begin({ ...S.defaults, ...form, goal, folder: name, each: file.id }).catch(sorry) }, icon('play'), `Go on with ${name}`)),
+      next && !here && jobButtons(job, 'btn primary'),
+      use && !here && h('button', { class: next || goesOn.length ? 'btn' : 'btn primary', disabled: isLive(file), title: 'Say what, and see what comes of the first rows', onclick: () => useTable(file.id) }, icon('table'), 'Do something with every row'),
+      use && !next && h('button', { class: 'btn', disabled: isLive(file), title: 'Each row gets a line of its own from it, such as a code. It makes a new table: this one stays as it is.', onclick: () => openList(file.id) }, 'Add a column from a list'),
+      file.good > 0 && h('button', { class: 'btn primary', title: 'It makes a new table of the others: this one stays as it is', onclick: once(async () => openFile((await call('POST', '/table/mend', { each: file.id })).id)) }, file.wrong > 1 ? `Leave these ${lots(file.wrong)} lines out` : 'Leave this line out'),
+      file.wrong > 0 && runOf(file) && h('button', { class: file.good > 0 ? 'btn' : 'btn primary', title: 'It writes all of it again, as a new file: this one stays as it is', onclick: () => again(writeAgain(file), { ...S.defaults, readOnly: true }, file.run) }, 'Have the model fix it'),
+      job && !next && !here && jobButtons(job, 'btn ghost'),
+      h('button', { class: 'btn ghost', onclick: () => reveal({ id: file.id }) }, icon('folder'), 'Show in the Finder'),
+    ];
+  }
+  // What came apart for want of quotes, the model can tell from what the texts say.
+  function writeAgain(file) {
+    const name = file.id.split('/').at(-1);
+    return `${name} has lines with more values than the first line names, because texts with commas in them have no quotes. Write all of it again as "${name.replace(/(\.\w+)$/, ' put right$1')}", with quotes around every text that has a comma in it. Copy everything else exactly, and leave no line out.`;
+  }
+  // The goal box for every row of a table. (A goal that was typed already stays, unless it was to change something.)
+  function useTable(id) {
+    const { folder, ...f } = readForm();
+    again(folder ? '' : $('goal').value, { ...(folder ? S.defaults : f), each: id });
+  }
+
+  // The rows of a table, or a text. The rows that were just run come first, with all of their
+  // texts: they are to be read before the others are run. When the table has changed, the rows that
+  // were opened stay open, and one stays where one was.
+  const JUST_SHOWN = 10;
+  const opened = new Set();
+  function drawInside(file, { key, error, text, cut, rows, ...what }) {
+    const box = $('fileInside');
+    const job = isFilled(file) && jobOf(file);
+    const { scrollLeft = 0, scrollTop = 0 } = (box.dataset.id === file.id && box.querySelector('.all')) || {};
+    box.dataset.id = file.id;
+    const drawn = redraw(box, [key, job, resultOf(job)?.ran, S.running, job && inBox(job)], () => {
+      if (text != null) return error ? !what.wrong && h('pre', { class: 'block', tabindex: '0', text }) : h('div', { class: 'card head-card summary' }, prose(text), cut && h('p', { class: 'hint', text: 'This is the beginning of a long text.' }));
+      if (!rows?.length || !hasRows(file)) return [];
+      const which = resultOf(job)?.ran.which || [];
+      const just = which.length <= JUST_SHOWN && what.count > which.length ? rows.filter(({ n }) => which.includes(n)) : [];
+      return [
+        just.length > 0 && [h('h3', { text: 'Just done' }), sheet(file, what, just, true), h('div', { class: 'actions' }, jobButtons(job, 'btn primary')), h('h3', { text: `All ${lots(what.count)}` })],
+        sheet(file, what, rows),
+        what.count > rows.length && h('div', { class: 'more-row' }, h('button', { class: 'btn ghost sm', onclick: () => { most += ROWS_FIRST; drawFile(); } }, `Show ${lots(Math.min(ROWS_FIRST, what.count - rows.length))} more of ${count(what.count, 'row')}`)),
+      ];
+    });
+    if (drawn) box.querySelector('.all')?.scrollTo(scrollLeft, scrollTop);
+  }
+  const WENT = { check: 'to check' };
+  function sheet(file, { columns, added, empty }, rows, just) {
+    const job = jobOf(file);
+    const all = [...columns.keys()];
+    const fresh = all.filter(c => c && added.includes(columns[c]));
+    const others = all.filter(c => c && !fresh.includes(c));
+    const has = rows.some(row => row.went);
+    const cell = (row, c, cls) => h('td', { class: cls }, h('div', { text: row.cells[c] }));
+    const head = (c, cls) => h('th', { class: cls }, columns[c], !just && empty[c] > 0 && !(has && cls) && h('small', { text: `${lots(empty[c])} empty` }));
+    // What the page said, or else what the run did. What only wrote something down can be done again.
+    // (Of a copy of a job's table, the runs are not beside it.)
+    const went = ({ n, went: { status, summary, proof, folder } }) => h('td', { class: 'went' }, h('div', {},
+      job && folder ? h('a', { class: status === 'check' ? 'link check' : 'link', href: addressOf(`${file.job}/${folder}`), title: 'What this run did', text: WENT[status] ?? status }) : WENT[status] ?? status,
+      (proof || summary) && `\n${proof ? quoted(proof) : summary}`),
+      status === 'done' && job?.harmless && !inBox(job) && h('button', { class: 'link redo', disabled: S.running, title: 'From the start, with the goal as it is now', onclick: () => begin({ folder: file.job, retry: String(n) }).catch(sorry) }, 'Do it again'));
+    const flip = (row) => (e) => {
+      if (just || e.target.closest('a, .redo') || !getSelection().isCollapsed) return;
+      const key = `${file.id} ${row.n}`;
+      if (e.currentTarget.classList.toggle('open')) opened.add(key); else opened.delete(key);
+    };
+    return h('div', { class: just ? 'rows whole' : 'rows all', tabindex: '0' }, h('table', {},
+      h('thead', {}, h('tr', {}, h('th'), head(0), fresh.map(c => head(c, 'new')), has && h('th', { text: 'how it went' }), others.map(c => head(c)))),
+      h('tbody', {}, rows.map(row => h('tr', { class: just || opened.has(`${file.id} ${row.n}`) ? 'open' : null, onclick: flip(row) },
+        h('td', { class: 'n' }, h('button', { title: just ? null : 'Show all of it', text: row.n })), cell(row, 0), fresh.map(c => cell(row, c, 'new')), has && went(row), others.map(c => cell(row, c)))))));
+  }
+
+  // ——— A column from a list, and files that are dropped ————————————————————
+  // A page is told what is in a file that is chosen or dropped on it, and not where it is. For a
+  // list that will do. The server reads it, and says how far it goes before anything is made.
+  let listFor = null;      // the table that gets the column
+  let lists = [];          // the files with the list: { name, text }
+  let anew = false;        // lines that stand in no table any more are given out again
+  async function textIn(file) {
+    if (file.size > 8e6) throw new Error(`${file.name} is too large to be read here. For a table, choose it with "Use a table"`);
+    let text = '\u0000';
+    try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await file.arrayBuffer()); } catch { /* said below */ }
+    if (text.includes('\u0000')) throw new Error(`${file.name} is not UTF-8 text: save it as CSV (UTF-8)`);
+    if (/^run\.log$/i.test(file.name)) throw new Error('run.log is what a run wrote down of its steps, and no list');
+    return { name: file.name, text };
+  }
+  const columnFrom = (look) => call('POST', '/table/column', { each: listFor, column: $('listName').value, look, anew, lists: [...lists, { name: '', text: $('listText').value }].filter(({ text }) => text.trim()) });
+  function openList(id) {
+    listFor = id;
+    lists = [];
+    anew = false;
+    $('listText').value = $('listName').value = '';
+    // More of a list that was given out belongs in the table that has the first of it: anywhere else the same people would get another.
+    const from = parentOf(S.files.find(file => file.id === id));
+    const has = S.files.find(other => other.column && (other.from === id || other.id === from));
+    $('listMore').hidden = !has;
+    if (has) $('listMore').replaceChildren(`More for ${quoted(has.column)}? Add it to `, h('a', { class: 'link', href: addressOfFile(has.id), onclick: () => { $('listDialog').close(); openList(has.id); } }, nameOf(has.id)), ', where the rows without one are.');
+    $('listDialog').showModal();
+    lookAtList();
+    // A column whose list ran out is gone on with.
+    const { column } = S.files.find(file => file.id === id) || {};
+    if (column) call('POST', '/table/column', { each: id, column, look: true, lists: [] }).then(({ short }) => {
+      if (short && listFor === id && !$('listName').value) { $('listName').value = column; lookAtList(); }
+    }, () => {});
+  }
+  let looks = 0;
+  async function lookAtList(problem = '') {
+    redraw($('listFiles'), lists.map(({ name }) => name), () => lists.map(({ name }, i) => h('button', { type: 'button', class: 'file', title: 'Take it out', onclick: () => { lists.splice(i, 1); lookAtList(); } }, h('span', { text: name }), '×')));
+    const look = ++looks;
+    await new Promise(resolve => setTimeout(resolve, 150));   // (and not at every key)
+    if (look !== looks) return;
+    let said = {};
+    try { said = await columnFrom(true); } catch (err) { problem = err.message; }
+    if (look !== looks) return;   // the list is another by now
+    const { column = '', there, lines = 0, given, lost, rows, first, short, twice, out } = said;
+    $('listAdd').disabled = !first;
+    $('listAdd').textContent = there ? 'Fill in the empty ones' : 'Add the column';
+    $('listName').placeholder = column;
+    $('listSays').textContent = [problem && `${sentence(problem)}.`, there && `It goes on with ${quoted(column)}, which is empty in ${count(rows, 'row')}.`,
+      lines > 0 && `${count(lines, 'line')} for ${count(rows, 'row')}.`, first && `The first gets ${quoted(first)}.`,
+      out > 0 && `${count(out, 'row')} ${out > 1 ? 'are' : 'is'} not done, and will not be in the new table.`,
+      given > 0 && `${count(given, 'line')} ${given > 1 ? 'are' : 'is'} given out already: who has one keeps it, and nobody else gets it.`,
+      twice > 0 && lines > 0 && `${count(twice, 'row')} would get none: somebody of that name and address has one.`,
+      short > 0 && lines > 0 && `${count(short, 'row')} would get none: add another list, or leave it at that.`].filter(Boolean).join(' ');
+    $('listAnew').hidden = !(short > 0 && lost > 0) || anew;
+    $('listAnew').textContent = lost > 0 ? `${lost > 1 ? `${lots(lost)} of the lines given out stand` : 'One of the lines given out stands'} in no table any more: give ${lost > 1 ? 'them' : 'it'} out again` : '';
+  }
+  $('listAnew').addEventListener('click', () => { anew = true; lookAtList(); });
+  async function addLists(files) {
+    let problem;
+    for (const file of files) try { lists.push(await textIn(file)); } catch (err) { problem = err.message; }
+    lookAtList(problem);
+  }
+  $('listText').addEventListener('input', () => lookAtList());
+  $('listName').addEventListener('input', () => lookAtList());
+  $('listName').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('listAdd').click(); });
+  $('listChoose').addEventListener('change', (e) => { addLists([...e.target.files]); e.target.value = ''; });
+  $('listCancel').addEventListener('click', () => $('listDialog').close());
+  $('listAdd').addEventListener('click', async () => {
+    looks++;
+    $('listAdd').disabled = true;   // (a second click makes no second table)
+    try {
+      const { id, column, first, short, twice } = await columnFrom();
+      $('listDialog').close();
+      if (idOf(form.each.value) === listFor) form.each.value = id;   // the goal that is being written goes on with it
+      openFile(id);
+      toast(`${short + twice ? `All rows but ${lots(short + twice)} have their` : 'Each row has its'} own ${quoted(column)} now. The first is ${quoted(first)}.`);
+    } catch (err) { $('listSays').textContent = sentence(err.message); $('listAdd').disabled = false; }
+  });
+  // A file that is dropped on the page of a table is a list for it; anywhere else it is put with the
+  // files. (Without this the browser would show the file, in place of the page.)
+  window.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); });
+  window.addEventListener('drop', async (e) => {
+    const files = [...e.dataTransfer.files];
+    if (!files.length) return;
+    e.preventDefault();
+    const { view, name } = where();
+    if (!$('listDialog').open && view === 'file' && S.files.some(file => file.id === name && isUsable(file) && !isLive(file))) openList(name);
+    if ($('listDialog').open) { addLists(files); return; }
+    try {
+      let id;
+      for (const file of files) ({ id } = await call('POST', '/files', await textIn(file)));
+      openFile(id);
+      toast(`${files.length > 1 ? `${files.length} files are` : `${nameOf(id)} is`} with your files now, as a copy: yours stays as it is.${files.some(({ name }) => /\.txt$/i.test(name)) ? ' To give each row of a table a line of a list, drop the list on the page of that table.' : ''}`);
+    } catch (err) { sorry(err); }
+  });
+
+  // ——— What a run or a job is, and how it stands ————————————————————
   const tag = (text, title, cls = '') => h('span', { class: `tag ${cls}`, text, title });
   // What is not as usual about a run or a job, in a few words each; with `all`, what is usual as well.
   const tagsOf = (f, all) => [
     f.every && tag(sentence(everyWords(f.every))),
-    f.each && tag(`Every row of ${tableName(f.each)}`, tilde(f.each)),
+    f.each && tag(`Every row of ${nameOf(f.each)}`, tilde(f.each)),
     f.readOnly ? tag('Only looks', 'It is told to change nothing on any site') : f.autoApprove ? tag('Goes ahead without asking', null, 'caution') : all && tag('Asks first'),
     f.signedIn === false ? tag('A private window') : all && tag('Your signed-in windows'),
     all && tag(f.images ? 'Sees screenshots' : 'Text only'),
@@ -1411,9 +1881,9 @@
     try {
       await call('POST', '/jobs/save', { goal: $('goal').value, ...readForm(), name });
       $('jobDialog').close();
-      form.folder.value = name;
-      toast(`Saved the job ${quoted(name)}`);
-      soon();
+      clearForm();
+      openFile(`${name}/table.csv`);
+      toast(`${quoted(name)} is in your files`);
     } catch (err) { $('jobError').textContent = sentence(err.message); $('jobError').hidden = false; }
   }
   $('jobSave').addEventListener('click', saveJob);
@@ -1429,53 +1899,55 @@
   const said = (words, where = '') => h('p', { class: words ? 'said' : 'said none' }, icon(words ? 'check' : 'question'),
     h('span', {}, words ? ['The page said ', h('b', { text: quoted(words) }), where, '.'] : `Nothing on the page confirmed it${where}. Have a look yourself.`));
   function standing(job) {
-    if (job.error) return h('div', { class: 'standing' }, h('p', { class: 'err', text: sentence(job.error) }));
     const settled = (rows) => call('POST', '/jobs/done', { name: job.name, rows }).then(() => { toast('Counted as done'); soon(); }, sorry);
+    const settle = (rows, text) => h('button', { class: 'link', onclick: () => settled(rows) }, text);
+    const runAgain = (rows, text) => !inBox(job) && h('button', { class: 'link', disabled: S.running, onclick: () => begin({ folder: job.name, retry: rows }).catch(sorry) }, text);
+    const [first] = /^\d*/.exec(job.others);   // (the row that the error is about, and all that are like it)
+    if (job.error) return h('div', { class: 'standing' }, job.stands && h('p', { text: sentence(job.stands) }), h('p', { class: 'err', text: sentence(job.error) }),
+      job.left > 0 && !job.moved && h('p', { text: 'Has its table another name or place now? Choose it again with “Change the goal”: what was done stays done.' }),
+      job.others && h('div', { class: 'settle' }, settle(first, `Leave row ${first} as done`), runAgain(first, `Run row ${first} again`)),
+      job.others && job.others !== first && h('div', { class: 'settle' }, `The same goes for rows ${job.others}. `, settle(job.others, 'Leave them all as done'), runAgain(job.others, 'Run them all again')),
+      job.moved && job.form.readOnly && h('button', { class: 'link', disabled: S.running, onclick: () => begin({ folder: job.name, again: true }).catch(sorry) }, 'Or run all of them again'));
     const facts = [...Object.entries(job.filled).map(([name, text]) => `${name}: ${text || '(empty)'}`), job.stands, job.next && `next: ${when(job.next)}`].filter(Boolean);
     const { proof } = job;
     const odd = proof?.others;   // the rows that were told something else than most
     return h('div', { class: 'standing' },
       h('p', {}, sentence(facts.join(' · ')), job.last && ' · ', job.last && h('a', { class: 'link', href: addressOf(job.last), text: 'The last run' })),
+      job.gone && h('p', { text: `${job.moved ? 'In the table it was made from the rows have moved' : 'The table it was made from is gone, or cannot be read'}. This one stays as it is.${job.moved ? ' To go on with new rows, put the others back as they were, and add the new ones at the end.' : ''}` }),
       proof && said(proof.words, odd ? ` for ${count(proof.rows, 'row')}` : proof.rows > 1 ? ' after each one' : ''),
       odd > 0 && h('ul', {},
         proof.some.map(({ label, proof, folder }) => h('li', {}, h('a', { href: addressOf(folder), title: 'What this run did', text: sentence(label) }), proof ? `: the page said ${quoted(proof)}` : ': nothing on the page confirmed it')),
-        odd > proof.some.length && h('li', { text: `and ${odd - proof.some.length} more: they are in table.csv` })),
+        odd > proof.some.length && h('li', { text: `and ${odd - proof.some.length} more, among the rows below` })),
+      job.before > 0 && h('ul', {}, h('li', {}, !job.form.each ? 'It was done before the goal was changed. ' : `${count(job.before, 'row')} ${job.before > 1 ? 'were' : 'was'} done before the goal or ${job.before > 1 ? 'their' : 'its'} texts were changed. `,
+        job.harmless && !inBox(job) && [runAgain(job.earlier, job.before > 1 ? 'Do them again' : 'Do it again'), '. What is new takes the place of what is there.'])),
+      job.skipped.length > 0 && h('ul', {}, job.skipped.map(({ why, n, rows }) => h('li', {}, `${count(n, 'row')} skipped (${why}): ${short(rows, 60)}. `,
+        job.harmless && job.tried > 0 && why.startsWith('the same as') && runAgain(rows, n > 1 ? 'Run them as well' : 'Run it as well')))),
       job.toCheck > 0 && h('ul', {},
         job.check.map(({ row, label, summary, folder }) => h('li', { class: 'check' },
           h('a', { href: addressOf(folder), title: 'What this run did', text: sentence(label) }), ` may have been done: ${short(summary, 200)}`,
-          h('div', { class: 'settle' },
-            h('button', { class: 'link', onclick: () => settled(String(row)) }, 'It was done'),
-            h('button', { class: 'link', disabled: S.running, onclick: () => begin({ folder: job.name, retry: String(row) }).catch(sorry) }, 'Run it again')))),
-        job.toCheck > job.check.length && h('li', { text: `and ${job.toCheck - job.check.length} more to check: they are in table.csv` })),
+          h('div', { class: 'settle' }, settle(String(row), 'It was done'), runAgain(String(row), 'Run it again')))),
+        job.toCheck > job.check.length && h('li', { text: `and ${job.toCheck - job.check.length} more to check, among the rows below` })),
       job.changes.length > 0 && h('ul', {}, job.changes.map(({ label, column, was, now, when: at }) => h('li', {},
-        h('b', { text: sentence(label) }), `: ${column} was ${was || '(empty)'} and is ${now || '(empty)'} `, h('small', { text: when(at.replace(' ', 'T')) })))));
+        h('b', { text: sentence(label) }), `: ${column} was ${short(was, 120) || '(empty)'} and is ${short(now, 120) || '(empty)'} `, h('small', { text: when(at.replace(' ', 'T')) }))),
+        h('li', {}, h('a', { href: addressOfFile(`${job.name}/changes.csv`), text: 'All that has changed, as a table' }))));
   }
-  // What can be done with a job now. A table that has not been tried begins with three rows here too.
+  const stopWatching = (job, cls) => h('button', { class: cls, disabled: S.running && S.options.job === job.name, onclick: () => call('POST', '/jobs/unwatch', { name: job.name }).then(soon, sorry) }, 'Stop watching');
+  // What can be done with a job now. A table of which no row was done begins with three here too. The
+  // first is what comes next.
   function jobButtons(job, first = 'btn') {
+    if (inBox(job)) return [];
     const { each, every, readOnly } = job.form;
-    const { due, tried } = job;
+    const { due, tried, worked } = job;
     const go = (text, more, cls = first) => h('button', { class: cls, disabled: S.running || Boolean(job.error), title: job.error, onclick: () => begin({ folder: job.name, ...more }).catch(sorry) }, icon('play'), text);
     return [
-      each && !tried && due > TRY ? [go(`Try ${TRY} rows`, { limit: TRY }), go(`Run all ${due.toLocaleString('en-US')}`, {}, 'btn')]
+      each && !worked && due > TRY ? [go(`Try ${TRY} rows`, { limit: TRY }), go(theRest(job, due), {}, 'btn')]
         : every && !job.next ? go('Start watching')
-        : each && tried && due ? go(due === 1 ? 'Run the other row' : `Run the other ${due.toLocaleString('en-US')}`)
+        : each && tried && due ? go(theRest(job, due))
         : due ? go('Run')
-        : (!each || readOnly) && go('Run again', { again: true }),   // of any other, each row has had its run, and is not to have another
-      job.next && h('button', { class: 'btn', disabled: S.running && S.options.job === job.name, onclick: () => call('POST', '/jobs/unwatch', { name: job.name }).then(soon, sorry) }, 'Stop watching'),
-      h('button', { class: 'btn ghost', title: 'Put it in the form, to change it', onclick: () => again(job.goal, { ...S.defaults, ...job.form }, job.name) }, 'Edit'),
+        : (!each || readOnly) && !job.gone && go('Run again', { again: true }),   // of any other, each row has had its run, and is not to have another
+      job.next && stopWatching(job, 'btn'),
+      h('button', { class: 'btn ghost', title: 'Put it in the form, to change it', onclick: () => again(job.goal, { ...S.defaults, ...job.form }, job.name) }, 'Change the goal'),
     ];
-  }
-
-  function drawJobs() {
-    $('jobsSection').hidden = !S.jobs.length;
-    $('jobsCount').textContent = S.jobs.length;
-    const drawn = redraw($('jobs'), [S.jobs, S.running, S.folder], () => S.jobs.map(job => h('article', { class: 'job card' },
-      h('h3', { text: job.name }),
-      h('p', { text: job.goal, title: job.goal }),
-      h('div', { class: 'chips' }, tagsOf(job.form)),
-      standing(job),
-      h('div', { class: 'actions' }, jobButtons(job), h('span', { class: 'grow' }), finder(job.name, 'btn ghost')))));
-    if (drawn) drawForm();   // the folder it names may be a job's by now
   }
 
   // ——— Home: earlier runs ————————————————————————————————————————
@@ -1488,26 +1960,23 @@
     return { cls: '', face: 'stopped', title: 'Did not finish' };
   }
   const reveal = (body) => call('POST', '/open', body).catch(sorry);
-  const finder = (folder, cls) => h('button', { class: cls, title: 'Show its folder in the Finder', 'aria-label': 'Show its folder in the Finder', onclick: () => reveal({ folder }) }, icon('folder'));
   // Put a goal in the form: an earlier one to run again, or to carry on with in its folder, or a job's.
   function again(goal, options, folder) {
+    if (jobNamed(folder) && !form.folder.value && $('goal').value.trim()) typed = [$('goal').value, readForm()];
     if (options) fillForm(options);
     putGoal(goal, folder);
-    location.hash = '';
+    const id = idOf(jobNamed(folder) ? folder : form.each.value);
+    location.hash = S.files.some(file => file.id === id) ? addressOfFile(id) : '';
     route();
+    grow();   // (the box was out of sight until now)
     $('goal').focus();
   }
   $('openRuns').addEventListener('click', () => reveal({ runs: true }));
 
-  let allRuns = false;
-  const RUNS_FIRST = 6;
   function drawRuns() {
     $('runsSection').hidden = !S.runs.length;
     $('runsCount').textContent = S.runs.length;
-    $('moreRuns').hidden = S.runs.length <= RUNS_FIRST;
-    $('moreRuns').textContent = allRuns ? 'Show fewer' : `Show all ${S.runs.length}`;
-    const runs = allRuns ? S.runs : S.runs.slice(0, RUNS_FIRST);
-    redraw($('runs'), [runs, S.running, S.folder], () => runs.map((run) => {
+    if ($('runsSection').open) redraw($('runs'), [S.runs, S.running, S.folder, new Date().toDateString()], () => S.runs.map((run) => {
       const live = run.name === S.folder && S.running;
       const how = outcome(run);
       const facts = [
@@ -1518,13 +1987,10 @@
         live ? h('span', { title: 'Going now' }, liveFace()) : h('span', { class: `mark ${how.cls}`, title: how.title }, face(how.face)),
         h('a', { class: 'what', href: addressOf(run.name) },
           h('span', { class: 'g', text: run.goal || run.name }),
-          h('span', { class: 'm', text: facts.filter(Boolean).join(' · ') })),
-        h('span', { class: 'acts' },
-          !live && h('button', { class: 'btn ghost sm', title: 'Carry on in the same folder, from the files it holds', onclick: () => again(run.goal, null, run.name) }, 'Continue'),
-          finder(run.name, 'btn ghost sm')));
+          h('span', { class: 'm', text: facts.filter(Boolean).join(' · ') })));
     }));
   }
-  $('moreRuns').addEventListener('click', () => { allRuns = !allRuns; drawRuns(); });
+  $('runsSection').addEventListener('toggle', drawRuns);
 
   function drawHome() {
     if (!filled) {
@@ -1536,15 +2002,17 @@
     $('setup').hidden = ready();
     $('setupSub').textContent = S.settings.model ? 'The model is set. It still needs a key.' : 'It takes a model id and, for most servers, a key.';
     $('going').hidden = !S.running;
+    $('goingText').textContent = S.question ? 'It waits for your answer.' : 'A run is going.';
+    $('goingLink').textContent = S.question ? 'Answer it' : 'Watch it';
     $('goingGoal').textContent = S.running ? [rowOfJob(), S.goal].filter(Boolean).join(': ') : '';
     canStart(!S.running);
     $('start').title = S.running ? 'A run is going. One run works at a time.' : '';
-    drawJobs();
+    drawFiles();
     drawRuns();
     redraw($('foot'), S.where, () => {
       const swatch = h('span', { class: 'swatch' });
       swatch.style.background = S.where.tint;
-      return ['The agent works in a Chrome of its own', S.where.tint && [', tinted ', swatch, 'so you can tell its window apart'], '. Runs are saved in ', h('span', { class: 'mono', text: tilde(S.where.runsDir) }), '.'];
+      return ['The agent works in a Chrome of its own', S.where.tint && [', tinted ', swatch, 'so you can tell its window apart'], '. Your files are in ', h('span', { class: 'mono', text: tilde(S.where.runsDir) }), ': a CSV file that you drop on this page goes there too.'];
     });
   }
 
@@ -1715,7 +2183,7 @@
       $('runGoal').textContent = S.goal;
       const o = S.options;
       redraw($('runChips'), o, () => [
-        o.job && tag(`Job: ${o.job}`), o.row && tag(rowOfJob()), o.continued && tag('Continues an earlier run'), tagsOf({ ...o.form, model: o.model }, true),
+        o.job && tag(o.job), o.row && tag(rowOfJob()), o.continued && tag('Continues an earlier run'), tagsOf({ ...o.form, model: o.model }, true),
       ]);
       $('runFinish').textContent = S.finishLine || 'Not set yet. The model says what “finished” will mean before it starts.';
       // What it is doing right now.
@@ -1739,7 +2207,8 @@
       asked = S.question;
       $('askBox').hidden = !asked;
       $('question').textContent = asked || '';
-      if (asked) { $('answer').value = ''; if (where().view === 'run') $('answer').focus(); }
+      // (Whoever is typing something to the run goes on doing so.)
+      if (asked) { $('answer').value = ''; if (where().view === 'run' && !(document.activeElement === $('tell') && $('tell').value)) $('answer').focus(); }
     }
 
     if (done && resultFor !== S.id) {
@@ -1750,6 +2219,8 @@
       $('feedEmpty').hidden = run.rows > 0;
       $('feedEmpty').textContent = 'It ended before its first step.';
     }
+    // What came of the rows of a table is on the page of that table.
+    if (done && S.result.job) { if (where().view === 'run') location.replace(addressOfFile(S.result.job)); return; }
     if (done) {
       const r = S.result;
       showResult($('result'), { ...r, goal: S.goal, folder: r.folder || null, took: r.took ?? S.endedAt - S.startedAt, files: (r.files || []).map(name => ({ name })), fileCount: (r.files || []).length, options: S.options });
@@ -1810,8 +2281,8 @@
   }
 
   // ——— How a run ended: the run on this page, or an earlier one ————————
-  // What the model wrote, laid out: its paragraphs, its lists (lines that start with a dash
-  // or a dot) and its tables (lines between bars). The words go on the page as text.
+  // What the model wrote, laid out: its headings, its paragraphs, its lists (lines that start
+  // with a dash or a dot) and its tables (lines between bars). The words go on the page as text.
   function prose(text) {
     const cells = (line) => line.trim().replace(/^\||\|$/g, '').split('|').map(cell => cell.trim());
     const out = [];
@@ -1822,6 +2293,8 @@
       const close = () => { if (para.length) out.push(h('p', { text: para.join('\n') })); para = []; };
       for (const line of block.split('\n')) {
         const item = /^\s*[-*•]\s+(.*)$/.exec(line);
+        const title = /^#{1,6}\s+(.+)$/.exec(line);
+        if (title) { close(); list = rows = null; out.push(h('h3', { text: title[1] })); continue; }
         if (/^\s*\|.*\|\s*$/.test(line)) {
           close();
           list = null;
@@ -1849,11 +2322,12 @@
   }
   // It is drawn again when the job it is of has changed: a row was settled, say.
   function showResult(box, r) {
-    const job = S.jobs.find(job => job.name === r.folder?.split('/')[0]);
-    redraw(box, [r, job, S.running], () => resultView(r, job));
+    const job = jobNamed(r.folder?.split('/')[0]);
+    redraw(box, [r, job, S.running, S.files.filter(file => file.run === r.folder)], () => resultView(r, job));
   }
-  function resultView(r, job) {
+  function resultView(r, itsJob) {
     const how = outcome(r);
+    const [table, job] = itsJob?.form.each ? [itsJob] : [null, itsJob];   // one row of a table, or a goal that was saved
     const facts = [
       r.when, r.turns != null && count(r.turns, 'step'), r.took > 0 && lasted(r.took),
       r.tokens && `${(r.tokens.in + r.tokens.out).toLocaleString('en-US')} tokens${r.tokens.cached ? ` (${tokens(r.tokens.cached)} from the cache)` : ''}`,
@@ -1862,6 +2336,8 @@
     const versions = r.finishLines || [];
     const files = r.files || [];
     const FILES_SHOWN = 14;
+    const saved = S.files.filter(file => file.run === r.folder);
+    const main = saved.find(file => file.columns) || saved.find(file => file.lines);
     const line = (name, ...said) => [h('dt', { text: name }), h('dd', ...said)];
     const lines = [
       r.goal && line('Goal', { text: r.goal }),
@@ -1869,12 +2345,17 @@
       r.finishLine && line('Finish line', { text: r.finishLine },
         versions.length > 1 && h('small', { text: `It was first: ${versions[0].line} Changed because: ${versions.at(-1).why || 'no reason was given'}` })),
       ...Object.entries(r.filled || {}).map(([name, text]) => line(name, { text: text || '(empty)' })),
+      table && line('A row of', {}, linkTo(table.name)),
       line('Files', {}, files.length
         ? h('div', { class: 'files' },
-          files.slice(0, FILES_SHOWN).map(file => h('button', { class: 'file', title: `Show ${file.name} in the Finder`, disabled: !r.folder, onclick: () => reveal({ folder: r.folder, file: file.name }) }, icon('file'), h('span', { text: file.name }))),
+          files.slice(0, FILES_SHOWN).map(({ name }) => {
+            const file = saved.find(({ id }) => id === `${r.folder}/${name}`);
+            return file?.columns != null || file?.lines != null
+              ? h('a', { class: 'file', href: addressOfFile(file.id) }, icon(file.columns != null ? 'table' : 'file'), h('span', { text: nameOf(file.id) }), h('small', { text: amountOf(file)[0] }))
+              : h('button', { class: 'file', title: `Show ${name} in the Finder`, disabled: !r.folder, onclick: () => reveal({ folder: r.folder, file: name }) }, icon('file'), h('span', { text: name }));
+          }),
           r.fileCount > FILES_SHOWN && h('span', { class: 'tag', text: `and ${(r.fileCount - FILES_SHOWN).toLocaleString('en-US')} more` }))
         : 'None were saved.'),
-      r.dir && line('Folder', { class: 'mono', text: tilde(r.dir) }),
     ];
     return [
       h('div', { class: 'outcome' }, face(how.face), h('div', {}, h('h2', { text: how.title }), h('span', { class: 'stats', text: facts.filter(Boolean).join(' · ') }))),
@@ -1883,12 +2364,11 @@
       h('dl', { class: 'kv' }, lines.filter(Boolean).flat()),
       h('div', { class: 'actions' },
         job && jobButtons(job, 'btn primary'),
-        r.folder && h('button', { class: job ? 'btn' : 'btn primary', onclick: () => reveal({ folder: r.folder }) }, icon('folder'), 'Open the folder'),
-        !job && r.folder && r.goal && h('button', { class: 'btn', title: 'Carry on in the same folder, from the files it holds', onclick: () => again(r.goal, r.options?.form, r.folder) }, icon('again'), 'Continue it'),
-        !job && r.goal && h('button', { class: 'btn', title: 'Put the goal back in the form, for a new run', onclick: () => again(r.goal, r.options?.form) }, 'Run it again'),
-        // One job's table is the next one's.
-        r.folder && files.filter(file => /\.csv$/i.test(file.name)).slice(0, 3).map(({ name }) => h('button', { class: 'btn', title: 'Put this table in the form, to do something for every row of it', onclick: () => again('', { ...S.defaults, each: `${r.folder}/${name}` }) }, icon('order'), `Go through ${name}`)),
-        h('a', { class: 'btn ghost', href: '#' }, 'A new goal')),
+        table && h('a', { class: 'btn primary', href: addressOfFile(table.name) }, icon('table'), 'Back to the table'),
+        !itsJob && main && h('a', { class: 'btn primary', href: addressOfFile(main.id) }, icon(main.columns ? 'table' : 'file'), `Look at ${nameOf(main.id)}`),
+        !itsJob && r.folder && r.goal && h('button', { class: 'btn', title: 'Carry on in the same folder, from the files it holds', onclick: () => again(r.goal, r.options?.form, r.folder) }, icon('again'), 'Continue it'),
+        !itsJob && r.goal && h('button', { class: 'btn', title: 'Put the goal back in the form, for a new run', onclick: () => again(r.goal, r.options?.form) }, 'Run it again'),
+        r.folder && h('button', { class: 'btn ghost', onclick: () => reveal({ folder: r.folder }) }, icon('folder'), 'Show in the Finder')),
     ];
   }
 
@@ -1909,6 +2389,8 @@
       drawEarlier();
       $('earlierLogPane').hidden = !log;
       $('earlierLogNote').hidden = !r.logCut;
+      if (stay) window.scrollTo(0, stay);
+      stay = 0;
       $('earlierLog').textContent = log;
       $('earlierLog').scrollTop = $('earlierLog').scrollHeight;
       earlierTitle = short(r.goal || name, 60);
