@@ -25,9 +25,10 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
+const { setTimeout: sleep } = require('timers/promises');
 const runner = require('./index');
 const { isJob, replaceFile, unusedPath, withMore } = require('./files');
-const { DEFAULTS: ROW_LIMITS, openTable, rowNumbers, runDue, runJob, tally } = require('./job');
+const { DEFAULTS: ROW_LIMITS, openTable, readJob, rowNumbers, runDue, runJob, tally } = require('./job');
 const { createListing, NOTED } = require('./listing');
 const { columnName, linesIn, readList, readTable, withList, writeTable } = require('./table');
 const { toEvent } = require('./log');
@@ -119,6 +120,9 @@ function serveViewPage({ port, watch, stop }) {
 //   notify     tells a person of a change, or of a row that needs them (see ./job.js)
 //   models     asks a model server which models it has (default: fetch)
 //   page       the page itself, or a function that gives it (default: ./ui.html)
+//   before     what the server before this one gave when it quit: its runs folder, and what it
+//              was watching there, which this one goes on with
+//   quit       ends this program, for one that is started after it (default: it exits)
 //   token      what the page's address must carry (default: a new random one)
 // Returns { server, token, state, stop }; the caller listens.
 function createStartServer({
@@ -135,6 +139,8 @@ function createStartServer({
   notify,
   models = (url, init) => fetch(url, init),
   page = PAGE,
+  before = {},
+  quit = () => process.exit(0),
   token = crypto.randomBytes(24).toString('hex'),
 } = {}) {
   let runsDir = fixedRunsDir || runner.runsFolder(env);
@@ -307,7 +313,10 @@ function createStartServer({
   // The jobs on the clock, which is kept as long as this server is there: name →
   // { options, last }, the last being what came of it the last time. They go one at a
   // time, the one that has been due the longest first, and as long as their folder is there.
-  const clocks = new Map();
+  const clocks = new Map((before.runsDir === runsDir ? before.watching : []).map(([name, options]) => {
+    const dir = path.join(runsDir, name);
+    return [name, { options, last: { ...readJob(dir), dir, cost: null, next: new Date() } }];   // (looked at right away, it says itself when it is due)
+  }));
   const ticking = setInterval(() => {
     const [name, clock] = [...clocks].filter(([name]) => isJob(path.join(runsDir, name))).sort(([, a], [, b]) => a.last.next - b.last.next)[0] || [];
     if (clock?.last.next <= Date.now() && !state.running) goOn(name, clock.options, clock).catch(err => console.error(err));
@@ -444,6 +453,14 @@ function createStartServer({
     'POST /jobs/unwatch': (body) => { clocks.delete(body.name); return {}; },
     'POST /answer': (body) => { if (answer) answer(String(body.text || '')); return {}; },
     'POST /stop': () => { stop(); return {}; },
+    // Another was started, which takes the place of this one (see takeOver), and goes on with what
+    // it is watching. A run that is going is not cut off for that.
+    'POST /quit': () => {
+      if (state.running) return { busy: true };
+      clearInterval(ticking);
+      setTimeout(quit, 100);   // once this has been answered
+      return { runsDir, watching: [...clocks].map(([name, { options }]) => [name, options]) };
+    },
     // Something for the run to know while it works: it reads it before its next step.
     'POST /tell': (body) => {
       if (!state.running) throw new Error('no run is going');
@@ -625,28 +642,61 @@ function createPrefs(file) {
   };
 }
 
+// One start page is open at a time: two would take the mouse from each other. So one that is
+// started takes the place of the one before, which is also how an update comes into use. It finds
+// that one by the address it left in a file. Resolves to what that one gave when it quit (see
+// /quit), or, when a run is going there, to { busy: its address }: then it stays.
+async function takeOver(file) {
+  let before = {};
+  try {
+    const { address } = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const { origin, searchParams } = new URL(address);
+    const reach = (where, options) => fetch(`${origin}${where}`, { ...options, signal: AbortSignal.timeout(2000) });
+    const res = await reach('/quit', { method: 'POST', headers: { 'x-token': searchParams.get('t') } });
+    const said = res.ok ? await res.json() : {};
+    if (said.busy) return { busy: address };
+    if (!said.watching) return {};   // another program has that port by now
+    before = said;
+    // Until it is gone: the page for a phone has a port that both want.
+    for (let i = 0; i < 100; i++) { await reach('/'); await sleep(50); }
+  } catch { /* none was opened yet, or it is gone */ }
+  return before;
+}
+
 // Serve the start page and open it: what `browser-agent` does when it is given
 // no goal, and `npm start`. `flags` are the command's own (see cli.js): the
 // ones that name a model server count for this time, and the rest are what the
 // form starts from.
-function openStartPage(flags = {}) {
+async function openStartPage(flags = {}) {
   if (flags.model) process.env.OPENAI_MODEL = flags.model;
   if (flags.baseUrl) process.env.OPENAI_BASE_URL = flags.baseUrl;
   if (flags.api) process.env.OPENAI_API = flags.api;
+  // Safari, so the page is not a tab in the Chrome the model works in; the
+  // default browser if there is no Safari.
+  const show = (address) => { if (flags.open !== false) execFile('open', ['-a', 'Safari', address], (err) => { if (err) execFile('open', [address]); }); };
+  const openNow = path.join(os.homedir(), '.browser-agent', 'open.json');   // the address of the one that is open
+  const { busy, ...before } = await takeOver(openNow);
+  if (busy) {
+    console.error(`browser-agent is open already, and a run is going there, so it was left alone: ${busy}\nStop that run on its page first, or let it end. Then start again.`);
+    show(busy);
+    return;
+  }
   const preset = Object.fromEntries(Object.keys(FORM).filter(name => name !== 'model' && flags[name] !== undefined).map(name => [name, flags[name]]));
-  const { server, token, stop } = createStartServer({ preset, runsDir: flags.runsDir ? runner.runsFolder({ BROWSER_AGENT_RUNS_DIR: flags.runsDir }) : undefined });
+  const quit = () => { console.error('browser-agent was started again. That one takes the place of this one.'); process.exit(0); };
+  const { server, token, stop } = createStartServer({ preset, before, quit, runsDir: flags.runsDir ? runner.runsFolder({ BROWSER_AGENT_RUNS_DIR: flags.runsDir }) : undefined });
   server.listen(0, '127.0.0.1', () => {
     const address = `http://127.0.0.1:${server.address().port}/?t=${token}`;
+    try {
+      fs.mkdirSync(path.dirname(openNow), { recursive: true });
+      replaceFile(openNow, JSON.stringify({ address }));
+    } catch { /* the next one does not find it, and both are open */ }
     console.error(`browser-agent is ready at ${address}\nPress Ctrl-C here to quit.`);
-    // Safari, so the page is not a tab in the Chrome the model works in; the
-    // default browser if there is no Safari.
-    if (flags.open !== false) execFile('open', ['-a', 'Safari', address], (err) => { if (err) execFile('open', [address]); });
+    show(address);
   });
   process.on('SIGINT', () => {
     if (stop()) { console.error('\nstopping the run… (Ctrl-C again to quit now)'); return; }
     process.exit(130);
   });
-  return server;
 }
 
 if (require.main === module) {

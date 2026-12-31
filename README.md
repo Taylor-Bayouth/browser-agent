@@ -229,8 +229,12 @@ runs in the terminal.
 ### The start page
 
 `browser-agent` with no goal (or `npm start`) opens a page in Safari: a box for
-the goal and a Start button. Most goals need no more than that. Two things can be
-added to one, and four examples under the empty box show what comes of it:
+the goal and a Start button. Started again, as after `git pull`, it takes the place
+of the one that is open and goes on with what that was watching. While a run is going
+there, it leaves that one alone and shows you its page.
+
+Most goals need no more than the box. Two things can be added to one, and four
+examples under the empty box show what comes of it:
 
 | Example | What it is for | On the command line |
 |---|---|---|
