@@ -208,7 +208,8 @@ If Chrome is installed somewhere unusual, set `BROWSER_AGENT_CHROME_PATH` or
 ## Give it a goal
 
 The runner is one loop and one folder. A model works the browser toward your
-goal, and whatever the goal produces is saved as files in a folder for the run:
+goal, and whatever the goal produces is saved in a folder for the run, or as records
+in one of [your lists](#lists):
 
 | Goal | What ends up in the folder |
 |---|---|
@@ -239,17 +240,20 @@ Started again, as after `git pull`, it takes the place of the one that is open a
 on with what that was watching. While a run is going there, it leaves that one alone and
 shows you its page.
 
-Most goals need no more than the box. Two things can be added to one, and four
+Most goals need no more than the box. Three things can be added to one, and four
 examples under the empty box show what comes of it:
 
 | Example | What it is for | On the command line |
 |---|---|---|
 | **Look something up** | It looks, and saves what it finds. | `--read-only` |
 | **Get something done** | It does one thing for you, and asks before it sends or buys. | no options |
-| **Go through a table** | **Use a table**: it does the same for [every row](#one-goal-for-every-row-of-a-table). | `--job <name> --each <table>` |
+| **Fill a list** | It saves what it finds as records, with the fields that you name. | `--into <list> --fields <names>` |
 | **Keep an eye on something** | **Repeat**: it looks again [on a clock](#the-same-job-on-a-clock), and says what changed. | `--job <name> --every 6h --read-only` |
 
-- **Whose sign-ins it has** you choose beside those two. **Guest Browser** is nobody:
+The third thing is **Go through a list**: it does the same [for every record](#one-goal-for-every-row-of-a-table)
+of a list you have (`--job <name> --each <list>`).
+
+- **Whose sign-ins it has** you choose beside those. **Guest Browser** is nobody:
   nothing is signed in there, and nothing of it is kept. For sites that need you to be
   signed in, choose **New profile…** and give it a name, such as `Socials`. A Chrome opens,
   where you sign in to the sites you need, and then you press Done. From then on that profile
@@ -262,12 +266,15 @@ examples under the empty box show what comes of it:
 - **What it will do stands in a sentence** under the goal: "It asks you before it sends or
   buys, and stops after 2 hours." Click the words you want to be different. That is for that
   goal alone, going ahead without asking above all.
-- **A table** is one of your files, or another one on this Mac. The page shows its
-  columns: a click puts one in the goal, where it is a pill, and the row's own text goes
-  in its place. Each run sees all of its row, so you need a pill only where the exact
-  text belongs. What it is to find or write goes in a column
-  that you name, such as `text`: left empty, nothing of it is in the table. It begins
-  with **Try 3 rows**, so that you can read what comes of them before **Run the other
+- **Fill a list** asks which one, or makes a new one: what it is a list of, and what to know
+  about each, such as `name, email, phone`. **Also keep anything else useful it finds** is for what
+  only some have, like an extension: it stays with that record, and does not become a field
+  that all the others leave empty.
+- **Go through a list** shows the list's fields: a click puts one in the goal, where it is a
+  pill, and the record's own text goes in its place. Each run sees all of its record, so you
+  need a pill only where the exact text belongs. What it is to find or write goes in a field
+  that you name, such as `text`, and stands in the list: left empty, nothing of it is written down. It begins
+  with **Try 3 first**, so that you can read what comes of them before **Run the other
   237**. Not right yet? Change the goal, and try the same three again. (Where something
   was sent or changed on a site it is the next three: nothing is done twice.)
 - **Repeat** asks one thing: what it is to tell you of when it changes. Left
@@ -293,31 +300,22 @@ examples under the empty box show what comes of it:
   stopped and started again to add to a goal. Stop ends the run. The full log,
   and exactly what the model was told at the start, are a tab away.
 - **When it ends**, or the model has a question, the page comes back to the
-  front: how it ended, the summary, what the page said that shows it, the files that
-  were saved, and buttons to look at them, continue in the same folder, or run it
-  again with the same options. When it was for the rows of a table, the page goes to
-  that table, with the rows just done, up to ten, on top. Its Chrome quits, unless something
+  front: how it ended, the summary, what the page said that shows it, the list it
+  filled, the reports and pictures it saved, and buttons to continue in the same folder, or run it
+  again with the same options. When it was for the records of a list, the page goes to
+  that goal, with the records just done, up to ten, on top. Its Chrome quits, unless something
   is left there to look at: where the goal was not met or you stopped it, or a page that it
   left for you. Then it stays beside the page, which has a button that closes it.
-- **Your files** are all in one list, whichever run saved them (of the newest 200):
-  how many rows or lines each has, when it was last updated, and where it came from. With
-  more than a few, a search box finds one by its name, its columns or where it came from.
-  Click one to look inside. On the page of a table you say what is to be done with every
-  row, or give each row a line of its own from a list. What comes of it is a new table,
-  named by what was added (`Products with price and text`) or by the goal, and the one it was
-  made from stays as it is. While rows are left it says how many are done, what has changed, when
-  it looks again, and which rows need you, each with what its run did and two buttons:
-  it was done, or run it again. A table with lines that do not add up says which. It makes one of
-  the others, or has the model write all of it again. A CSV file that you drop on the first page is copied to your files.
-  To be rid of a file, show it in the Finder and throw it away: a finished table does
-  not need the one it was made from.
+- **Your lists** and **your saved goals** are under the box. A goal you saved, or one that goes
+  through a list, says how many records are done, what has changed, when it looks again, and which
+  records need you, each with what its run did and two buttons: it was done, or run it again.
 - **Earlier runs** are one line at the end, to open: how each ended, with its
-  summary, files and log, and Continue to carry on in its folder.
+  summary, what it saved and its log, and Continue to carry on in its folder.
 - **Settings** has what `.env` holds, so nothing has to be edited by hand: the
   model and where it runs (OpenAI, OpenRouter, Ollama or LM Studio on this Mac,
   or any other server's address), the API key, a button that checks the
   connection and lists the server's models, the fine tuning, how it works beside you
-  (kept in `~/.browser-agent/page.json`, not in `.env`), where your files are,
+  (kept in `~/.browser-agent/page.json`, not in `.env`), where everything is kept,
   the page for a phone (with a QR code to scan), and where Chrome is if it is
   somewhere unusual. Saving writes those lines of `.env` in the folder
   the page was started in and leaves every other line as it was; the next run
@@ -332,6 +330,38 @@ it, for the browser you choose (not the agent's own Chrome).
 To work on the page itself, `node tools/demo-page.js` serves it with a pretend
 model and a pretend browser, so every state can be looked at without a key or
 a Chrome.
+
+### Lists
+
+What you collect is a list: contacts, kettles, shops. It has the fields you name and a record for each
+thing, and you never have to look for a file.
+
+- **Fill it** by importing data (a CSV file, which Numbers and Excel can export, or a text with a
+  line for each), by having the browser collect into it, or by hand. You can drop a file on the page.
+- **Look at it, search it, change it** on its page. Click a text to change it. What you typed yourself stays:
+  no run and no import writes over it.
+- **One field tells records apart**, such as `email`: who is found again is updated, and not
+  added twice. It is picked for you, and a click changes it.
+- **More** is what a run found beside the fields. Click one to make it a field of the list.
+- **Do something for each** writes a goal for every record. What comes of it is in the list as well.
+- **Give each a line of its own** (in the ⋯ menu) hands out codes or links. Drop the files with them
+  there, or paste them: one line goes to each record, and it says how far they go before anything is
+  done. A code goes to one record only, and somebody who is in two lists, by name and e-mail address,
+  has the same one in both, also when the first list was taken away since. Records that are left
+  without are skipped when the goal names that field.
+- **Export** gives you a CSV file, with a column for each thing under More.
+
+Tables that earlier runs saved are among your lists. Opening one makes a list of it, and the
+file stays as it is. Lines that do not add up are not guessed at: they are shown above the records.
+
+A list is a folder with an id for a name in `.lists` in the runs folder: `list.jsonl` in it says
+what has happened to the list, a line at a time, and is only ever added to, so a crash cannot cost more than the
+last change. What you imported is beside it, as it came. On the command line a list goes by its name:
+
+```bash
+browser-agent --into Contacts --fields "name, email, phone" --extras \
+  "Find the 20 wine shops nearest to Alfama, from their own sites"
+```
 
 ### The faces
 
@@ -368,8 +398,12 @@ needs no more than that. (Of a long text that the goal does not name it is shown
 that is nothing but columns says nothing to do, and is refused.
 
 The first job reads and fills in two columns. The second takes its rows from the first: `--each` is a
-CSV file or the name of another job, whose finished rows are ready for it. To
+CSV file, one of your [lists](#lists), or the name of another job, whose finished rows are ready for it. To
 leave some out, take them out of a copy of its `table.csv` and give that.
+
+A list is the easier one of the three. What is found goes into the list as well, a record keeps its number
+whatever you do to the others, and you can put a text right in one that was done: it stays done.
+What is said below of moved and changed rows is about files.
 
 Text with commas in it needs quotes around it in a CSV file. Where that was
 forgotten the file is read all the same, as long as it is clear what belongs
@@ -377,17 +411,6 @@ together: "mugs, plates", with a space after the comma in a file that has none a
 the others, or a number such as 12,500. If it is not, the table is refused, and it
 says which line went wrong. A run that forgets the quotes is told so while it writes,
 and sends the row again.
-
-To give every row something of its own, such as a code or a link, choose **Add a column
-from a list** on the table's page on the start page. Drop the files with the list
-there, or paste it: one line goes to each row, and it says how far they go before
-anything is made. A code goes to one row only, and someone who is in the table twice,
-by name and e-mail address, gets one. (Without an address, a row is known by all of its
-texts.) That holds from one table to the next: use the list again, and who has a code
-keeps it, and the others get those that are left, also when the first table was renamed
-or thrown away since. Rows that are left without are skipped when the goal names that
-column. When you have more codes, add them to the table that has the first ones, and press
-**Go on with …** on the new one.
 
 A job is a folder in the runs folder. `table.csv` in it is your table with what
 the runs filled in and, for each row, how it stands, a summary and the folder of
@@ -500,7 +523,9 @@ was asleep does what was due when it wakes.
 | | `--read-only` | The model is told to look things up and change nothing on any site. It is not a lock. On the start page: "only looks". |
 | | `--fill <names>` | What to hand back, with commas between. Printed as JSON; for a job, columns of its table. |
 | | `--proof <text>` | When you know the words that show that it worked: count the goal as met only if they came up on a page after the model did something. Without it the model quotes what the page said, and the runner checks that it saw that come up. |
-| | `--job <name>`, `--each <table>` | Do the goal for [every row of a table](#one-goal-for-every-row-of-a-table). For a job, `--max-turns` and `--minutes` are for one row, and default to 100 and 15. |
+| | `--into <list>`, `--fields <names>` | Save what it finds as records in this [list](#lists). With `--fields` the list is made when there is none of that name. |
+| | `--extras` | With `--into`: also keep what else is useful about a record and has no field. |
+| | `--job <name>`, `--each <list or table>` | Do the goal for [every row of a table](#one-goal-for-every-row-of-a-table), or every record of a list. For a job, `--max-turns` and `--minutes` are for one row, and default to 100 and 15. |
 | | `--every <time>`, `--again` | For a job: keep at it [on a clock](#the-same-job-on-a-clock) (`30m`, `6h`, `1d`; `0` takes it off); do all of it once more, now. |
 | | `--limit <n>`, `--retry <rows>`, `--done <rows>` | For a job: run at most this many rows now (`0` sets it up and runs none); run these rows again (`14,27-30`) and no others; count these rows as done and run nothing. |
 | | `--no-pause-on-user-input` | The agent uses the real mouse and keyboard, so by default it waits while you use them and carries on once you stop. This turns that off. |
@@ -538,8 +563,8 @@ What the runner adds to the browser's own tools is small on purpose:
 - **Four file tools** (`write_file`, `append_file`, `read_file`, `list_files`) that work only
   inside the run's folder. `list_files` gives the count, the count per type and
   up to 200 names, so the model counts files there and not from memory. Downloads and screenshots land in the same folder.
-  There is no spreadsheet tool and no report tool: a CSV file is the sheet and a
-  markdown file is the report. The model is told to save as it goes, so a run
+  There is no report tool: a markdown file is the report, and where no list was named a CSV
+  file is the sheet. The model is told to save as it goes, so a run
   that is stopped keeps what it found, and long text is cut from the
   conversation once it is in a file. What is appended always starts on a line
   of its own; a file that `write_file` replaces is kept as a version the model
@@ -621,7 +646,7 @@ const { run } = require('browser-agent/runner');
 
 const result = await run('Download ten pictures of cats from …', { model, apiKey });
 // → { status: 'done' | 'stopped' | 'failed', success, summary, tripwire, finishLine, finishLines, dir, files, turns,
-//     tokens: { in, out, cached }, cost }   (cached and cost: as the model's server reported them; cost is null when it did not)
+//     saved, tokens: { in, out, cached }, cost }   (saved: { list, name, added, updated } with `into`; cached and cost: as the model's server reported them; cost is null when it did not)
 ```
 
 `run` takes the model connection (`model`, `apiKey`, `baseURL`: the command's
@@ -632,6 +657,7 @@ does not read the `OPENAI_*` variables itself, and `modelSettings()` turns them
 into these. It also takes `finishedWhen` (a finish line you already know),
 `canary` (false to leave it out), `ask` (how to put a question to a person),
 `hear` (what the person has said to the run since it last asked, to pass on),
+`into`, `fields` and `extras` (a list to collect into, as on the command line),
 `signal` (an AbortSignal that stops it), `log` (each line of progress),
 `onStart` and `onStep` (what the model was given, and its notes each turn, for
 a watcher; the canary is hidden from both), `browser` (a controller you opened

@@ -3,7 +3,7 @@ import type { RunOptions, RunResult } from '.';
 /** How a row of a job stands. '' is a row not reached yet; see ./job.js for the others. */
 export type RowStatus = '' | 'done' | 'not done' | 'check' | 'skipped' | 'waiting';
 
-/** A row of a job's table: by the number a spreadsheet shows beside it, and by what it is called ("row 3 (Kettle)"). */
+/** A row of a job's table: by the number a spreadsheet shows beside it (of a list, the record's own), and by what it is called ("row 3 (Kettle)"). */
 export interface JobRow {
   row: number; label: string; status: RowStatus; summary: string; folder: string; filled: Record<string, string>;
   /** What the page said once it was done: see `proof` of a run's result. */
@@ -27,6 +27,8 @@ export interface JobSettings {
   fill?: string[];
   proof?: string;
   each?: string;
+  into?: string;
+  extras?: boolean;
   every?: string;
 }
 
@@ -38,7 +40,7 @@ export interface JobOptions extends Omit<RunOptions, 'dir' | 'values' | 'notes' 
    * that is nothing but columns is refused. Needed the first time, and then remembered with the other settings.
    */
   goal?: string;
-  /** The table: a CSV file, or the name or folder of another job, whose finished rows are taken from there. Without one the goal is done once. */
+  /** What it goes through: a CSV file, a list by its name or id (what `fill` finds goes into the list as well), or the name or folder of another job, whose finished rows are taken from there. Without one the goal is done once. */
   each?: string;
   /** Columns for the runs to fill in. */
   fill?: string[];
@@ -119,9 +121,10 @@ export function readJob(dir: string): {
   others: string | null;
   moved: boolean;
 };
-/** What a table has: `each` is a CSV file, or the name of a job in runsDir. Throws when there is none. */
+/** What a table has: `each` is a CSV file, a list, or the name of a job in runsDir. Throws when there is none. */
 export function openTable(each: string, runsDir: string): {
-  file: string; columns: string[];
+  /** null for a list, of which `list` is the id, and `name` the name. */
+  file: string | null; list?: string; name?: string; columns: string[];
   /** The numbers of the rows that had come apart, for commas without quotes, and were put together again. */
   mended: number[];
   /** `ready`: the job whose table it is has done it, or it is no job's. `went` is there when it is one: how its run of the row went. */

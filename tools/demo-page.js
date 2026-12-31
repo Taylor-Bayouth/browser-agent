@@ -17,8 +17,8 @@
 //
 // A goal that has a table, or something to write down, is done at a pretend shop,
 // whose prices are not the same each time it looks, and which saves a mug only as a
-// draft: products.csv in that folder is a table to try it with, and is what "Another
-// file on this Mac" gives; codes.txt is a list for "Add a column from a list". With
+// draft: there is a list, Products, to try it with, and codes.txt in that folder has a
+// line for each record. A goal that collects into a list finds people for it. With
 // "write" in the goal it goes nowhere, and only writes a text. Anything else is about
 // Hacker News.
 //
@@ -43,6 +43,7 @@ const runner = require('../runner');
 const { chromeFolder, makeProfile, listProfiles } = require('../runner/profiles');
 const { createStartServer } = require('../runner/ui');
 const { runJob } = require('../runner/job');
+const { createLists } = require('../runner/lists');
 const { openLog } = require('../runner/log');
 const { toolDefinitions } = require('../lib/tools');
 
@@ -84,6 +85,22 @@ function shopping(goal, { values = {}, readOnly }) {
       ...(changes && !notmet && { changed: true, proof: savedAs(what) }),
       ...(names.length && { values: Object.fromEntries(names.map(name => [name, found(name)])) }),
     }) },
+  ];
+}
+
+// For a goal that collects into a list: three pages of records, by the fields that the tool has.
+const PEOPLE = ['Ada Moreno', 'Ben Okafor', 'Chloe Lind', 'Dev Patel', 'Elif Demir', 'Femi Adeyemi', 'Grace Kim', 'Hugo Blanc', 'Ines Costa'];
+function collecting() {
+  const found = (field, i) => {
+    const [first, last] = PEOPLE[i].split(' ');
+    return /mail/i.test(field) ? `${first}@${last}.example`.toLowerCase() : /phone/i.test(field) ? `+1 555 01${10 + i}` : /price|cost/i.test(field) ? `$${39 + i * 7}` : /link|url|site/i.test(field) ? `https://shop.example/${i + 1}`
+      : /shop|company/i.test(field) ? ['Northwind', 'Shop Example', 'Kettle & Co'][i % 3] : /name|contact/i.test(field) ? PEOPLE[i] : '';
+  };
+  const save = (from) => ({ saves: ({ more, ...fields }) => [0, 1, 2].map(k => ({ ...Object.fromEntries(Object.keys(fields).map(key => [key, found(key, from + k)]).filter(([, text]) => text)), ...(more && k !== 1 && { more: { extension: String(210 + from + k) } }) })) });
+  return [
+    { calls: [['set_finish_line', { finished_when: 'The list holds nine more records, from three pages.' }]] },
+    ...[0, 3, 6].flatMap(from => [{ calls: [['navigate', { memo: `Page ${from / 3 + 1} lists three of them.`, url: `https://shop.example/team/${from / 3 + 1}` }]] }, save(from)]),
+    { calls: [['done', { success: true, summary: 'Saved nine records, three from each page. One in three shows no extension.' }]] },
   ];
 }
 
@@ -198,7 +215,7 @@ function pretendBrowser(dir, speed, state) {
 function pretendRun(speed = SPEED, also = '') {
   return (goal, opts) => {
     const atTheShop = opts.fill?.length || Object.keys(opts.values || {}).length;
-    const replies = (atTheShop ? shopping : script)(`${goal} ${also}`, opts);
+    const replies = (opts.into ? collecting : atTheShop ? shopping : script)(`${goal} ${also}`, opts);
     const state = { reply: null, hold: null, signal: opts.signal };
     const dir = opts.dir;
     fs.mkdirSync(dir, { recursive: true });
@@ -213,6 +230,7 @@ function pretendRun(speed = SPEED, also = '') {
       state.reply = reply;
       turn++;
       if (reply.ends) reply.calls = [['done', reply.ends(Object.keys(tools.find(tool => tool.function.name === 'done').function.parameters.properties.values?.properties || {}))]];
+      if (reply.saves) reply.calls = [['save_records', { records: reply.saves(tools.find(tool => tool.function.name === 'save_records').function.parameters.properties.records.items.properties) }]];
       if (reply.throws) throw new Error(reply.throws);
       sent += 380;
       return {
@@ -249,15 +267,31 @@ async function seed(runsDir) {
 // And jobs: one that reads prices and has found some changed, one that goes through
 // the table of that one and has a row to check, and one that was only set up.
 async function seedJobs(runsDir) {
-  const products = path.join(DIR, 'products.csv');
-  fs.writeFileSync(products, `product,url\n${['Kettle', 'Mug', 'Coffee grinder', 'Kitchen scale', 'Paper filters', 'Tea pot'].map((name, i) => `${name},https://shop.example/${i + 1}`).join('\n')}\n`);
+  const lists = createLists(runsDir);
+  const products = lists.create({ name: 'Products', fields: ['product', 'url'], rows: ['Kettle', 'Mug', 'Coffee grinder', 'Kitchen scale', 'Paper filters', 'Tea pot'].map((product, i) => ({ values: { product, url: `https://shop.example/${i + 1}` } })) }).id;
   fs.writeFileSync(path.join(DIR, 'codes.txt'), 'Voucher code\nKX7P2M\nQ4TN9A\nB83VHC\nZ6WD5R\n');
   const job = (name, opts, also) => runJob(name, { ...opts, runsDir, run: pretendRun(0, also), notify: () => {}, log: () => {} });
   await job('Prices', { goal: 'Find {{product}} on shop.example and read its price', each: products, fill: ['price', 'in stock'], readOnly: true, every: '6h' });
   await job('Prices', { again: true });
-  await job('Price tags', { goal: 'In the back office of my shop, set the price of {{product}} to {{price}}', each: 'Prices', limit: 2 });
+  await job('Price tags', { goal: 'In the back office of my shop, set the price of {{product}} to {{price}}', each: products, limit: 2 });
   await job('Price tags', { limit: 1 }, 'notmet');
   await job('Front page', { goal: 'Collect the title, points and comment count of the 30 stories on the Hacker News front page into a CSV.', readOnly: true, signedIn: false, every: '1d', limit: 0 });
+}
+
+// And a list of people, some with more than its fields have a place for.
+async function seedLists(runsDir) {
+  const { id } = createLists(runsDir).create({ name: 'Contacts', fields: ['name', 'email', 'phone', 'company'] });
+  createLists(runsDir).add(id, [{ values: { name: 'Zoe Hart', email: 'zoe@hart.example', phone: '+1 555 0190' }, more: { extension: '12', 'opening hours': 'Mon to Fri, 9 to 5' }, page: 'https://hart.example/team' }, { values: { name: 'Yusuf Kaya', email: 'yusuf@kaya.example', company: 'Kaya Ltd' } }]);
+  await pretendRun(0)('Find the people who run the shops in my area, and how to reach them.', { dir: runner.newRunDir('Find the people who run the shops in my area', runsDir), runsDir, into: id, extras: true, log: () => {} });
+}
+
+// A picture of one colour, as a PNG.
+function picture(i) {
+  const zlib = require('zlib');
+  const part = (type, data) => { const body = Buffer.concat([Buffer.from(type), data]); const out = Buffer.alloc(body.length + 8); out.writeUInt32BE(data.length); body.copy(out, 4); out.writeUInt32BE(zlib.crc32(body), body.length + 4); return out; };
+  const head = Buffer.from([0, 0, 0, 8, 0, 0, 0, 6, 8, 2, 0, 0, 0]);
+  const row = Buffer.from([0, ...Array.from({ length: 8 }, () => [120 + (i * 37) % 120, 90 + (i * 53) % 120, 80 + (i * 71) % 120]).flat()]);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), part('IHDR', head), part('IDAT', zlib.deflateSync(Buffer.concat(Array(6).fill(row)))), part('IEND', Buffer.alloc(0))]);
 }
 
 // And files: a long table, some of whose texts have commas in them and no quotes, with the
@@ -283,7 +317,7 @@ function seedFiles(runsDir) {
     ['notes.md', '# How they were found\n\nI looked at 9 shops, and at the reviews each of them links to.\n\n- 214 kettles are in kettles.csv.\n- 9 of them show no price anywhere: that cell is empty.\n- Kettles that nobody has reviewed since 2025 were left out.\n\n## Sources\n\n| Shop | Kettles |\n|---|---|\n| shop.example | 96 |\n| kettles.example | 71 |\n| The rest | 47 |\n'],
   ]);
   saved('Find 48 pictures of cats with hats, from at least three sites.', 19, 'Saved 48 pictures, from four sites.',
-    Array.from({ length: 48 }, (_, i) => [`cat-${i + 1}.${(i + 1) % 9 ? 'jpg' : 'png'}`, 'x'.repeat(5000)]));
+    Array.from({ length: 48 }, (_, i) => [`cat-${i + 1}.png`, picture(i)]));
 }
 
 async function main() {
@@ -291,6 +325,7 @@ async function main() {
   if (!EMPTY && !fs.existsSync(runsDir)) {
     await seed(runsDir);
     await seedJobs(runsDir);
+    await seedLists(runsDir);
     seedFiles(runsDir);
   }
   if (!EMPTY && !listProfiles().names.length) for (const name of ['Socials', 'Shop, back office']) makeProfile(name);
@@ -308,7 +343,6 @@ async function main() {
     notify: (title, text) => console.error(`(a notification would say: ${title}: ${text})`),
     chrome,
     turn: async () => () => {},
-    choose: async () => path.join(DIR, 'products.csv'),
     reveal: (target, select) => console.error(`(the Finder would ${select ? 'show the file' : 'open'} ${target})`),
     viewPage: async ({ port }) => ({ address: `http://192.168.1.23:${port}/?k=3f9a1c2e5b7d4a6f8091a2b3c4d5e6f708192a3b`, close: async () => {} }),
     models: async (url, init) => {

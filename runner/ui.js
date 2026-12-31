@@ -5,9 +5,9 @@
 // what `browser-agent` opens when it is given no goal (and `npm start`): type a
 // goal, press Start, and watch it work. What can be chosen for a goal is on the
 // form, what is set once is under Settings, with the settings the command reads
-// from .env, and what the runs folder holds is listed file by file (./listing.js). A
-// job (./job.js) is seen there as the table it fills in, and is the same folder here
-// and for the command.
+// from .env, and what the runs folder holds is read by ./listing.js. A
+// job (./job.js) is the same folder here and for the command, and the lists that a person
+// keeps (./lists.js) are shown and changed here.
 //
 // A web server on this computer only, for one person: it serves one page
 // (./ui.html), starts one run at a time, and passes the run's progress, its
@@ -31,7 +31,8 @@ const runner = require('./index');
 const { isJob, replaceFile, unusedPath, withMore } = require('./files');
 const { DEFAULTS: ROW_LIMITS, openTable, readJob, rowNumbers, runDue, runJob, tally } = require('./job');
 const { createListing, NOTED } = require('./listing');
-const { columnName, linesIn, readList, readTable, withList, writeTable } = require('./table');
+const { columnName, linesIn, parseTable, readList, readTable, withList } = require('./table');
+const { fieldNames } = require('./lists');
 const { toEvent } = require('./log');
 const { OPTIONS, KEPT, STAYS, USUAL, FORM, forRun, formOf } = require('./options');
 const { createChromes } = require('./chromes');
@@ -51,9 +52,10 @@ const FACES = JSON.stringify({
   colors: faces.COLORS, ground: faces.GROUND, body: faces.BODY, eyes: faces.EYES, tools: faces.TOOL_FACES, noteLength: faces.NOTE_LENGTH,
 }).replaceAll('<', '\\u003c');
 const CLOCK_MS = 500;             // how often the clock of the jobs is looked at
+const PICTURES = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp' };   // that the page can show,
+const PICTURE_MOST = 8 * 1048576;                                 // and up to which size
+const RECORDS_SHOWN = 300;        // records of a list to begin with
 const CLOSED_MS = 3000;           // a page that has gone and is not back by then was closed: loading it anew is quicker
-
-const EXAMPLE = path.join(__dirname, 'cities.csv');   // a table to try the page with
 
 // The flags of the form's options, which the page writes a run down as a command with.
 const FLAGS = { folder: { flag: '--out' }, ...Object.fromEntries(Object.keys(FORM).map(name => [name, { flag: OPTIONS[name].flag, sets: OPTIONS[name].sets }])) };
@@ -71,16 +73,6 @@ function chromeTint() {
     return m ? `#${m[1]}` : null;
   } catch { return null; /* a settings file with a mistake in it: the run says so when it starts */ }
 }
-
-// The Mac's own window to choose a table, since a browser does not tell a page where a file
-// is. Resolves to its path, or to null when nothing was chosen.
-const chooseFile = () => new Promise((resolve, reject) => {
-  const script = ['tell current application to activate', 'POSIX path of (choose file with prompt "Choose a table: a CSV file" of type {"csv", "tsv"})'];
-  execFile('/usr/bin/osascript', script.flatMap(line => ['-e', line]), (err, said) => {
-    if (!err || err.message.includes('-128')) resolve(err ? null : said.trimEnd());   // -128 is Cancel
-    else reject(new Error('the window to choose a file did not open'));
-  });
-});
 
 // The page for watching from a phone (./view.js), served on `port` to the
 // local network. Resolves to { address, close } once it listens.
@@ -117,8 +109,6 @@ function serveViewPage({ port, watch, stop }) {
 //              (default: jobs.json in the working folder)
 //   preset     options the page starts from this time, over the ones it kept (the
 //              command's flags)
-//   choose     lets the person choose a table, and gives its path, or null (default: the
-//              Mac's own window for that)
 //   reveal     shows a folder to the person, or with `select` a file in its
 //              folder (default: in the Finder)
 //   viewPage   serves the page for watching from a phone (default: ./view.js)
@@ -140,7 +130,6 @@ function createStartServer({
   prefsFile = path.join(os.homedir(), '.browser-agent', 'page.json'),
   jobsFile = path.resolve('jobs.json'),
   preset: given = {},
-  choose = chooseFile,
   reveal = (target, select = false) => execFile('open', select ? ['-R', target] : [target]),
   viewPage = serveViewPage,
   notify,
@@ -217,11 +206,11 @@ function createStartServer({
     return carryOut((given) => follow(goal, { ...options, ...given, dir: place }), (result) => { state.result = shown(result); });
   }
   const shown = (result) => ({ ...result, folder: path.relative(runsDir, result.dir) });
-  // Where a table is that the page names by its id. (Anything else is a path, or a job's name.)
+  // Where a table is that the page names by its id. (Anything else is a list, a path, or a job's name.)
   const at = (each) => listing.place(each) || each;
   // What a table is called: a job's by the job, and without the (1) that tells it from another.
   const plain = (name) => name.replace(/ \(\d+\)$/, '');
-  const tableName = ({ file, each }) => plain(path.basename(each, each === file ? path.extname(file) : ''));
+  const tableName = ({ file, each, name }) => name ?? plain(path.basename(each, each === file ? path.extname(file) : ''));
 
   // Carry out `work`: one run, or a job with as many as there are in it. It calls
   // follow() for each, and gets to the first of them in one go: with none on its way by
@@ -258,7 +247,7 @@ function createStartServer({
     Object.assign(state, fresh(), {
       id: state.id + 1, running: true, goal, folder, startedAt: Date.now(),
       // What the page says about the run, and (form) what to fill in to run it again.
-      options: { model: model || '', job: row && folder.split(path.sep)[0], row: options.each ? row : null, continued: fs.existsSync(options.dir), form: formOf(options) },
+      options: { model: model || '', job: row && folder.split(path.sep)[0], row: options.each ? row : null, continued: fs.existsSync(options.dir), form: listing.named(formOf(options)) },
     });
     try {
       latest = await run(goal, {
@@ -350,35 +339,62 @@ function createStartServer({
   // What the form says is what the job is from now on.
   const setUp = async ({ goal, ...form }, name) => change(name, { ...NOTHING, ...forRun({ ...usual(), ...form, each: at(form.each) }), goal: String(goal ?? '').trim() });
 
-  // A table that the page makes goes in the runs folder, as a file that was not there: what it
-  // was made of stays as it is. `about` is what nothing in the table itself says of it. (Each
-  // line begins with its line break, so that one cut off by a crash does not run into the next.)
-  const note = (about) => fs.appendFileSync(path.join(runsDir, NOTED), `\n${JSON.stringify(about)}`, { mode: 0o600 });
-  function make(name, table, about) {
-    fs.mkdirSync(runsDir, { recursive: true });
-    const file = unusedPath(path.join(runsDir, name), '.csv');
-    note({ file: path.basename(file), from: listing.idOf(table.file), ...about });
-    writeTable(file, table);
-    return { id: path.basename(file) };
+  // Make a list of a table, or add what is in it to one that is there (`into`): records that it has are
+  // updated, and columns that it has no field for become fields. `from` is a file on the list, which is
+  // copied as it is, or `name` and `text` are of one that was dropped on the page or chosen there.
+  function importList({ file: from, name, text, into }) {
+    const { lists } = listing;
+    let [table, source] = [null, null];
+    if (from != null) {
+      const file = listing.place(from);
+      if (!file) throw new Error('that file is no longer there');
+      // (Of a table that a job fills in, without how each row went.)
+      const isJobs = isJob(path.dirname(file)) && path.basename(file) === 'table.csv';
+      table = isJobs ? { ...openTable(file, runsDir), wrong: [] } : readTable(file, { leaveOut: true });
+      name = isJobs ? path.basename(path.dirname(file)) : plain(path.parse(file).name);
+      source = { ext: path.extname(file), text: fs.readFileSync(file) };
+    } else {
+      const { name: called, ext } = path.parse(safeName(String(name ?? '')));
+      const isText = /^\.txt$/i.test(ext);
+      if (!isText && !/^\.(csv|tsv)$/i.test(ext)) throw new Error(`${name} cannot be imported: that takes a CSV file, whose first line names the fields, or a text with a line for each record. Numbers and Excel can export one`);
+      name = called;
+      source = { ext, text: String(text) };
+      if (isText) {
+        const { name: field, lines } = readList([{ name: called, text: source.text }]);
+        table = { columns: [field], rows: lines.map(line => ({ values: { [field]: line } })), wrong: [] };
+      } else table = parseTable(`${called}${ext}`, source.text.replace(/^\ufeff/, ''), { leaveOut: true });
+    }
+    const left = table.wrong.map(({ line, text }) => ({ line, text }));
+    const rows = table.rows.map(({ values }) => ({ values }));
+    if (!into) {
+      const { id, records } = lists.create({ name, fields: table.columns, rows, source, from: from != null && !isJob(path.dirname(listing.place(from))) ? from : undefined, left });
+      return { id, added: records.size, updated: 0, left: left.length };
+    }
+    const { id, fields } = lists.get(into);
+    for (const field of fieldNames([...fields, ...table.columns]).slice(fields.length)) lists.change(id, { what: 'addField', field });
+    const { added, updated, unchanged } = lists.add(id, rows, { left });
+    return { id, added: added.length, updated: updated.length, unchanged, left: left.length };
   }
   // Who has which of these lines already: { given, lost }, the first as linesIn() gives it. They
-  // are written down when they are given out, for a table may be renamed or thrown away later; and
-  // the tables that were made here say it as they are now. `lost` are the lines that stand in no
-  // table any more: a person can have those given out `anew`.
+  // are written down when they are given out, for a list may be taken away later; and the lists they were
+  // given out in say it as they are now. `lost` are the lines that stand nowhere any more: a person can have
+  // those given out `anew`.
+  const note = (about) => fs.appendFileSync(path.join(runsDir, NOTED), `\n${JSON.stringify(about)}`, { mode: 0o600 });
   function givenOut(lines, anew) {
     const some = new Set(lines);
-    const { files, given } = listing.noted();
-    let unsure = false;   // one that was made here is there, and cannot be read: it may have them all
-    const inTable = (id, columns) => {
-      const file = path.resolve(runsDir, id);
-      try { const table = readTable(file); return columns.flatMap(name => linesIn(table, name, some)); } catch { unsure ||= Boolean(files[id]?.column) && fs.existsSync(file); return []; }
-    };
+    const { files, lists: were, given } = listing.noted();
+    let unsure = false;   // one that they were given out in is there, and cannot be read: it may have them all
+    const read = (which) => { try { return openTable(which, runsDir); } catch { unsure ||= Boolean(files[which]) && fs.existsSync(path.resolve(runsDir, which)); return { columns: [], rows: [] }; } };
+    const inTable = (which, columns) => { const table = read(which); return (columns ?? table.columns).filter(name => table.columns.includes(name)).flatMap(name => linesIn(table, name, some)); };
     const noted = given.filter(([, line]) => some.has(line));
-    const now = Object.entries(files).flatMap(([id, { column }]) => (column ? inTable(id, [column]) : []));
+    const now = [...were, ...Object.entries(files).map(([id, { column }]) => [id, column]).filter(([, column]) => column)].flatMap(([which, column]) => inTable(which, [column]));
     const there = new Set(now.map(([, line]) => line));
-    // (A list of codes that lies among the files has nobody beside them.)
+    // (A list of codes by themselves has nobody beside them.)
     if (noted.some(([, line]) => !there.has(line))) {
-      for (const { id, job, columns = [] } of listing.list().files) for (const [who, line] of inTable(id, columns)) if (job || /^[^"[]*@/.test(who) || noted.some(pair => pair[0] === who && pair[1] === line)) there.add(line);
+      const { files: all, lists } = listing.list();
+      for (const which of [...lists.map(({ id }) => id), ...all.filter(({ columns }) => columns).map(({ id }) => id)].filter(Boolean)) {
+        for (const [who, line] of inTable(which)) if (/^[^"[]*@/.test(who) || noted.some(pair => pair[0] === who && pair[1] === line)) there.add(line);
+      }
     }
     const isLost = ([, line]) => !unsure && !there.has(line);
     return { given: [...noted.filter(pair => !anew || !isLost(pair)), ...now], lost: new Set(noted.filter(isLost).map(([, line]) => line)).size };
@@ -441,7 +457,7 @@ function createStartServer({
   const routes = {
     'GET /state': (body, url) => {
       const from = Math.max(0, Number(url.searchParams.get('from')) || 0);
-      const { jobs, runs, files } = listing.list();
+      const { jobs, runs, files, lists } = listing.list();
       return {
         id: state.id, running: state.running, stopping: state.stopping, question: state.question, result: state.result,
         goal: state.goal, options: state.options, folder: state.folder, finishLine: state.finishLine,
@@ -457,9 +473,9 @@ function createStartServer({
         // Whose sign-ins there are to choose from, and the Chromes that are open.
         profiles: listProfiles(), ...chromes.shown(),
         settings: shownSettings(env),
-        where: { folder: process.cwd(), runsDir, envFile, home: os.homedir(), tint, example: EXAMPLE },
+        where: { folder: process.cwd(), runsDir, envFile, home: os.homedir(), tint },
         view: shownView(), viewError,
-        jobs: jobs.map(job => ({ ...job, next: clocks.get(job.name)?.last.next ?? null })), runs, files,
+        jobs: jobs.map(job => ({ ...job, next: clocks.get(job.name)?.last.next ?? null })), runs, files, lists,
       };
     },
     'POST /run': async (body) => await start(body) || {},
@@ -558,47 +574,53 @@ function createStartServer({
       const { job, ran } = state.result || {};
       return listing.inside(id, Number(url.searchParams.get('most')) || undefined, job && id === `${job}/table.csv` ? ran.which : []);
     },
-    // A table somewhere else on this Mac: from now on it is on the list, where it stays.
-    'POST /choose': async () => {
-      const file = await choose();
-      if (!file) return {};
-      const id = listing.idOf(file);
-      fs.mkdirSync(runsDir, { recursive: true });
-      if (!listing.place(id)) note({ file: id });
-      return { id };
+    // A list, for its page: its fields, and `most` of its records, of those that have each word of `find` in
+    // them. (`empty` is of all.)
+    'GET /list': (body, url) => {
+      const asked = (name) => url.searchParams.get(name);
+      const { id, name, fields, key, records, left } = listing.lists.get(asked('id'));
+      const all = [...records.values()];
+      const words = (asked('find') ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+      const has = ({ values, more }) => { const text = [...Object.values(values), ...Object.entries(more).flat()].join('\n').toLowerCase(); return words.every(word => text.includes(word)); };
+      const found = words.length ? all.filter(has) : all;
+      return {
+        id, name, fields, key, left, count: all.length, found: found.length,
+        empty: Object.fromEntries(fields.map(field => [field, all.filter(({ values }) => !values[field]).length])),
+        records: found.slice(0, Number(asked('most')) || RECORDS_SHOWN).map(({ n, values, more, page }) => ({ n, values, more, page })),
+      };
     },
-    // A file that was dropped on the page, which is told what is in it and not where it is.
-    'POST /files': ({ name, text }) => {
-      const { name: called, ext } = path.parse(safeName(name));
-      if (!/^\.(csv|tsv|md|txt)$/i.test(ext)) throw new Error(`${name} is not a table: that is a CSV file, whose first line names the columns`);
-      fs.mkdirSync(runsDir, { recursive: true });
-      const file = unusedPath(path.join(runsDir, called), ext);
-      note({ file: path.basename(file) });   // (what was known of one of that name was of another)
-      replaceFile(file, String(text));
-      return { id: path.basename(file) };
+    'POST /lists/new': ({ name, fields }) => {
+      if (!String(name ?? '').trim()) throw new Error('give the list a name');
+      const { read } = OPTIONS.fields;
+      if (!read(fields ?? '').length) throw new Error('say which fields a record has, such as name, email');
+      return { id: listing.lists.create({ name, fields: read(fields) }).id };
     },
-    // The same table with a column from a list: a line of its own for each row. With `look`
-    // nothing is made yet, and it only says how far the list goes. (Of a table that a job fills
-    // in, the rows that are not done are left `out`.)
-    'POST /table/column': ({ each, lists, column, look, anew }) => {
-      const table = openTable(at(each), runsDir);
-      const rows = table.rows.filter(row => row.ready);
-      const out = table.rows.length - rows.length;
-      const list = readList(lists);
+    'POST /lists/import': (body) => importList(body),
+    'POST /lists/change': ({ id, ...change }) => listing.lists.change(id, change),
+    'GET /lists/export': (body, url) => listing.lists.exported(url.searchParams.get('id')),
+    // The records of a list each get a line of another list to themselves, such as a code. With `look`
+    // nothing is done yet, and it only says how far the lines go.
+    'POST /lists/hand-out': ({ id, lists: texts, column, look, anew }) => {
+      const table = openTable(listing.lists.get(id).dir, runsDir);
+      const list = readList(texts);
       list.name = columnName(column) || list.name;
       const { given, lost } = givenOut(list.lines, anew);
-      const { name, got, short, twice, ...more } = withList({ ...table, rows }, list, given);
-      const said = { column: name, there: table.columns.includes(name), lines: list.lines.length, given: new Set(given.map(([, line]) => line)).size, first: got[0] ?? '', lost, rows: got.length + short + twice, short, twice, out };
+      const { name, got, short, twice, ...more } = withList(table, list, given);
+      const said = { column: name, there: table.columns.includes(name), lines: list.lines.length, given: new Set(given.map(([, line]) => line)).size, first: got[0] ?? '', lost, rows: got.length + short + twice, short, twice };
       if (look || !got.length) return said;
-      const called = tableName(table);
-      const about = { column: name, lists: lists.map(({ name }) => name).filter(Boolean), ...(out && { out }), given: linesIn(more, name, new Set(list.lines)) };
-      return { ...said, ...make(said.there ? called : withMore(called, [name]), { ...more, file: table.file }, about) };
+      note({ list: id, column: name, given: linesIn(more, name, new Set(list.lines)) });   // first, or a crash could have one given out twice
+      const before = new Map(table.rows.map(({ n, values }) => [n, values[name]]));
+      listing.lists.fill(id, more.rows.filter(({ n, values }) => values[name] && !before.get(n)).map(({ n, values }) => [n, { [name]: values[name] }]));
+      return said;
     },
-    // The same table without the lines that do not add up.
-    'POST /table/mend': ({ each }) => {
-      const file = at(each);
-      const table = readTable(file, { leaveOut: true });
-      return make(plain(path.parse(file).name), { ...table, file }, { out: table.wrong.length });
+    // A picture that a run saved, for the page to show under it.
+    'GET /picture': (body, url) => {
+      const [dir, name] = [listing.folder(url.searchParams.get('folder')), url.searchParams.get('file') ?? ''];
+      const type = PICTURES[path.extname(name).toLowerCase()];
+      const file = dir && type && safeName(name, '') === name ? path.join(dir, name) : null;
+      const stat = file && fs.lstatSync(file, { throwIfNoEntry: false });
+      if (!stat?.isFile() || stat.size > PICTURE_MOST) throw new Error('that picture is not there, or too large to show');
+      return { data: `data:${type};base64,${fs.readFileSync(file).toString('base64')}` };
     },
     'GET /earlier': (body, url) => listing.earlier(url.searchParams.get('name')),
     // What the model of the run on the page was given: the goal, the opening message, the standing instructions.

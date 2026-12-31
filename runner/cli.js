@@ -60,6 +60,11 @@ What the goal is held to:
                       told so; it is not a lock)
   --fill <names>      what to hand back, with commas between: --fill "price, in stock".
                       They are printed as JSON, or fill columns of a job's table
+  --into <list>       collect what it finds into this list: records with fields, which
+                      are on the start page. One that is there already is updated
+  --fields <names>    the fields of that list, to make it with when there is none
+                      of that name: --into Contacts --fields "name, email, phone"
+  --extras            also keep what else is useful about a record and has no field
   --proof <text>      count the goal as met only if this text came up on a page
                       after the model did something, such as "Message sent".
                       Without it the model quotes what the page said, and it is
@@ -67,6 +72,7 @@ What the goal is held to:
 
 The goal for every row of a table:
   --each <table>      a CSV file whose first line names the columns, or the name of
+                      a list (what --fill finds goes into it as well), or of
                       another job, whose finished rows are taken from there. In the
                       goal, {{column}} stands for the row's text: name those whose exact
                       text belongs there. Every row is a run of its own, which is told
@@ -275,6 +281,7 @@ async function main() {
   if (result.filled) console.error(result.summary);
   console.log(result.filled ? JSON.stringify(result.filled, null, 2) : result.summary);
   if (result.success && result.proof === '') console.error('\nNothing on the page confirmed it: have a look yourself.');
+  if (result.saved) console.error(`\nlist ${result.saved.name}: ${result.saved.added} added, ${result.saved.updated} updated`);
   if (result.finishLine) console.error(`\nfinish line: ${result.finishLine}`);
   if (result.finishLines?.length > 1) console.error(`it was first: ${result.finishLines[0].line}\nchanged because: ${result.finishLines.at(-1).why || 'no reason was given'}`);
   // A folder of hundreds is counted, not spelled out.

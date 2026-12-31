@@ -114,9 +114,8 @@ function valuesOf({ cells, loose }, { width, separator, few, tidy, numbers, kind
 // row are empty: spreadsheets leave those off. `mended` are the numbers of the rows that
 // had come apart (see shapeOf). Lines that do not add up are `wrong`: with `leaveOut` the
 // table comes without them, and else they are an error, which says how many are `good`.
-function readTable(file, { leaveOut = false } = {}) {
-  const name = path.basename(file);
-  const text = textOf(file);
+const readTable = (file, how) => parseTable(path.basename(file), textOf(file), how);
+function parseTable(name, text, { leaveOut = false } = {}) {
   const separator = separatorOf(text);
   let all;
   try { all = records(text, separator); } catch (err) { throw new Error(`${name}: ${err.message}`); }
@@ -312,4 +311,4 @@ function writeTable(file, { columns, separator, rows }, mode) {
   replaceFile(file, tableText(columns, Array.from(lines, values => values || {}), separator), mode);
 }
 
-module.exports = { readTable, tableText, writeTable, misfit, columnName, readList, linesIn, whoseIs, withList, rowRanges, rowNumbers };
+module.exports = { readTable, parseTable, tableText, writeTable, misfit, columnName, readList, linesIn, whoseIs, withList, rowRanges, rowNumbers };

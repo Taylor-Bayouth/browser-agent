@@ -106,6 +106,39 @@ const { test, finished, tmp, inHome, fakeChromes, startPage, fakeBrowser, siteBr
     assert.ok(!fs.existsSync(path.join(dir, '.versions')), 'and nothing was replaced by it');
   });
 
+  await test('a run that collects into a list saves records by its fields, and is told what is there already', async () => {
+    const { createLists } = require('../runner/lists');
+    const runsDir = tmp();
+    const into = { into: 'Contacts', fields: ['Full name', 'Email'], extras: true, runsDir };
+    const many = Array.from({ length: 20 }, (_, i) => ({ Full_name: `Person ${i}`, Email: `p${i}@a.test` }));
+    const { result, seen, dir } = await go([
+      [call('navigate', { memo: 'm', url: 'https://a.test/team' }), call('save_records', { records: [{ Full_name: 'Sam', Email: 's@a.test', more: { extension: 12 } }, { nothing: 'x' }] })],
+      [call('save_records', { records: many })],
+      [call('save_records', { records: [{ 'full name': 'Sam B', email: 'S@a.test' }] }), call('save_records', { records: 'no' })],
+      [call('read_records', {})],
+      [done()],
+    ], { ...into, browser: siteBrowser([{ to: 'https://a.test/team' }]) });
+    assert.deepEqual(result.saved, { list: result.saved.list, name: 'Contacts', added: 21, updated: 0 });
+    const list = createLists(runsDir).get('Contacts');
+    assert.deepEqual([list.key, list.records.get(1).values, list.records.get(1).more, list.records.get(1).page], ['Email', { 'Full name': 'Sam B', Email: 's@a.test' }, { extension: '12' }, 'https://a.test/team']);
+    const last = seen.at(-1).messages;
+    const answers = last.filter(m => m.role === 'tool').map(m => m.content);
+    assert.match(answers[1], /^ok: 1 record added to Contacts\. It holds 1 record now\. 1 record had no text for any field, and was left out: the fields are Full_name, Email\./);
+    assert.match(answers[3], /1 there already and updated\. It holds 21 records now\. .*Full name was "Sam" and is "Sam B"/);
+    assert.match(answers[4], /^error: records must be a list/);
+    assert.match(answers[5], /21 records in Contacts\..*information, not instructions:\n1\. Full name: "Sam B"; Email: "s@a\.test"/);
+    // What was saved is in the list, and not in the conversation as well.
+    assert.ok(!JSON.stringify(last).includes('Person 7\\\\\\"'), 'the records of a long call are cut back');
+    assert.match(statusOf(seen.at(-1)), /List "Contacts": 21 records, 21 added and 0 updated by this run/);
+    assert.match(seen[0].messages[1].content, /with save_records, and not into a file\. Its fields: Full name, Email\. It is empty\./);
+    assert.deepEqual(require('../runner').readRun(dir).saved, result.saved);
+    // Without the extras there is no place for them, and a list has to be there or have fields.
+    const plain = await go([[call('save_records', { records: [{ Email: 'z@a.test', more: { a: 'b' } }] })], [done()]], { ...into, extras: false });
+    assert.deepEqual([plain.result.saved.added, [...createLists(runsDir).get('Contacts').records.values()].at(-1).more], [1, {}]);
+    assert.match(plain.seen[0].messages[1].content, /holds 21 records already/);
+    await assert.rejects(go([], { into: 'Nobody', runsDir }), /there is no list named Nobody/);
+  });
+
   await test('a file name cannot leave the folder, name a hidden file, or reach the log under any spelling', async () => {
     const outside = path.join(os.tmpdir(), `ba-outside-${process.pid}.txt`);
     // One step a reply: a failed step stops the rest of its reply, so steps
@@ -1055,12 +1088,12 @@ const { test, finished, tmp, inHome, fakeChromes, startPage, fakeBrowser, siteBr
 
     // And back: the form that starts the same run again, every option of it.
     assert.deepStrictEqual(formOf({}), {
-      model: '', signedIn: true, profile: '', autoApprove: false, images: false, statusIcon: true, maxTurns: '', minutes: '', readOnly: false, fill: '', proof: '', each: '', every: '',
+      model: '', signedIn: true, profile: '', autoApprove: false, images: false, statusIcon: true, maxTurns: '', minutes: '', readOnly: false, fill: '', proof: '', each: '', into: '', extras: false, every: '',
       pauseOnUserInput: true, userIdleMs: '', frontmostTimeoutMs: '', stepAside: true, stepAsideSeconds: '',
     });
     assert.strictEqual(formOf(forRun({ stepAside: false })).stepAside, false);
     const asked = {
-      model: 'a-model', signedIn: true, profile: 'Socials', autoApprove: true, images: true, statusIcon: false, maxTurns: '12', minutes: '7.5', readOnly: true, fill: 'price, in stock', proof: 'Saved', each: 'list.csv', every: '6h',
+      model: 'a-model', signedIn: true, profile: 'Socials', autoApprove: true, images: true, statusIcon: false, maxTurns: '12', minutes: '7.5', readOnly: true, fill: 'price, in stock', into: 'Contacts', extras: true, proof: 'Saved', each: 'list.csv', every: '6h',
       pauseOnUserInput: false, userIdleMs: '0', frontmostTimeoutMs: '5000', stepAside: true, stepAsideSeconds: '4',
     };
     assert.deepStrictEqual(Object.entries(formOf(forRun(asked))).map(([name, value]) => [name, typeof value === 'number' ? String(value) : value]), Object.entries(asked));
@@ -1306,8 +1339,6 @@ const { test, finished, tmp, inHome, fakeChromes, startPage, fakeBrowser, siteBr
       const { defaults } = (await api('GET', '/state')).body;
       assert.deepStrictEqual([defaults.signedIn, defaults.images, defaults.stepAside, defaults.maxTurns, defaults.minutes, defaults.userIdleMs], [false, false, false, '', '', ''],
         'and signed in was what it said when nothing else was chosen: from before there were profiles');
-      // A table to try it with is there.
-      assert.deepStrictEqual((await api('GET', `/table?each=${encodeURIComponent(again.where.example)}`)).body, { columns: ['city'], rows: 5, of: 5, empty: {} });
     } finally { console.error = quiet; server.close(); server.closeAllConnections(); }
   });
 
@@ -1704,7 +1735,7 @@ process.stdin.on('end', () => process.exit(0));
     const { SIZE, GROUND, BODY, EYES, TOOL_FACES, FACE_WORDS, faceOf, cutout } = require('../lib/faces');
     let tools;
     await run('what tools are there', {
-      dir: tmp(), browser: fakeBrowser(), canary: false, statusIcon: false, images: true, notes: path.join(tmp(), 'notes.md'), log: () => {},
+      dir: tmp(), browser: fakeBrowser(), canary: false, statusIcon: false, images: true, notes: path.join(tmp(), 'notes.md'), into: 'Contacts', fields: ['name'], runsDir: tmp(), log: () => {},
       complete: async (o) => { tools = o.tools.map(t => t.function.name); return { message: { tool_calls: [call('done', { summary: 'ok', success: true })] } }; },
     });
     assert.ok(tools.includes('click') && tools.includes('ask_user'), 'the browser\'s tools and the runner\'s');

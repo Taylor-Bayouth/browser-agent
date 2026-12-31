@@ -7,9 +7,10 @@
 //
 // It is one loop and one folder. The model works the browser with the library's
 // own tools, and everything a run produces ends up as files in the run's
-// folder: rows of data in a CSV, findings in a markdown file, downloads and
-// screenshots. What the goal produces is the model's choice of file, not a
-// feature of the runner, so there is no tool for spreadsheets or for reports.
+// folder: findings in a markdown file, rows of data in a CSV, downloads and
+// screenshots. What the goal produces is the model's choice of file, and there is
+// no tool for reports. Only when a list was named to collect into (`into`) are there
+// two for its records: save_records and read_records.
 //
 // The runner adds a few tools to the browser's: write_file, append_file,
 // read_file and list_files for that folder, set_finish_line (the model says
@@ -22,6 +23,7 @@
 //
 // This file is the loop. What the loop goes through has files of its own:
 //   prompt.js         what the model is told, and the tools it is given
+//   collecting.js     saving records in one of the user's lists (lists.js)
 //   conversation.js   the messages, and which of them are still shown whole
 //   files.js          the run's folder, and the model's file tools
 //   log.js            the run's log, written and read back
@@ -43,8 +45,9 @@ const { StatusIcon, iconStatus } = require('../lib/status-icon');
 const { isNote } = require('../lib/faces');
 const { clean, oneLine, squash, plural, dollars } = require('./words');
 const { SHORTENED_MARK, runsFolder, isJob, newRunDir, filesIn, folderCount, fileTools, readNotes, addNote } = require('./files');
-const { openLog, readBack, readRun, FINISH, CHANGED, TOLD, FILLED, SAID } = require('./log');
+const { openLog, readBack, readRun, FINISH, CHANGED, TOLD, FILLED, SAID, LISTED } = require('./log');
 const { SYSTEM, toolsFor, keysFor, openingText, ruleOf } = require('./prompt');
+const { openCollecting } = require('./collecting');
 const { createConversation } = require('./conversation');
 const { createStandIns } = require('./standins');
 const { createCanary } = require('./canary');
@@ -60,7 +63,7 @@ const ROOM_WARNING = 0.8;          // the status warns once this much of the roo
 
 // What may come before the finish line is set: asking the user, and looking at
 // what an earlier run left. Everything else waits for it.
-const BEFORE_THE_FINISH_LINE = new Set(['set_finish_line', 'ask_user', 'read_file', 'list_files']);
+const BEFORE_THE_FINISH_LINE = new Set(['set_finish_line', 'ask_user', 'read_file', 'list_files', 'read_records']);
 const NO_FINISH_LINE = 'error: not carried out, because no finish line is set yet. Call set_finish_line first: say what will be true when the goal is finished (how many of what, from where, saved in which form). Then go on.';
 // The browser tools whose answer is text read from the page: shown whole only
 // while the browser is still at that page's address.
@@ -172,6 +175,11 @@ function createTrail() {
 //              it types or in an address it loads is replaced with the text itself
 //   fill       [name, …]: what the run hands back. done then asks for a text for
 //              each, and the result has them in `filled`
+//   into       the list that what it finds goes into, by its name or its id (see
+//              ./lists.js). The model then saves records by their fields, and the
+//              result says in `saved` how many. `fields` are those to make the list
+//              with when there is none of that name, and with `extras` a record can
+//              also hold what the fields have no place for
 //   proof      a text that a page shows only once the goal is met, such as
 //              "Message sent" (it may hold {{name}}). The run counts as a success
 //              only if the runner saw it come up after the run did something.
@@ -208,9 +216,10 @@ function createTrail() {
 //
 // Returns { status: 'done' | 'stopped' | 'failed', success, summary, tripwire, finishLine,
 // finishLines, dir, files, turns, tokens: { in, out, cached }, cost, filled,
-// proof, stopChosen, leftOpen }. `cached` and `cost` (dollars, or null) are what the
+// saved, proof, stopChosen, leftOpen }. `cached` and `cost` (dollars, or null) are what the
 // model's server reported, if it did. `filled` has the texts asked for with
-// fill, or null when nothing was. `proof` has the words that came up on a page and show
+// fill, or null when nothing was. `saved` is { list, name, added, updated } of a run that
+// collected into a list, or null. `proof` has the words that came up on a page and show
 // that it worked, as the runner saw them: '' when it changed something and none did,
 // null when there was nothing to show. `stopChosen` says that the user stopped the run,
 // and `leftOpen` that a page was left open for the user.
@@ -225,6 +234,9 @@ async function run(goal, opts = {}) {
   const complete = opts.complete || openaiComplete(opts);
   const folder = opts.browser ? null : chromeFolder(opts);   // (a profile there is not is refused here)
   const guest = !opts.browser && opts.signedIn === false;
+  let onSave = () => {};
+  let hereNow = () => null;
+  const list = opts.into ? openCollecting(opts, opts.runsDir || runsFolder(), { here: () => hereNow(), onSave: (saved) => onSave(saved) }) : null;
   // Stop from the caller (opts.signal) or from the menu bar icon.
   const stopper = new AbortController();
   const signal = opts.signal ? AbortSignal.any([opts.signal, stopper.signal]) : stopper.signal;
@@ -280,7 +292,7 @@ async function run(goal, opts = {}) {
   let stays = true;                  // what the run opened is left there for the user, unless it ended well
   const finish = (status, summary, success = false, leftOpen = false) => {
     stays = !success || leftOpen;
-    const result = { status, success, summary, tripwire, finishLine: finishLine(), finishLines: finishLines.map(version => ({ ...version })), dir, files: filesIn(dir), turns: turn, tokens, cost, filled, proof, stopChosen: signal.aborted, leftOpen };
+    const result = { status, success, summary, tripwire, finishLine: finishLine(), finishLines: finishLines.map(version => ({ ...version })), dir, files: filesIn(dir), turns: turn, tokens, cost, filled, saved: list?.saved() ?? null, proof, stopChosen: signal.aborted, leftOpen };
     logbook.end(result);
     return result;
   };
@@ -291,6 +303,7 @@ async function run(goal, opts = {}) {
   if (room) log(`context: stops at ${room} tokens (${Math.round(share * 100)}% of ${opts.contextLimit})`);
   if (opts.autoApprove) log('auto-approve: on (no asking before posting, sending or buying)');
   if (finishLine()) { mark(FINISH, finishLine()); say(`${FINISH}${finishLine()}`); }
+  if (list) mark(LISTED, JSON.stringify(list.saved()));
   let browser = opts.browser;
   let endTurn = null;
   let icon = null;
@@ -343,7 +356,8 @@ async function run(goal, opts = {}) {
     const conversation = createConversation(SYSTEM);
     const { messages } = conversation;
     const trail = createTrail();
-    const tools = toolsFor(browser.tools, { keys: wanted, notes: opts.notes, images: opts.images, proof: !asked && !opts.readOnly });
+    hereNow = () => trail.page?.url;
+    const tools = toolsFor(browser.tools, { keys: wanted, list: list?.offers, notes: opts.notes, images: opts.images, proof: !asked && !opts.readOnly });
     const written = new Map();       // the files written in this run → their line counts, newest last
     let lastSaved = 0;               // the turn of the last save
     let failing = 0;                 // steps in a row that failed
@@ -370,6 +384,7 @@ async function run(goal, opts = {}) {
       }
       return true;
     };
+    onSave = (saved) => { lastSaved = turn; mark(LISTED, JSON.stringify(saved)); };
     let doubted = false;             // the model has quoted words that did not come up
 
     // The status. Before every model call the runner ends the conversation with a
@@ -389,6 +404,7 @@ async function run(goal, opts = {}) {
         `Finish line: ${line ? `${line.line}${moved}` : 'not set yet. Call set_finish_line before anything else.'}`,
         `Turn ${turn} of ${maxTurns}, ${Math.floor(worked() / 60000)} of ${plural(minutes, 'minute')} used.`,
         `Folder: ${names.length ? folderCount(names) : 'empty'}.${counts.length ? ` ${counts.join(', ')}.` : ''}${lastSaved ? ` The last save was at turn ${lastSaved}.` : ''}`,
+        list?.status(),
         trail.words() && `Browser: ${trail.words()}`,
         failing && `${failing === 1 ? 'The last step' : `The last ${failing} steps`} failed.`,
         room && used >= room * ROOM_WARNING && `Room: the conversation is at ${used} of the ${room} tokens this run may use. It stops when it gets there. Save what you have now, and call done soon.`,
@@ -439,6 +455,7 @@ async function run(goal, opts = {}) {
         lastSaved = turn;
         if (replaced) conversation.forget(name);
       }),
+      ...list?.tools,
       ...(opts.notes && { add_note: ({ note }) => addNote(opts.notes, note) }),
       new_password: standIns.newPassword,
       set_finish_line({ finished_when: finishedWhen, why }) {
@@ -460,6 +477,9 @@ async function run(goal, opts = {}) {
       if (typeof args.text === 'string' && args.text.length > KEEP_WRITTEN) {
         const text = `${args.text.slice(0, KEEP_WRITTEN)}… (${args.text.length - KEEP_WRITTEN} more characters: ${SHORTENED_MARK})`;
         call.function.arguments = JSON.stringify({ ...args, text });
+      }
+      if (name === 'save_records' && call.function.arguments.length > KEEP_WRITTEN && args.records.length > 1) {
+        call.function.arguments = JSON.stringify({ records: args.records.slice(0, 1), saved_as_well: `${args.records.length - 1} more: the list has them all` });
       }
       if (typeof said === 'string') return answer(call, `ok: ${said}`);
       log(`  ${said.logged}`);
@@ -522,7 +542,7 @@ async function run(goal, opts = {}) {
     };
 
     const opening = openingText(goal, opts, {
-      today: new Date(started), earlier, values: standIns.values, canary, finishLine: finishLine(), proof: asked, notes: opts.notes ? readNotes(opts.notes) : null, told: before.told,
+      today: new Date(started), earlier, values: standIns.values, canary, finishLine: finishLine(), proof: asked, notes: opts.notes ? readNotes(opts.notes) : null, told: before.told, list: list?.opening,
     });
     // For whoever is watching (the phone page): what the model was given, the
     // canary hidden. A watcher's mistake never stops the run.

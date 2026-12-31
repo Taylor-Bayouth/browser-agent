@@ -72,9 +72,28 @@ const tool = (name, description, properties, optional = []) => ({
 });
 const NAME = { type: 'string', description: 'A plain file name in the working folder that says what is in it, such as kettles-under-100.csv or standing-desks.md.' };
 
+// Those of a run that collects into a list (see ./collecting.js): its fields are the arguments.
+const listTools = ({ keys, extras }) => [
+  tool('save_records', 'Save records in the user\'s list: what a page shows of each, under its fields. Leave a field out when it is not shown.', {
+    records: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          ...Object.fromEntries([...keys].map(([key, name]) => [key, { type: 'string', description: name }])),
+          ...(extras && { more: { type: 'object', description: 'What else is useful about it and has no field: name → text.', additionalProperties: { type: 'string' } } }),
+        },
+        additionalProperties: false,
+      },
+    },
+  }),
+  tool('read_records', 'Read what the user\'s list holds, 100 records at a time.', { from: { type: 'number', description: 'Which record to start from (1 is the first). Default 1.' } }, ['from']),
+];
+
 // The runner's own tools. "values" (opts.fill), "changed" with its "proof", and add_note
 // (opts.notes) are only there for a run that has use for them.
-const hostTools = (keys, notes, proof) => [
+const hostTools = (keys, notes, proof, list) => [
+  ...(list ? listTools(list) : []),
   tool('write_file', 'Write a text file in the working folder, replacing all of it; to add, use append_file.', { name: NAME, text: { type: 'string' } }),
   tool('append_file', 'Add text to the end of a text file in the working folder, creating it if needed. The text starts on a new line, and a line break is added after it if it has none.', { name: NAME, text: { type: 'string' } }),
   tool('read_file', 'Read a text file from the working folder. A long file is shown in parts: from_line reads on from that line. version reads a version that write_file replaced.', {
@@ -130,7 +149,7 @@ function keysFor(names = []) {
 // burst tools are offered only when the model sees the pictures: without them a
 // burst is 25 pictures nobody looks at.
 const SEEING_TOOLS = new Set(['capture_burst', 'keep_frame']);
-const toolsFor = (browserTools, { keys, notes, images, proof }) => [
+const toolsFor = (browserTools, { keys, notes, images, proof, list }) => [
   ...browserTools.filter(t => images || !SEEING_TOOLS.has(t.function.name)).map(t => ({
     ...t,
     function: {
@@ -138,7 +157,7 @@ const toolsFor = (browserTools, { keys, notes, images, proof }) => [
       parameters: { ...t.function.parameters, properties: { memo: MEMO, ...t.function.parameters.properties }, required: ['memo', ...t.function.parameters.required] },
     },
   })),
-  ...hostTools(keys, notes, proof),
+  ...hostTools(keys, notes, proof, list),
 ];
 
 // What the options of a run add to the opening message. A text that came from a
@@ -176,13 +195,14 @@ const NO_IMAGES = 'You cannot see screenshots in this run: take_screenshot only 
 
 // The opening message. `opts` are run()'s; the rest is what the runner knows as
 // it starts.
-const openingText = (goal, opts, { today, earlier, values, canary, finishLine, proof, notes, told }) => [
+const openingText = (goal, opts, { today, earlier, values, canary, finishLine, proof, notes, told, list }) => [
   `Goal: ${goal}`,
   `Today is ${today.toDateString()}.`,
   earlier.length
     ? `The working folder already holds ${earlier.join(', ')}, from an earlier run toward this goal. Read what you need and continue from there; do not start over.`
     : 'The working folder is empty.',
   values.length && valuesGiven(values, [...standInsIn(goal), ...standInsIn(opts.proof)]),
+  list,
   opts.ownTab && OWN_TAB,
   opts.images ? SEES_IMAGES : NO_IMAGES,
   opts.readOnly ? READ_ONLY : opts.autoApprove && AUTO_APPROVE,
