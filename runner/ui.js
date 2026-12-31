@@ -224,6 +224,7 @@ function createStartServer({
         return show(await work({ runsDir, signal: stopper.signal, hear: () => told.splice(0), ask }));
       } catch (err) {
         if (!state.running) throw err;
+        console.error(`\nfailed: ${err?.stack || err}`);
         state.result = { status: 'failed', success: false, summary: err?.message || String(err), files: [], turns: 0, tokens: { in: 0, out: 0, cached: 0 }, cost: null };
       } finally {
         Object.assign(state, { running: false, stopping: false, question: null });
@@ -289,6 +290,8 @@ function createStartServer({
         // The run's browser, to say why its input is held and to bring it forward (see /front).
         onBrowser: (opened) => { browser = opened; },
       });
+      // How it ended is said here too: the page may be gone by now, and nothing else would tell.
+      console.error(`\n${latest.status}: ${latest.summary}`);
       return latest;
     } finally {
       browser = null;
@@ -759,8 +762,11 @@ async function openStartPage(flags = {}) {
     return;
   }
   const preset = Object.fromEntries(Object.keys(FORM).filter(name => name !== 'model' && flags[name] !== undefined).map(name => [name, flags[name]]));
-  const leave = (code) => { closeWindow(); process.exit(code); };
-  const quit = () => { console.error('browser-agent was started again. That one takes the place of this one.'); leave(0); };
+  // It never ends without a word: whoever looks at the terminal has nothing else to go by.
+  let why = '';
+  const leave = (code, reason) => { why = reason; closeWindow(); process.exit(code); };
+  process.on('exit', (code) => { console.error(why || `browser-agent ended, and nothing here told it to (code ${code}). That is a fault in it.`); });
+  const quit = () => leave(0, 'browser-agent was started again. That one takes the place of this one.');
   const closed = () => { closeWindow(); console.error('The page is closed, and browser-agent goes on here. Start it again to have the page back, or press Ctrl-C to quit.'); };
   const { server, token, stop } = createStartServer({ preset, before, quit, pageWindow: { pid: pidOfWindow, close: closed }, runsDir: flags.runsDir ? runner.runsFolder({ BROWSER_AGENT_RUNS_DIR: flags.runsDir }) : undefined });
   server.listen(0, '127.0.0.1', () => {
@@ -774,9 +780,9 @@ async function openStartPage(flags = {}) {
   });
   process.on('SIGINT', () => {
     if (stop()) { console.error('\nstopping the run… (Ctrl-C again to quit now)'); return; }
-    leave(130);
+    leave(130, '\nbrowser-agent has quit: Ctrl-C was pressed.');
   });
-  for (const [sign, code] of [['SIGHUP', 129], ['SIGTERM', 143]]) process.on(sign, () => leave(code));   // the terminal was closed
+  for (const [sign, code] of [['SIGHUP', 129], ['SIGTERM', 143]]) process.on(sign, () => leave(code, `browser-agent has quit: another program, or the Mac, told it to (${sign}).`));   // (SIGHUP: the terminal was closed)
 }
 
 if (require.main === module) {

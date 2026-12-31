@@ -1262,6 +1262,7 @@ async function pageWith(complete) {
       assert.deepStrictEqual([job.name, job.form.each, job.stands, result.ran.which, list.fields], ['products with text', id, '1 done, 1 left', [1], ['name', 'text']]);
       assert.deepStrictEqual((await api('GET', `/list?id=${id}`)).body.records.map(({ values }) => values), [{ name: 'Ada', text: 'x' }, { name: 'Bob' }]);
       assert.deepStrictEqual([(await api('POST', '/open', { id: `${job.name}/table.csv` })).status, page.revealed.pop()], [200, [path.join(page.runsDir, job.name), true]], 'a job is shown as the folder of its own that it is');
+      assert.ok(page.printed.some(line => /^\ndone: s$/.test(line)), 'how it ended is said in the terminal as well');
       for (const wrong of ['../list.csv', path.join(root, id), '', `${job.name}/job.json`, '.files.jsonl', `.lists/${id}/list.jsonl`]) assert.deepStrictEqual([(await api('POST', '/open', { id: wrong })).status, (await api('GET', `/file?id=${encodeURIComponent(wrong)}`)).status], [400, 400], wrong);
 
       fs.mkdirSync(path.join(page.runsDir, 'cats'));
