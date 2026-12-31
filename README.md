@@ -272,8 +272,9 @@ of a list you have (`--job <name> --each <list>`).
   that all the others leave empty.
 - **Go through a list** shows the list's fields: a click puts one in the goal, where it is a
   pill, and the record's own text goes in its place. Each run sees all of its record, so you
-  need a pill only where the exact text belongs. What it is to find or write goes in a field
-  that you name, such as `text`, and stands in the list: left empty, nothing of it is written down. It begins
+  need a pill only where the exact text belongs. What it finds or writes is not saved until you say
+  in which field: one that the list has, or a new one, such as `text`. An empty list has nothing to go
+  through, and the page offers to fill it instead. It begins
   with **Try 3 first**, so that you can read what comes of them before **Run the other
   237**. Not right yet? Change the goal, and try the same three again. (Where something
   was sent or changed on a site it is the next three: nothing is done twice.)

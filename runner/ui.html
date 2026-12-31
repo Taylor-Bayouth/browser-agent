@@ -189,9 +189,10 @@
   .say .column:hover { background: color-mix(in srgb, var(--brand) 22%, var(--accent-soft)); }
   .say .column small { color: var(--warn); font-size: 11.5px; }
   .say > p { flex-basis: 100%; color: var(--ink-3); font-size: 13px; }
+  .say > p.nothing { color: var(--ink-2); font-size: 14px; }
   .say .input { width: auto; max-width: 100%; height: 30px; padding: 0 10px; border-radius: 8px; }
   .c-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 14px 14px; }
-  .c-row .go { display: flex; gap: 8px; margin-left: auto; }
+  .c-row .go { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; max-width: 100%; margin-left: auto; }
   /* What can be added to a goal: lists, a clock. And whose sign-ins it works with, which is always one of them. */
   .addon { display: inline-flex; max-width: 100%; height: 36px; border-radius: 99px; border: 1px dashed var(--line-2); color: var(--ink-2); font-size: 14px; font-weight: 500; }
   .addon button { display: inline-flex; align-items: center; gap: 7px; min-width: 0; padding: 0 14px; border: 0; border-radius: 99px; background: none; }
@@ -691,6 +692,7 @@
     </div>
     <div class="say" id="columns" hidden></div>
     <div class="say" id="into" hidden></div>
+    <div class="say" id="keeps" hidden></div>
     <div class="say" id="writes" hidden><span id="fillBefore"></span><input class="input" id="fill" aria-label="What it writes down" autocomplete="off" autocapitalize="off" placeholder="price, in stock"><span id="fillAfter"></span></div>
     <div class="c-row">
       <span class="addon"><button type="button" id="table" aria-haspopup="menu"><svg class="i"><use href="#i-order"/></svg><span></span></button><button type="button" id="tableOff" aria-label="Without a list" title="Without a list"><svg class="i"><use href="#i-x"/></svg></button></span>
@@ -1592,7 +1594,7 @@
   function drawForm() {
     if (!S) return;
     const f = readForm();
-    if (f.each !== (table.each ?? '')) lookAtTable(f.each);
+    if (f.each !== (table.each ?? '') || (f.each && listOf(f.each)?.at !== table.at)) lookAtTable(f.each);
     const addon = (button, on, text, title) => {
       button.lastChild.textContent = text;
       button.parentNode.classList.toggle('on', Boolean(on));
@@ -1610,12 +1612,17 @@
     // (The clock does no row twice that may have changed something: it looks for new ones.)
     const onlyNew = Boolean(f.each && f.every && !f.readOnly);
     const here = $('composer').parentNode.id === 'fileForm';
+    const isEmpty = isEmptyList(f);
     const elsewhere = !here && Boolean(listOf(f.each) || jobNamed(f.each));   // it can be looked at, on its page
-    redraw($('columns'), [table, elsewhere], () => !table.each ? [] : table.error ? [h('span', { class: 'err', text: sentence(table.error) }), elsewhere && h('a', { class: 'link', href: addressOfFile(table.each), text: 'Look at it' })] : table.columns && [
-      table.columns.map(column => h('button', { type: 'button', class: 'column', title: `Put the ${column} of each in the goal. A record without one is skipped, and so is one that has the same as another.`, onclick: () => putColumn(column) },
+    redraw($('columns'), [table, elsewhere, isEmpty], () => !table.each ? [] : table.error ? [h('span', { class: 'err', text: sentence(table.error) }), elsewhere && h('a', { class: 'link', href: addressOfFile(table.each), text: 'Look at it' })] : isEmpty ? [
+      h('p', { class: 'nothing' }, h('b', { text: `${nameOf(f.each)} is empty` }), ', so there is nothing to go through yet.'),
+      h('button', { type: 'button', class: 'btn sm', title: 'What it finds becomes records in this list', onclick: () => fillInstead(f.each) }, icon('table'), 'Fill it with the browser'),
+      h('button', { type: 'button', class: 'btn sm', title: 'A CSV file, from Numbers, Excel or anywhere else', onclick: () => chooseImport({ into: f.each }) }, icon('download'), 'Import data'),
+    ] : table.columns && [
+      table.columns.map(column => h('button', { type: 'button', class: 'column', title: `Put the ${column} of each in the goal, where its exact text belongs. The run knows the rest of the record anyway. A record without one is skipped, and so is one that has the same as another.`, onclick: () => putColumn(column) },
         asWords(column), table.empty[column] && h('small', { text: ` ${lots(table.empty[column])} empty` }))),
       h('p', {}, elsewhere ? h('a', { class: 'link', href: addressOfFile(table.each), title: 'Look at them' }, count(table.rows, 'record')) : count(table.rows, 'record'), table.of > table.rows && `, the ones that are done of ${lots(table.of)}`,
-        '. Each run sees all of its record: put a field in the goal where its exact text goes.'),
+        '. Click a field to put it in the goal.'),
     ]);
     $('columns').hidden = !f.each;
     const into = f.into && S.lists.find(list => list.id === f.into || plainly(list.name) === plainly(f.into));
@@ -1625,10 +1632,21 @@
       h('button', { type: 'button', class: 'link', onclick: () => addFieldTo(into.id) }, 'Add a field'),
       h('p', {}, h('label', { class: 'switch-line', title: 'Such as an extension, or opening hours. It stays with its record under More, and one click makes a field of it.' }, h('input', { type: 'checkbox', ...(f.extras && { checked: true }), onchange: (e) => choose('extras', e.target.checked) }), 'Also keep anything else useful it finds')),
     ]);
-    $('writes').hidden = !(f.each || f.fill || (f.every && !f.into));
-    $('fillBefore').textContent = onlyNew ? 'Each time it does the ones that are new, and fills in' : f.every ? 'Tell me when the' : f.each ? 'It fills in' : 'It writes down';
-    $('fillAfter').textContent = f.every && !onlyNew ? `changes${f.fill ? '' : '. Left empty, it tells you every time.'}` : f.fill ? '' : 'Left empty, nothing it finds is written down.';
-    $('fill').placeholder = f.every && !onlyNew ? 'price' : 'a field, such as price';
+    // Of a list it is said where what is found goes, and chosen from the fields that are there. What is
+    // to be watched is typed.
+    const keeps = Boolean(f.each) && (!f.every || onlyNew);
+    $('keeps').hidden = !keeps || isEmpty;
+    const chosen = namesOf(f.fill);
+    redraw($('keeps'), [keeps, onlyNew, chosen, table.columns], () => !keeps ? [] : [
+      onlyNew && h('span', { text: 'Each time it does the ones that are new.' }),
+      h('span', { text: chosen.length ? 'What it finds is saved in' : 'What it finds is not saved.' }),
+      chosen.map(name => h('button', { type: 'button', class: 'tag', title: 'Do not save it', onclick: () => choose('fill', namesOf(form.fill.value).filter(other => other !== name).join(', ')) }, `${asWords(name)} ×`)),
+      h('button', { type: 'button', class: 'link', 'aria-haspopup': 'menu', onclick: (e) => chooseKept(e.currentTarget) }, chosen.length ? 'Add another' : 'Save it in the list'),
+    ]);
+    $('writes').hidden = keeps || !(f.fill || (f.every && !f.into));
+    $('fillBefore').textContent = f.every ? 'Tell me when the' : 'It writes down';
+    $('fillAfter').textContent = f.every ? `changes${f.fill ? '' : '. Left empty, it tells you every time.'}` : '';
+    $('fill').placeholder = 'price';
     $('fill').size = Math.max($('fill').placeholder.length, $('fill').value.length) + 1;
 
     $('goal').placeholder = table.columns ? `What should it do for each? For example: look up {{${table.columns[0]}}} and …` : f.into ? `What should it look for? For example: the 20 …, from their own sites` : NO_GOAL;
@@ -1759,9 +1777,30 @@
   let table = {};          // what is known of the one in the form: { each, columns, rows, error }
   const NO_GOAL = $('goal').placeholder;
   async function lookAtTable(each) {
-    const looked = table = { each };
+    const looked = table = { ...(each === table.each && table), each, at: listOf(each)?.at, error: undefined };
     if (each) try { Object.assign(looked, await call('GET', `/table?each=${encodeURIComponent(each)}`)); } catch (err) { looked.error = err.message; }
     if (table === looked) drawForm();
+  }
+  // A list with nothing in it. (With a clock it is waited for what comes into it.)
+  const isEmptyList = (f) => Boolean(f.each) && !f.every && !f.folder && table.of === 0 && Boolean(listOf(f.each)?.id);
+  function fillInstead(id) {
+    withoutList();
+    choose('into', id);
+    $('goal').focus();
+  }
+  // Which fields it saves what it finds in: some that the list has, or new ones. One that the goal names
+  // is given to the run, and one that every record has already has no room.
+  const namesOf = (text) => text.split(',').map(name => name.trim()).filter(Boolean);
+  function chooseKept(at) {
+    const now = namesOf(form.fill.value);
+    const used = [...now, ...partsOf($('goal').value).map(({ name }) => name).filter(Boolean)].map(plainly);
+    const add = (name) => choose('fill', [...now, ...namesOf(name)].join(', '));
+    const free = (table.columns || []).filter(column => !column.includes(',') && table.empty[column] && !used.includes(plainly(column)));
+    openMenu(at, [
+      ...free.map(column => ({ text: asWords(column), hint: `${lots(table.empty[column])} of ${lots(table.rows)} have none yet`, pick: () => add(column) })),
+      free.length > 0 && h('hr'),
+      menuField('A new field, such as price', add),
+    ].filter(Boolean));
   }
   // (It may have been changed in another program meanwhile.)
   window.addEventListener('focus', () => { if (table.each) lookAtTable(table.each); });
@@ -1781,12 +1820,12 @@
   $('collectOff').addEventListener('click', () => { choose('into', ''); $('collect').focus(); });
   // Without its list a goal has nothing to put where a field stands: the field is a word like any other then,
   // and nothing is left of what was to be filled in.
-  $('tableOff').addEventListener('click', () => {
+  function withoutList() {
     $('goal').value = partsOf($('goal').value).map(({ text, name }) => (name === null ? text : asWords(name))).join('');
     if (!form.every.value) form.fill.value = '';
     choose('each', '');
-    $('table').focus();
-  });
+  }
+  $('tableOff').addEventListener('click', () => { withoutList(); $('table').focus(); });
   $('clear').addEventListener('click', () => { typed = null; clearForm(); $('goal').focus(); });
 
   // The clock. What is done again and again only looks, unless that is chosen otherwise.
@@ -1892,11 +1931,12 @@
     // (A text that is there stays: where every row has one, there is no row to run.)
     const isFull = (name) => table.columns?.some(column => column.toLowerCase() === name.trim().toLowerCase() && !table.empty[column]);
     const [, column] = (!each && /\{\{([^{}]+)\}\}/.exec(goal)) || [];
-    const wrong = !goal ? 'Type what the browser should do.'
+    const wrong = isEmptyList(readForm()) ? `Put something in ${nameOf(each)} first: have the browser fill it, or import data.`
+      : !goal ? 'Type what the browser should do.'
       : each && fill && fill.split(',').every(isFull) ? `${fill} is there already in every record: fill in a field of another name.`
       : column && S.lists.some(list => list.fields.some(name => plainly(name) === plainly(column))) ? `The goal names {{${column}}}, and there is no list to take it from: choose one with “Go through a list”.` : '';
     complain(wrong);
-    if (!goal) $('goal').focus();
+    if (!goal && !isEmptyList(readForm())) $('goal').focus();
     return !wrong;
   }
 
