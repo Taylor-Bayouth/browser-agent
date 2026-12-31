@@ -68,13 +68,16 @@ function createListing(runsDir) {
   }
 
   function list() {
-    let names = [];
-    try { names = fs.readdirSync(runsDir, { withFileTypes: true }).filter(e => e.isDirectory() && !e.name.startsWith('.')).map(e => e.name); } catch { /* none yet */ }
-    const all = names.map(name => ({ name, log: statOf(path.join(runsDir, name, LOG_NAME)) }));
+    let there = [];
+    try { there = fs.readdirSync(runsDir, { withFileTypes: true }).filter(e => !e.name.startsWith('.')); } catch { /* none yet */ }
+    const all = there.filter(e => e.isDirectory()).map(({ name }) => ({ name, log: statOf(path.join(runsDir, name, LOG_NAME)) }));
     const jobs = all.filter(({ name, log }) => !log && isJob(path.join(runsDir, name)));
     // By when each was last worked in; a folder with no log (yet), by its name.
     const runs = all.filter(one => !jobs.includes(one)).sort((a, b) => (b.log?.mtimeMs ?? 0) - (a.log?.mtimeMs ?? 0) || a.name.localeCompare(b.name));
-    return { jobs: jobs.map(({ name }) => jobEntry(name)).sort((a, b) => a.name.localeCompare(b.name)), runs: runs.slice(0, RUNS_LISTED).map(runEntry) };
+    return {
+      jobs: jobs.map(({ name }) => jobEntry(name)).sort((a, b) => a.name.localeCompare(b.name)), runs: runs.slice(0, RUNS_LISTED).map(runEntry),
+      tables: there.filter(e => e.isFile() && isTable(e.name)).map(e => e.name),   // those the page has made (see /table/column)
+    };
   }
 
   // A folder named by the page, when it is there: one in the runs folder, or the run of a job inside the job's.

@@ -16,7 +16,8 @@
 // A goal that has a table, or something to write down, is done at a pretend shop,
 // whose prices are not the same each time it looks, and which saves a mug only as a
 // draft: products.csv in that folder is a table to try it with, and is what "Choose a
-// file" gives. Anything else is about Hacker News.
+// file" gives; codes.txt is a list for "a column from a file". Anything else is about
+// Hacker News.
 //
 // Words in the goal change what the pretend run does:
 //   ask      it asks a question on the way
@@ -223,6 +224,7 @@ async function seed(runsDir) {
 async function seedJobs(runsDir) {
   const products = path.join(DIR, 'products.csv');
   fs.writeFileSync(products, `product,url\n${['Kettle', 'Mug', 'Coffee grinder', 'Kitchen scale', 'Paper filters', 'Tea pot'].map((name, i) => `${name},https://shop.example/${i + 1}`).join('\n')}\n`);
+  fs.writeFileSync(path.join(DIR, 'codes.txt'), 'Promotion code\nKX7P2M\nQ4TN9A\nB83VHC\nZ6WD5R\n');
   const job = (name, opts, also) => runJob(name, { ...opts, runsDir, run: pretendRun(0, also), notify: () => {}, log: () => {} });
   await job('Prices', { goal: 'Find {{product}} on shop.example and read its price', each: products, fill: ['price', 'in stock'], readOnly: true, every: '6h' });
   await job('Prices', { again: true });
@@ -249,7 +251,7 @@ async function main() {
     token: process.env.DEMO_TOKEN || 'demo',
     page,
     notify: (title, text) => console.error(`(a notification would say: ${title}: ${text})`),
-    choose: async () => path.join(DIR, 'products.csv'),
+    choose: async (prompt, several) => [path.join(DIR, several ? 'codes.txt' : 'products.csv')],
     reveal: (target, select) => console.error(`(the Finder would ${select ? 'show the file' : 'open'} ${target})`),
     viewPage: async ({ port }) => ({ address: `http://192.168.1.23:${port}/?k=3f9a1c2e5b7d4a6f8091a2b3c4d5e6f708192a3b`, close: async () => {} }),
     models: async (url, init) => {

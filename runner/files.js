@@ -127,6 +127,7 @@ function endsMidLine(file) {
 // the few words of it that go into the log. `onWrite(name, lines, replaced)`
 // hears of every file written, with its line count afterwards.
 function fileTools(dir, onWrite) {
+  const { misfit } = require('./table');   // (here, because that writes tables with replaceFile)
   const log = path.join(dir, LOG_NAME);
   const locate = (name) => {
     if (typeof name !== 'string' || !name || safeName(name, '') !== name) {
@@ -149,6 +150,12 @@ function fileTools(dir, onWrite) {
     }
     return value;
   };
+  // A row whose columns nobody can tell apart later is refused while the model still has it
+  // at hand. `under` is the first line it goes under, when that is in the file already.
+  const mustAddUp = (name, body, under = '') => {
+    const wrong = /\.csv$/i.test(name) && misfit(`${under}${body}`);
+    if (wrong) throw new Error(`nothing was written: ${wrong}\nPut quotes around every value that has a comma in it, such as "Oslo, Norway", and send it again`);
+  };
   // Versions a rewrite replaced, kept in .versions/ in the folder (not listed
   // among the files), so no write_file can lose work: NAME.1, NAME.2, …
   const versions = path.join(dir, '.versions');
@@ -163,7 +170,7 @@ function fileTools(dir, onWrite) {
   return {
     write_file({ name, text: body }) {
       const file = locate(name);
-      text(body);
+      mustAddUp(name, text(body));
       // Replacing a file keeps what it held, and says how much changes.
       const had = fs.existsSync(file) ? lineCount(fs.readFileSync(file, 'utf8')) : null;
       const kept = had !== null ? keepVersion(name, file) : null;
@@ -176,6 +183,8 @@ function fileTools(dir, onWrite) {
     append_file({ name, text: body }) {
       const file = locate(name);
       const added = text(body).endsWith('\n') ? body : `${body}\n`;
+      const [first] = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split(/[\r\n]/) : [];
+      mustAddUp(name, added, first && `${first}\n`);
       // What is added starts on a line of its own: a file left in the middle of
       // a line (a header written without a line break after it) is given the
       // break first, so a first row is never joined to the header.

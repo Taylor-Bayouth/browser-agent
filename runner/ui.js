@@ -28,6 +28,7 @@ const runner = require('./index');
 const { filesIn, isJob, replaceFile, unusedPath } = require('./files');
 const { DEFAULTS: ROW_LIMITS, openTable, rowNumbers, runDue, runJob, tally } = require('./job');
 const { createListing, isTable } = require('./listing');
+const { readList, withList, writeTable } = require('./table');
 const { toEvent } = require('./log');
 const { OPTIONS, KEPT, STAYS, USUAL, FORM, forRun, formOf } = require('./options');
 const { qrCode } = require('./qr');
@@ -64,14 +65,16 @@ function chromeTint() {
   } catch { return null; /* a settings file with a mistake in it: the run says so when it starts */ }
 }
 
-// The Mac's own window to choose a file, since a browser does not tell a page where a
-// file is. Resolves to its path, or to null when nothing was chosen.
-const CHOOSE = ['tell current application to activate', 'POSIX path of (choose file with prompt "Choose a table" of type {"csv", "tsv", "txt"})'];
-const chooseFile = () => new Promise((resolve, reject) => {
-  execFile('/usr/bin/osascript', CHOOSE.flatMap(line => ['-e', line]), (err, said) => {
-    if (!err) resolve(said.trim());
-    else if (err.message.includes('-128')) resolve(null);   // Cancel
-    else reject(new Error('the window to choose a file did not open: type where the file is instead'));
+// The Mac's own window to choose a file, or `several`, since a browser does not tell a
+// page where a file is. Resolves to their paths: none when nothing was chosen.
+const chooseFiles = (prompt, several) => new Promise((resolve, reject) => {
+  const window = `choose file with prompt "${prompt}" of type {"csv", "tsv", "txt"}`;
+  const script = ['tell current application to activate', ...(several
+    ? [`set chosen to ${window} with multiple selections allowed`, 'set said to ""', 'repeat with f in chosen', 'set said to said & (POSIX path of f) & linefeed', 'end repeat', 'return said']
+    : [`POSIX path of (${window})`])];
+  execFile('/usr/bin/osascript', script.flatMap(line => ['-e', line]), (err, said) => {
+    if (!err || err.message.includes('-128')) resolve(err ? [] : said.split('\n').filter(Boolean));   // -128 is Cancel
+    else reject(new Error('the window to choose a file did not open'));
   });
 });
 
@@ -110,8 +113,8 @@ function serveViewPage({ port, watch, stop }) {
 //              (default: jobs.json in the working folder)
 //   preset     options the page starts from this time, over the ones it kept (the
 //              command's flags)
-//   choose     lets the person choose a file, and gives its path (default: the Mac's
-//              own window for that)
+//   choose     (prompt, several) lets the person choose a file, or several, and gives
+//              their paths (default: the Mac's own window for that)
 //   reveal     shows a folder to the person, or with `select` a file in its
 //              folder (default: in the Finder)
 //   viewPage   serves the page for watching from a phone (default: ./view.js)
@@ -128,7 +131,7 @@ function createStartServer({
   prefsFile = path.join(os.homedir(), '.browser-agent', 'page.json'),
   jobsFile = path.resolve('jobs.json'),
   preset: given = {},
-  choose = chooseFile,
+  choose = chooseFiles,
   reveal = (target, select = false) => execFile('open', select ? ['-R', target] : [target]),
   viewPage = serveViewPage,
   notify,
@@ -369,7 +372,7 @@ function createStartServer({
   const routes = {
     'GET /state': (body, url) => {
       const from = Math.max(0, Number(url.searchParams.get('from')) || 0);
-      const { jobs, runs } = listing.list();
+      const { jobs, runs, tables } = listing.list();
       return {
         id: state.id, running: state.running, stopping: state.stopping, question: state.question, result: state.result,
         goal: state.goal, options: state.options, folder: state.folder, finishLine: state.finishLine,
@@ -385,7 +388,7 @@ function createStartServer({
         settings: shownSettings(env),
         where: { folder: process.cwd(), runsDir, envFile, home: os.homedir(), tint, example: EXAMPLE },
         view: shownView(), viewError,
-        jobs: jobs.map(job => ({ ...job, next: clocks.get(job.name)?.last.next ?? null })), runs,
+        jobs: jobs.map(job => ({ ...job, next: clocks.get(job.name)?.last.next ?? null })), runs, tables,
       };
     },
     'POST /run': async (body) => await start(body) || {},
@@ -431,12 +434,27 @@ function createStartServer({
       reveal(file, true);
       return {};
     },
-    // What a table that is named in the form has, for the goal to be written with.
+    // What a table that is named in the form has, for the goal to be written with, and in
+    // how many rows a column is empty.
     'GET /table': (body, url) => {
       const { columns, rows } = openTable(url.searchParams.get('each'), runsDir);
-      return { columns, rows: rows.length };
+      const empty = columns.map(column => [column, rows.filter(row => !row.values[column]?.trim()).length]);
+      return { columns, rows: rows.length, empty: Object.fromEntries(empty.filter(([, n]) => n)) };
     },
-    'POST /choose': async () => ({ file: await choose() }),
+    'POST /choose': async () => ({ file: (await choose('Choose a table'))[0] ?? null }),
+    // The same table with a column from a list that the person chooses: a line of its own for
+    // each row. It is a new file in the runs folder, and theirs stays as it is.
+    'POST /table/column': async ({ each }) => {
+      const table = openTable(each, runsDir);
+      const files = await choose('Choose the list. Each row gets a line of its own from it. (Hold Command to choose several files.)', true);
+      if (!files.length) return {};
+      const { name, ...more } = withList({ ...table, rows: table.rows.filter(row => row.ready) }, readList(files));
+      const file = unusedPath(path.join(runsDir, `${path.basename(table.each, path.extname(table.file))}, with ${name.replace(/[/:]/g, '-')}`), '.csv');
+      fs.mkdirSync(runsDir, { recursive: true });
+      writeTable(file, more);
+      const given = more.rows.map(row => row.values[name]);
+      return { each: path.basename(file), column: name, first: given[0], without: given.filter(line => !line).length };
+    },
     'GET /earlier': (body, url) => listing.earlier(url.searchParams.get('name')),
     // What the model of the run on the page was given: the goal, the opening message, the standing instructions.
     'GET /prompt': () => ({ id: state.id, prompt: state.prompt }),

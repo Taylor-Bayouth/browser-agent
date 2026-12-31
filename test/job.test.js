@@ -12,7 +12,7 @@ const { spawnSync } = require('child_process');
 const { run } = require('../runner');
 const { runJob, watchJob, readJob, tally, rowRanges, rowNumbers } = require('../runner/job');
 const { createListing } = require('../runner/listing');
-const { readTable, tableText } = require('../runner/table');
+const { readTable, tableText, readList, withList } = require('../runner/table');
 const { test, finished, tmp, siteBrowser, call, done, startPage } = require('./stand-ins');
 
 // A model that answers each row's run with the tool calls `reply(texts, n)`
@@ -63,6 +63,42 @@ async function pageWith(complete) {
       ['', /t\.csv is empty/], ['a,b\n1,2,3\n', /line 2 has 3 values, and the first line names 2/], ['a,b\n1,"2\n', /line 2 has a quote that is not closed/],
       ['a,,b\n1,2,3\n', /column 2 has no name/], ['a,A\n', /two columns named A/], [Buffer.from([0x61, 0x0a, 0xe9]), /not UTF-8/], ['PK\u0003\u0004', /a spreadsheet, not a CSV/],
     ]) assert.throws(() => read(text), why);
+  });
+
+  await test('text with commas and no quotes is put together again when the line comes out right then, and else it is refused', () => {
+    const file = path.join(tmp(), 'Contacts.csv');
+    const read = (text) => { fs.writeFileSync(file, text); return readTable(file).rows.map(({ values }) => Object.values(values)); };
+    assert.deepStrictEqual(read('name,why,mail\nAda,puzzles, iOS, and more,ada@b.test\nBob,"quoted, already",bob@b.test\nCy, plain,cy@b.test\n'),
+      [['Ada', 'puzzles, iOS, and more', 'ada@b.test'], ['Bob', 'quoted, already', 'bob@b.test'], ['Cy', 'plain', 'cy@b.test']]);
+    assert.deepStrictEqual(read('name, why, mail\nAda, "puzzles, iOS" , ada@b.test\n'), [['Ada', 'puzzles, iOS', 'ada@b.test']], 'spaces after every comma are no part of the text');
+    for (const [text, why] of [
+      ['a,b,c\nx,y,z,w\n', 'nothing says which belong together'], ['a, b, c\nx,y, z,w\n', 'where the first line has spaces after its commas too, that says nothing'],
+      ['a,b,c\nx, y, z, w\n', 'too few are left'], ['a,b,c\nw,x, y,z,1\n', 'too many are left'],
+    ]) assert.throws(() => read(text), /line 2 has \d values, and the first line names 3 \(a, b, c\)\. A value with "," in it needs quotes around it/, why);
+    assert.throws(() => read('name,why,mail\nAda,puzzles,iOS,ada@b.test\nBob,x,bob@b.test\n\nCy,$5,https://c.test,,cy@b.test\n'),
+      ({ message }) => message.endsWith('Line 2 is: text, text, text, e-mail address. That goes for 2 of 3 lines'), 'it says what the line looks like, and none of what is in it');
+  });
+
+  await test('each row gets a line of its own from a list, and nobody gets two', () => {
+    const dir = tmp();
+    const put = (name, text) => { const file = path.join(dir, name); fs.writeFileSync(file, text); return file; };
+    const bare = put('ios-codes_2026-12.txt', 'ABCDEFGHJKLM\r\nA1B2C3D4E5F6\r\n\r\nA1B2C3D4E5F6\r\nG7H8J9K1L2M3\r\n');
+    const codes = ['ABCDEFGHJKLM', 'A1B2C3D4E5F6', 'G7H8J9K1L2M3'];
+    // The ways such lists come: bare, under a heading, in a table, in several files; and links, or texts.
+    for (const [files, name, lines] of [
+      [[bare], 'ios-codes', codes],
+      [[put('play.csv', 'Promotion code\nQWERTY\nA1B2C3\nD4E5F6\n')], 'Promotion code', ['QWERTY', 'A1B2C3', 'D4E5F6']],
+      [[put('keys.csv', 'game,key,state\nTern,K-1,free\nTern,K-2,free\n')], 'key', ['K-1', 'K-2']],
+      [[bare, put('more.txt', 'Z9Z9Z9Z9Z9Z9')], 'ios-codes', [...codes, 'Z9Z9Z9Z9Z9Z9']],
+      [[put('links.txt', 'link\nhttps://a.test/x\nhttps://a.test/y')], 'link', ['https://a.test/x', 'https://a.test/y']],
+      [[put('2026.txt', 'red, and blue\ngreen\nor, so, on')], 'line', ['red, and blue', 'green', 'or, so, on']],
+    ]) assert.deepStrictEqual(readList(files), { name, lines });
+    assert.throws(() => readList([put('empty.txt', '\n\n')]), /there is nothing in empty\.txt/);
+
+    const people = [[2, 'Ada', 'ada@b.test'], [3, 'Ada L.', 'ADA@b.test'], [5, 'Bob', 'bob@b.test'], [6, 'Cy', 'cy@b.test']];
+    const { columns, rows } = withList({ columns: ['name', 'mail'], separator: ',', rows: people.map(([n, name, mail]) => ({ n, values: { name, mail } })) }, { name: 'Mail', lines: ['x1', 'x2'] });
+    assert.deepStrictEqual([columns, rows.map(({ n, values }) => [n, values.name, values['Mail 2']])],
+      [['name', 'mail', 'Mail 2'], [[2, 'Ada', 'x1'], [3, 'Ada L.', ''], [5, 'Bob', 'x2'], [6, 'Cy', '']]], 'the same address is the same person, and a list may run out');
   });
 
   await test('what is written to a table is read back the same, and a spreadsheet runs none of it as a formula', () => {
@@ -464,7 +500,7 @@ async function pageWith(complete) {
   await test('the runs folder is listed by its files alone: how each job stands, and how each run ended', async () => {
     const { table, runsDir, go } = place('product\nKettle\nMug\n');
     const { list, earlier } = createListing(runsDir);
-    assert.deepStrictEqual(list(), { jobs: [], runs: [] }, 'there is no such folder yet');
+    assert.deepStrictEqual(list(), { jobs: [], runs: [], tables: [] }, 'there is no such folder yet');
 
     // A card follows what it was read from, which for a job on another's rows is that one's table too.
     let price = 20;
@@ -647,7 +683,7 @@ async function pageWith(complete) {
       assert.match((await api('POST', '/run', { goal: 'Find it', each: 'nowhere.csv' })).body.error, /there is no table and no job named nowhere\.csv/);
       assert.match((await api('POST', '/run', { goal: 'Find it', every: 'daily' })).body.error, /--every must be a time such as 30m/);
       assert.deepStrictEqual([(await state()).id, fs.existsSync(page.runsDir) && fs.readdirSync(page.runsDir)], [0, []], 'and nothing is left of it');
-      assert.deepStrictEqual((await api('GET', `/table?each=${encodeURIComponent(table)}`)).body, { columns: ['product', 'url'], rows: 2 });
+      assert.deepStrictEqual((await api('GET', `/table?each=${encodeURIComponent(table)}`)).body, { columns: ['product', 'url'], rows: 2, empty: {} });
       assert.match((await api('GET', '/table?each=nowhere.csv')).body.error, /there is no table/);
 
       const form = { goal: 'Find {{product}} and its price', each: table, fill: 'price', readOnly: true, signedIn: true, images: false };
@@ -726,7 +762,7 @@ async function pageWith(complete) {
     // Each row begins on a page that says nothing.
     const browser = siteBrowser(says.flatMap(words => [{ shows: '' }, { shows: `[@t1] "${words}"` }]));
     const { complete, seen } = model(() => [call('navigate', { memo: 'm', url: '/' }), click(), call('done', { success: true, summary: 'set', changed: true, proof: says[seen.length - 1] })]);
-    const chosen = [table, null];
+    const chosen = [[table], []];
     const page = await startPage({ run: (goal, opts) => run(goal, { ...opts, complete, browser }), choose: async () => chosen.shift() });
     const { api, state } = page;
     try {
@@ -739,6 +775,28 @@ async function pageWith(complete) {
       const { some, ...most } = job.proof;
       assert.deepStrictEqual([most, some.map(({ label, proof }) => [label, proof])], [{ words: 'Saved', rows: 2, others: 1 }, [['row 4 (Cy)', 'Saved as a draft']]]);
       assert.strictEqual((await api('GET', `/earlier?name=${encodeURIComponent(some[0].folder)}`)).body.proof, 'Saved as a draft', 'its run can be looked at');
+    } finally { page.close(); }
+  });
+
+  await test('on the start page a table gets a column from a list, as a table of its own', async () => {
+    const { root, table } = place('name,why\nAda,maps\nBob,\nCy,trains\n');
+    const list = path.join(root, 'codes/12.txt');
+    fs.mkdirSync(path.dirname(list));
+    fs.writeFileSync(list, 'Code: one each\nK-1\nK-2\n');
+    const chosen = [[], [list]];
+    const asked = [];
+    const page = await startPage({ choose: async (prompt, several) => { asked.push(several); return chosen.shift(); } });
+    const { api, state } = page;
+    const add = async (each) => (await api('POST', '/table/column', { each })).body;
+    try {
+      assert.match((await add('nowhere.csv')).error, /there is no table/, 'before anything is asked');
+      assert.deepStrictEqual([await add(table), asked], [{}, [true]], 'nothing was chosen');
+      const added = await add(table);
+      assert.deepStrictEqual(added, { each: 'list, with Code- one each.csv', column: 'Code: one each', first: 'K-1', without: 1 });
+      assert.deepStrictEqual((await state()).tables, [added.each]);
+      assert.deepStrictEqual((await api('GET', `/table?each=${encodeURIComponent(added.each)}`)).body, { columns: ['name', 'why', 'Code: one each'], rows: 3, empty: { why: 1, 'Code: one each': 1 } });
+      assert.strictEqual(fs.readFileSync(path.join(page.runsDir, added.each), 'utf8'), 'name,why,Code: one each\nAda,maps,K-1\nBob,,K-2\nCy,trains,\n');
+      assert.strictEqual(fs.readFileSync(table, 'utf8'), 'name,why\nAda,maps\nBob,\nCy,trains\n', 'the table itself is as it was');
     } finally { page.close(); }
   });
 

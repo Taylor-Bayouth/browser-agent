@@ -166,6 +166,7 @@
   .say { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 0 22px 10px; color: var(--ink-2); font-size: 14px; }
   .say .example { padding: 3px 11px; font: 500 12.5px/1.6 var(--mono); }
   .say .example.new { border-style: dashed; font-family: var(--sans); }
+  .say .example small { color: var(--warn); font-size: 11.5px; }
   .say .input { width: auto; max-width: 100%; height: 30px; padding: 0 10px; border-radius: 8px; }
   .c-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 14px 14px; }
   /* What can be added to a goal: a table, a clock. */
@@ -1209,8 +1210,10 @@
     const fills = Boolean(f.fill || adding);
     redraw($('columns'), [table, fills, f.every && !onlyNew], () => !table.each ? [] : table.error ? [h('span', { class: 'err', text: sentence(table.error) })] : table.columns && [
       `${count(table.rows, 'row')}, with`,
-      table.columns.map(column => h('button', { type: 'button', class: 'example', text: column, title: `Put the row's ${column} in the goal`, onclick: () => putColumn(column) })),
+      table.columns.map(column => h('button', { type: 'button', class: 'example', title: `Put the row's ${column} in the goal. A row without one is skipped.`, onclick: () => putColumn(column) },
+        column, table.empty[column] && h('small', { text: ` ${table.empty[column].toLocaleString('en-US')} empty` }))),
       !fills && (!f.every || onlyNew) && h('button', { type: 'button', class: 'example new', onclick: () => { adding = true; drawForm(); $('fill').focus(); } }, '+ a column to fill in'),
+      h('button', { type: 'button', class: 'example new', title: 'Each row gets a line of its own from it, such as a promo code', onclick: columnFromFile }, '+ a column from a file'),
     ]);
     $('columns').hidden = !f.each;
     $('writes').hidden = !f.every && !fills;
@@ -1250,6 +1253,14 @@
     if (each) try { Object.assign(looked, await call('GET', `/table?each=${encodeURIComponent(each)}`)); } catch (err) { looked.error = err.message; }
     if (table === looked) drawForm();
   }
+  async function columnFromFile() {
+    try {
+      const { each, column, first, without } = await call('POST', '/table/column', { each: form.each.value });
+      if (!each) return;
+      choose('each', each);
+      toast(`Each row has its own ${quoted(column)} now. The first is ${quoted(first)}.${without ? ` ${count(without, 'row')} got none: the list ran out, or the same person is there twice.` : ''}`);
+    } catch (err) { complain(err.message); }
+  }
   // (It may have been changed in another program meanwhile.)
   window.addEventListener('focus', () => { if (table.each) lookAtTable(table.each); });
   function putColumn(column) {
@@ -1261,6 +1272,7 @@
   }
   $('table').addEventListener('click', () => {
     const saved = [
+      ...S.tables.map(file => ({ each: file, hint: 'With a column that was added here' })),
       ...S.jobs.flatMap(job => (job.tables || []).filter(file => job.form.each || file !== 'table.csv').map(file => ({ each: `${job.name}/${file}`, hint: file === 'table.csv' ? 'The table of that job' : `What the job ${job.name} found changed` }))),
       ...S.runs.flatMap(run => (run.tables || []).map(file => ({ each: `${run.name}/${file}`, hint: `Saved by ${quoted(short(run.goal || run.name, 44))}` }))).slice(0, 4),
     ];
