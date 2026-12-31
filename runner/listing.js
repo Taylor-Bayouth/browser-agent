@@ -14,6 +14,7 @@ const { JOB_FILE, LOG_NAME, filesIn, isJob, partOf } = require('./files');
 const { openTable, readJob, rowRanges, tally } = require('./job');
 const { readRun } = require('./log');
 const { KEPT, formOf } = require('./options');
+const { whoseIs } = require('./table');
 const { squash } = require('./words');
 const { safeName } = require('../lib/output');
 
@@ -59,7 +60,8 @@ function createListing(runsDir) {
 
   // A job as the page of its table shows it: how it stands, what waits for a person, what has
   // changed, and (form) what to fill in to change it. One that is through does not need the table
-  // it came from any more: `gone` says that it cannot be run again.
+  // it came from any more: `gone` says that it cannot be run again, since that one is gone, or not what
+  // it was. Of one that cannot go on, `left` says how many rows are.
   function jobEntry(name) {
     const dir = path.join(runsDir, name);
     const own = [path.join(dir, JOB_FILE), path.join(dir, 'rows.jsonl')];
@@ -67,8 +69,9 @@ function createListing(runsDir) {
       const job = readJob(dir);
       const { settings, rows, proof, due, changes, others, moved } = job;
       const { each = '' } = settings;
-      const went = each && !statOf(each) ? wentIn(dir) : [];
-      const gone = !settings.every && went.length > 0 && went.every(({ status }) => ['done', 'skipped'].includes(status));
+      const went = each && job.error && !others ? wentIn(dir) : [];
+      const left = went.filter(({ status }) => !['done', 'skipped'].includes(status)).length;
+      const gone = !settings.every && went.length > 0 && !left;
       const error = gone ? null : job.error;
       const inside = path.relative(runsDir, each);
       const numbers = (which) => rows.filter(which).map(({ row }) => row);
@@ -80,7 +83,7 @@ function createListing(runsDir) {
       return {
         files: [...own, dir, ...(each ? [isJob(each) ? path.join(each, 'table.csv') : each] : [])],
         entry: {
-          name, goal: settings.goal || '', error, others, moved, gone, due, stands: went.length ? tally({ settings, rows: went }) : error ? '' : tally(job),
+          name, goal: settings.goal || '', error, others, moved, gone, due, left, stands: went.length ? tally({ settings, rows: went }) : error ? '' : tally(job),
           // The rows that have had a run, whether any was done, the first of them, and those that were done
           // with the goal, or with texts, that have changed since. Unless one of them sent or changed
           // something, they can all be done again.
@@ -188,8 +191,10 @@ function createListing(runsDir) {
     try {
       const { columns, rows, news, mended } = openTable(file, runsDir);
       const { column } = noted().files[id] || {};
+      const met = new Set();
+      const again = rows.filter(({ values }) => met.size === met.add(whoseIs(values, columns)).size).map(({ n }) => n);   // somebody who was there
       return {
-        columns, mended, empty: columns.map(column => rows.filter(({ values }) => !values[column].trim()).length), count: rows.length,
+        columns, mended, again, empty: columns.map(column => rows.filter(({ values }) => !values[column].trim()).length), count: rows.length,
         added: columns.filter(name => (column ? name === column : news.some(text => squash(text) === squash(name)))),
         rows: rows.filter(({ n }, i) => i < most || also.includes(n)).map(({ n, values, went }) => ({ n, cells: columns.map(column => cell(values[column])), ...(went && { went }) })),
       };

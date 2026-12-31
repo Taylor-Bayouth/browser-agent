@@ -291,7 +291,7 @@ function createStartServer({
       const { dir, settings, rows, ran, ended, cost } = last;
       if (last.next) clocks.set(name, { options, last });
       else if (!ONCE.some(option => option in options)) clocks.delete(name);
-      if (!latest) return { idle: [ended, ...said, `Nothing is due now: ${tally(last)}`].filter(Boolean).join('\n') };
+      if (!latest) return { idle: [ended, ...said, `Nothing is due now: ${tally(last)}`].filter(Boolean).join('\n'), id: `${name}/table.csv` };
       // Without a table it was one run, which is shown as any other.
       const now = rows.filter(({ row }) => ran.includes(row));
       const done = now.filter(({ status }) => status === 'done').length;
@@ -347,7 +347,7 @@ function createStartServer({
     const there = new Set(now.map(([, line]) => line));
     // (A list of codes that lies among the files has nobody beside them.)
     if (noted.some(([, line]) => !there.has(line))) {
-      for (const { id, job, columns = [] } of listing.list().files) for (const [who, line] of inTable(id, columns)) if (job || /^[^"[]*@/.test(who)) there.add(line);
+      for (const { id, job, columns = [] } of listing.list().files) for (const [who, line] of inTable(id, columns)) if (job || /^[^"[]*@/.test(who) || noted.some(pair => pair[0] === who && pair[1] === line)) there.add(line);
     }
     const isLost = ([, line]) => !unsure && !there.has(line);
     return { given: [...noted.filter(pair => !anew || !isLost(pair)), ...now], lost: new Set(noted.filter(isLost).map(([, line]) => line)).size };

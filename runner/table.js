@@ -83,8 +83,10 @@ function shapeOf([first, ...others], separator) {
   const width = first.cells.length;
   const whole = others.filter(({ cells }) => cells.length <= width).map(({ cells }) => cells);
   const sideBySide = (cells) => cells.some((cell, c) => /^\D?\d{1,3}$/.test(cells[c - 1]) && /^\d{3}(?!\d)/.test(cell));
+  // (One or two whole lines among a hundred do not say how the numbers of the others were written, or that a column has none.)
+  const few = whole.length * 10 < others.length;
   return {
-    width, separator, tidy: !first.loose.includes(true), numbers: separator === ',' && !whole.some(sideBySide),
+    width, separator, few, tidy: !first.loose.includes(true), numbers: separator === ',' && whole.filter(sideBySide).length * 50 <= others.length,
     kinds: whole.length < others.length ? first.cells.map((_, c) => new Set(whole.map(cells => cells[c]).filter(Boolean).map(kindOf))) : [],
   };
 }
@@ -94,14 +96,14 @@ function shapeOf([first, ...others], separator) {
 // value is empty.) No address, link or number comes to stand in a column that has something else
 // in the whole records, where another has some. (But for 12,500: a record with that was not whole.)
 const isOneNumber = (a, b) => /(?<!\d{4}-\d\d)(?:^|[\s$€£~(+>–-])\d{1,3}$/.test(a) && /^\d{3}(?!\d)/.test(b);
-function valuesOf({ cells, loose }, { width, separator, tidy, numbers, kinds }) {
+function valuesOf({ cells, loose }, { width, separator, few, tidy, numbers, kinds }) {
   if (cells.length <= width) return cells;
   const goesOn = (i) => (loose[i] ? tidy : numbers && isOneNumber(cells[i - 1], cells[i]));
   const values = [];
   for (const [i, cell] of cells.entries()) values.push(i && goesOn(i) ? `${values.pop()}${separator}${loose[i] ? ' ' : ''}${cell}` : cell);
   const astray = (value, c) => {
     const kind = kindOf(value);
-    return (kind === 'number' ? kinds[c].size > 0 && !/\d,\d{3}/.test(value) : /address|link/.test(kind)) && !kinds[c].has(kind) && kinds.some(has => has.has(kind));
+    return (kind === 'number' ? !few && kinds[c].size > 0 && !/\d,\d{3}/.test(value) : /address|link/.test(kind)) && !kinds[c].has(kind) && kinds.some(has => has.has(kind));
   };
   return values.length === width && !values.some(astray) ? values : null;
 }
@@ -140,7 +142,7 @@ function readTable(file, { leaveOut = false } = {}) {
   const mended = [];
   const wrong = [];
   for (const [i, record] of all.entries()) {
-    if (!i || isEmpty(record.cells)) continue;
+    if (!i || isEmpty(record.cells) || record.text === all[0].text) continue;   // (who writes a table in parts may write its first line again)
     const cells = valuesOf(record, shape);
     if (!cells) { wrong.push({ line: i + 1, ...record }); continue; }
     if (cells !== record.cells) mended.push(i + 1);
@@ -204,11 +206,16 @@ function listIn(text) {
   const isOver = ([first, ...others]) => {
     const alone = (sign) => sign.test(first[own]) && !others.some(cells => sign.test(cells[own]));
     const most = (sign) => others.filter(cells => sign.test(cells[own])).length * 2 > others.length;
-    return (others.length > 1 && alone(/[a-z]/) && most(/[A-Z\d]/))
+    return (others.length > 1 && (alone(/[a-z]/) || alone(/\s/)) && most(/[A-Z\d]/))
       || (most(number) && (alone(/\s/) || (!number.test(first.join()) && (first.length > 1 || !others.some(cells => cells[own].length === first[own].length)))));
   };
   let heading = '';
   while (isOver(rows)) heading = rows.shift()[own];
+  // One further down, over a second batch, is no code either, and nor is a total under them: it has a small letter
+  // or a space in it, as hardly any other line has.
+  const share = (sign) => rows.filter(cells => sign.test(cells[own])).length / rows.length;
+  const odd = share(number) > 0.5 ? [/\s/, /[a-z]/].filter(sign => share(sign) < 0.1) : [];
+  rows = rows.filter(cells => !odd.some(sign => sign.test(cells[own])));
   return { heading, lines: rows.map(cells => cells[own]).filter(Boolean) };
 }
 
@@ -231,7 +238,8 @@ function readList(texts) {
 function whoseIs(values, columns) {
   const texts = columns.map(column => values[column]);
   const mail = texts.find(text => kindOf(text) === 'e-mail address')?.toLowerCase();
-  const [names] = columns.filter(column => /name/i.test(column)).sort((a, b) => a.length - b.length);   // ("Name" before "Outlet name")
+  // ("Name" before "Outlet name". Where no column is called that, the first text of the row will do: "Contact", "Reviewer".)
+  const [names = columns.find(column => kindOf(values[column]) === 'text')] = columns.filter(column => /name/i.test(column)).sort((a, b) => a.length - b.length);
   return mail ? `${squash(values[names]).split(' ')[0]} ${mail}`.trim() : JSON.stringify(texts);
 }
 // Who has which of these lines (a Set) already, in a table that was given a column of them.
@@ -304,4 +312,4 @@ function writeTable(file, { columns, separator, rows }, mode) {
   replaceFile(file, tableText(columns, Array.from(lines, values => values || {}), separator), mode);
 }
 
-module.exports = { readTable, tableText, writeTable, misfit, columnName, readList, linesIn, withList, rowRanges, rowNumbers };
+module.exports = { readTable, tableText, writeTable, misfit, columnName, readList, linesIn, whoseIs, withList, rowRanges, rowNumbers };

@@ -278,11 +278,11 @@ show what comes of it:
   how many rows or lines each has, when it was last updated, and where it came from.
   Click one to look inside. On the page of a table you say what is to be done with every
   row, or give each row a line of its own from a list. What comes of it is a new table,
-  named by what was added (`Products with price and text`), and the one it was made from
-  stays as it is. While rows are left it says how many are done, what has changed, when
+  named by what was added (`Products with price and text`) or by the goal, and the one it was
+  made from stays as it is. While rows are left it says how many are done, what has changed, when
   it looks again, and which rows need you, each with what its run did and two buttons:
-  it was done, or run it again. A table with lines that do not add up says which, and
-  makes one of the others. A CSV file that you drop on the page is copied to your files.
+  it was done, or run it again. A table with lines that do not add up says which. It makes one of
+  the others, or has the model write all of it again. A CSV file that you drop on the first page is copied to your files.
   To be rid of a file, show it in the Finder and throw it away: a finished table does
   not need the one it was made from.
 - **Earlier runs** are one line at the end, to open: how each ended, with its
@@ -354,7 +354,8 @@ by name and e-mail address, gets one. (Without an address, a row is known by all
 texts.) That holds from one table to the next: use the list again, and who has a code
 keeps it, and the others get those that are left, also when the first table was renamed
 or thrown away since. Rows that are left without are skipped when the goal names that
-column. When you have more codes, add them to the same table: it can go on with those rows.
+column. When you have more codes, add them to the table that has the first ones, and press
+**Go on with …** on the new one.
 
 A job is a folder in the runs folder. `table.csv` in it is your table with what
 the runs filled in and, for each row, how it stands, a summary and the folder of
@@ -367,8 +368,8 @@ for a text that the job before has written anew: what was sent is not sent again
 other rules follow from one, that nothing is done twice:
 
 - **A row goes by its number**, so put new ones at the end. If rows were moved, the job
-  goes no further until they are back. If you put a text right in a row that was sent or
-  changed something, say what is to become of it: `--done 14` leaves it as done, and
+  goes no further until they are back. If you put a text right in a row that was done, say
+  what is to become of it: `--done 14` leaves it as done, and
   `--retry 14` runs it again as it is now. The start page has a button for each.
 - **A row that began to change something and did not end well is not tried
   again**, also when the program was cut off in the middle. It says `check`.

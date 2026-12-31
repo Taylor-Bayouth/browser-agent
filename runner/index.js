@@ -476,8 +476,9 @@ async function run(goal, opts = {}) {
       if (met && asked) {
         success = await waitFor(asked);
         proof = success ? asked : '';
-      } else if (met && acted && !opts.readOnly && (args.changed ?? Boolean(args.proof))) {
-        // (A click on the way to what it looked up changes nothing that has to be shown.)
+      } else if (met && acted && !opts.readOnly && args.changed !== false) {
+        // (A click on the way to what it looked up changes nothing that has to be shown. A model that
+        // does not say which it was may have sent something.)
         // Words that did not come up can be put right once. A page that shows nothing
         // is no reason to go on: the person is told so.
         const words = quoted(args.proof);

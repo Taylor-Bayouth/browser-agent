@@ -354,7 +354,8 @@ async function pageWith(complete) {
     const writing = { each: table, goal: 'Write to {{name}}', fill: ['text'], complete: writer.complete };
     await go('texts', writing);
     fs.writeFileSync(table, 'id,name\n1,Ada\n2,Rob\n3,Cy\n');
-    assert.deepStrictEqual([(await go('texts', writing)).ran, writer.seen.length], [[3], 4]);
+    await assert.rejects(go('texts', writing), /row 3 is not what it was.*Leave it as done, or run it again as it is now/, 'what was written may have been read and found good');
+    assert.deepStrictEqual([(await go('texts', { ...writing, retry: [3] })).ran, writer.seen.length], [[3], 4]);
     fs.writeFileSync(table, 'id,name\n0,Zoe\n1,Ada\n2,Rob\n3,Cy\n');
     await assert.rejects(go('texts', writing), /they have moved: put them back as they were, and add new ones at the end/);
     assert.match(read('texts'), /\n1,Ada,for Ada,done,/);
@@ -366,7 +367,7 @@ async function pageWith(complete) {
     const reading = { each: table, goal: 'Find the age of {{name}}', fill: ['age'], readOnly: true, complete: reader.complete };
     await go('ages', reading);
     fs.writeFileSync(table, 'id,name\n1,Eve\n2,Rob\n');
-    await go('ages', reading);
+    await go('ages', { ...reading, retry: [2] });
     assert.deepStrictEqual(reader.seen.map(t => t.name), ['Ada', 'Rob', 'Eve']);
   });
 
@@ -740,7 +741,7 @@ async function pageWith(complete) {
 
     // What is in one: its rows by the numbers a spreadsheet shows, and of a job's how each went and what it wrote.
     const [stagg, bonavita] = [{ n: 2, cells: ['Stagg', 'a.test'] }, { n: 4, cells: ['Bonavita', 'b.test'] }];
-    assert.deepStrictEqual(inside('Find kettles/kettles.csv'), { columns: ['name', 'shop'], mended: [], empty: [0, 0], count: 2, added: [], rows: [stagg, bonavita] });
+    assert.deepStrictEqual(inside('Find kettles/kettles.csv'), { columns: ['name', 'shop'], mended: [], again: [], empty: [0, 0], count: 2, added: [], rows: [stagg, bonavita] });
     assert.deepStrictEqual([inside('Find kettles/kettles.csv', 1).rows, inside('Find kettles/kettles.csv', 1, [4]).rows], [[stagg], [stagg, bonavita]], 'the first of them, and those that were asked for');
     const { columns, added, rows: [first, second] } = inside('prices/table.csv');
     assert.deepStrictEqual([columns, added, first.cells, first.went.status, second.went.status], [['product', 'why', 'price'], ['price'], ['Kettle', 'tea, mostly', '$20'], 'done', '']);
@@ -939,7 +940,7 @@ async function pageWith(complete) {
       assert.deepStrictEqual(job.form, { model: '', maxTurns: '', minutes: '', proof: '', every: '', ...chosen }, 'what to fill in to change it');
 
       // It is there to go on with, by its name alone. There is nothing left to do: the page stays as it is.
-      assert.deepStrictEqual((await api('POST', '/run', { folder: job.name })).body, { idle: 'Nothing is due now: 2 done' });
+      assert.deepStrictEqual((await api('POST', '/run', { folder: job.name })).body, { idle: 'Nothing is due now: 2 done', id: `${job.name}/table.csv` });
       assert.deepStrictEqual((({ id, result }) => ({ id, result }))(await state()), { id, result });
       for (const maxTurns of ['5', '']) {
         await api('POST', '/run', { ...form, folder: job.name, maxTurns });
