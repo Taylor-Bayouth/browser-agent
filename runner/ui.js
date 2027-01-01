@@ -144,6 +144,7 @@ function createStartServer({
 } = {}) {
   let runsDir = fixedRunsDir || runner.runsFolder(env);
   let listing = createListing(runsDir);
+  let boxes = createBoxes(runsDir);
   // The page's script and style are let through by this, and nothing else is:
   // text from web pages is shown on the page, and none of it may ever run.
   const nonce = crypto.randomBytes(16).toString('base64');
@@ -465,6 +466,7 @@ function createStartServer({
         id: state.id, running: state.running, stopping: state.stopping, question: state.question, result: state.result,
         goal: state.goal, options: state.options, folder: state.folder, finishLine: state.finishLine,
         startedAt: state.startedAt, endedAt: state.endedAt, now: Date.now(),
+        unread: [...told],   // what the person has said to it, and it has not read yet
         // Why the run's input is being held back right now, if it is.
         hold: (state.running && !state.question && browser?.holdState?.()) || null,
         lines: state.lines.slice(from), events: state.events.slice(from), next: state.lines.length,
@@ -482,6 +484,9 @@ function createStartServer({
       };
     },
     'POST /run': async (body) => await start(body) || {},
+    // What is in the page's goal boxes, for it to be there the next time (see createBoxes).
+    'GET /boxes': () => boxes.all(),
+    'POST /boxes': ({ place, box }) => { boxes.keep(place, box); return {}; },
     // A job, without running anything: set it up, or change it; count rows as done that
     // a person found to be; take it off the clock.
     'POST /jobs/save': async (body) => {
@@ -636,7 +641,7 @@ function createStartServer({
       for (const name of USUAL) if (body[name] !== undefined) delete preset[name];
       const settings = shownSettings(env);
       // Where the runs are, and the phone page, follow at once when they were changed.
-      if (settings.runsDir !== was.runsDir) listing = createListing(runsDir = runner.runsFolder(env));
+      if (settings.runsDir !== was.runsDir) { listing = createListing(runsDir = runner.runsFolder(env)); boxes = createBoxes(runsDir); }
       if (settings.viewPort !== was.viewPort || viewError) await serveView(viewPortOf(env));
       return { settings, defaults: defaults(), view: shownView(), viewError };
     },
@@ -712,6 +717,32 @@ function createPrefs(file) {
         fs.mkdirSync(path.dirname(file), { recursive: true });
         replaceFile(file, `${JSON.stringify({ options: kept }, null, 2)}\n`);
       } catch { /* not kept this time */ }
+    },
+  };
+}
+
+// What is in the goal boxes of the page: { goal, form, … } by the place of each (see `boxes` in ui.html).
+// It stays until it is done, and that of a list for good, also when the program is started again. The page
+// cannot keep it: it has another address each time. It is in the runs folder, where the lists are. What cannot
+// be written is thrown, since the page says whether it is saved.
+const BOXES = '.boxes.json';
+const BOX_MOST = 200000;   // characters of one
+function createBoxes(runsDir) {
+  const file = path.join(runsDir, BOXES);
+  const isBox = (box) => typeof box?.goal === 'string' && box.form !== null && typeof box.form === 'object';
+  let kept = [];
+  try { kept = Object.entries(JSON.parse(fs.readFileSync(file, 'utf8'))).filter(([, box]) => isBox(box)); } catch { /* none yet */ }
+  return {
+    all: () => Object.fromEntries(kept),
+    // (null for one that there is nothing in any more.)
+    keep(place, box) {
+      if (!place || typeof place !== 'string' || (box && !isBox(box))) throw new Error('that is no goal box');
+      if (JSON.stringify(box ?? null).length > BOX_MOST) throw new Error('it is too long to be kept');
+      const others = kept.filter(([other]) => other !== place);
+      if (!box && others.length === kept.length) return;
+      kept = box ? [...others, [place, box]] : others;
+      fs.mkdirSync(runsDir, { recursive: true });
+      replaceFile(file, `${JSON.stringify(Object.fromEntries(kept), null, 2)}\n`);
     },
   };
 }

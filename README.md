@@ -253,6 +253,11 @@ examples under the empty box show what comes of it:
 The third thing is **Go through a list**: it does the same [for every record](#one-goal-for-every-row-of-a-table)
 of a list you have (`--job <name> --each <list>`).
 
+- **What you type stays in the box**, also when the program is started again, until a run of it
+  went well. When one fails, or you stop it, the goal is back in the box with its options, and **Try again**
+  on the page of how it ended starts it as it was. Each [list](#lists) has a box of its own on its page, and
+  what fills that list stays there for good. (It is in `.boxes.json` in the runs folder. Going ahead without
+  asking is not kept: you choose that each time.)
 - **Whose sign-ins it has** you choose beside those. **Guest Browser** is nobody:
   nothing is signed in there, and nothing of it is kept. For sites that need you to be
   signed in, choose **New profile…** and give it a name, such as `Socials`. A Chrome opens,
@@ -295,15 +300,16 @@ of a list you have (`--job <name> --each <list>`).
   While you are writing on the page it does not take the keyboard from you. When the run is
   waiting because its Chrome is behind
   another window, the page says so and has a button that brings it to the
-  front. A question from the model appears as a card to answer. A box lets you
-  **tell it something while it works**: a fact, a correction, a place to look.
+  front. A question from the model appears as a card to answer. The box at the foot
+  of the window is to **tell it something while it works**: a fact, a correction, a place to look.
   The run reads it before its next step and carries on, so nothing has to be
-  stopped and started again to add to a goal. Stop ends the run. The full log,
-  and exactly what the model was told at the start, are a tab away.
+  stopped and started again to add to a goal. What you told it stays in sight under the goal, and
+  **Keep it for next time** adds it to the goal in its box. Stop ends the run. The full log,
+  and the full prompt that the model was given at the start, are a tab away.
 - **When it ends**, or the model has a question, the page comes back to the
   front: how it ended, the summary, what the page said that shows it, the list it
-  filled, the reports and pictures it saved, and buttons to continue in the same folder, or run it
-  again with the same options. When it was for the records of a list, the page goes to
+  filled, the reports and pictures it saved, and buttons to run it again as it was, to change the goal
+  first, or to continue in the same folder. When it was for the records of a list, the page goes to
   that goal, with the records just done, up to ten, on top. Its Chrome quits, unless something
   is left there to look at: where the goal was not met or you stopped it, or a page that it
   left for you. Then it stays beside the page, which has a button that closes it.
@@ -337,14 +343,17 @@ a Chrome.
 What you collect is a list: contacts, kettles, shops. It has the fields you name and a record for each
 thing, and you never have to look for a file.
 
-- **Fill it** by importing data (a CSV file, which Numbers and Excel can export, or a text with a
-  line for each), by having the browser collect into it, or by hand. You can drop a file on the page.
+- **Fill it** by having the browser find records for it, by importing data (a CSV file, which Numbers and
+  Excel can export, or a text with a line for each), or by hand. You can drop a file on the page. What the
+  browser is to find you say on the list's page, and it stays there with the list: press Start
+  for more of the same, or change it first.
 - **Look at it, search it, change it** on its page. Click a text to change it. What you typed yourself stays:
   no run and no import writes over it.
 - **One field tells records apart**, such as `email`: who is found again is updated, and not
   added twice. It is picked for you, and a click changes it.
 - **More** is what a run found beside the fields. Click one to make it a field of the list.
-- **Do something for each** writes a goal for every record. What comes of it is in the list as well.
+- **Do something for each**, beside **Find more**, is for a goal that is done for every record. What comes
+  of it is in the list as well.
 - **Give each a line of its own** (in the ⋯ menu) hands out codes or links. Drop the files with them
   there, or paste them: one line goes to each record, and it says how far they go before anything is
   done. A code goes to one record only, and somebody who is in two lists, by name and e-mail address,

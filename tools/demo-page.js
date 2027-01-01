@@ -90,18 +90,23 @@ function shopping(goal, { values = {}, readOnly }) {
 
 // For a goal that collects into a list: three pages of records, by the fields that the tool has.
 const PEOPLE = ['Ada Moreno', 'Ben Okafor', 'Chloe Lind', 'Dev Patel', 'Elif Demir', 'Femi Adeyemi', 'Grace Kim', 'Hugo Blanc', 'Ines Costa'];
-function collecting() {
+function collecting(goal) {
+  const wants = (word) => new RegExp(`\\b${word}\\b`, 'i').test(goal);
   const found = (field, i) => {
     const [first, last] = PEOPLE[i].split(' ');
     return /mail/i.test(field) ? `${first}@${last}.example`.toLowerCase() : /phone/i.test(field) ? `+1 555 01${10 + i}` : /price|cost/i.test(field) ? `$${39 + i * 7}` : /link|url|site/i.test(field) ? `https://shop.example/${i + 1}`
       : /shop|company/i.test(field) ? ['Northwind', 'Shop Example', 'Kettle & Co'][i % 3] : /name|contact/i.test(field) ? PEOPLE[i] : '';
   };
   const save = (from) => ({ saves: ({ more, ...fields }) => [0, 1, 2].map(k => ({ ...Object.fromEntries(Object.keys(fields).map(key => [key, found(key, from + k)]).filter(([, text]) => text)), ...(more && k !== 1 && { more: { extension: String(210 + from + k) } }) })) });
-  return [
+  const replies = [
     { calls: [['set_finish_line', { finished_when: 'The list holds nine more records, from three pages.' }]] },
     ...[0, 3, 6].flatMap(from => [{ calls: [['navigate', { memo: `Page ${from / 3 + 1} lists three of them.`, url: `https://shop.example/team/${from / 3 + 1}` }]] }, save(from)]),
     { calls: [['done', { success: true, summary: 'Saved nine records, three from each page. One in three shows no extension.' }]] },
   ];
+  // (Once it has saved the first three.)
+  if (wants('ask')) replies.splice(3, 0, { calls: [['ask_user', { question: 'Two of them have left the company. Should I keep them?' }]] });
+  if (wants('fail')) replies.splice(3, Infinity, { throws: 'the model server answered 529: overloaded, try again later' });
+  return replies;
 }
 
 // And for a goal about Hacker News, one a turn.

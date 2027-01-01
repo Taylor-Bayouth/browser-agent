@@ -144,6 +144,8 @@ export interface EarlierRun {
   tripwire: 'canary' | null;
   summary: string;
   finishLine: string | null;
+  /** What the person told it while it worked (`hear`), each on one line. */
+  told: string[];
   /** What it handed back (`fill`), or null. */
   filled: Record<string, string> | null;
   /** What it did to the list it collected into (`into`), or null. */

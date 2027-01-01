@@ -110,7 +110,7 @@ function createListing(runsDir) {
     return entryOf(name, [path.join(dir, LOG_NAME), dir], (before) => {
       const read = log && readRun(dir);
       if (!read) return { entry: { ...(before || { name, goal: '' }), saved: namesIn(dir) } };   // no log there (yet, or any more)
-      const { summary, finishLine, filled, tokens, files, saved, ...rest } = read;
+      const { summary, finishLine, told, filled, tokens, files, saved, ...rest } = read;
       return { entry: { name, ...rest, collected: saved, ended: new Date(log.mtimeMs).toISOString(), files: files.length, saved: files } };
     });
   }

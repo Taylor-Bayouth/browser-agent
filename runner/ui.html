@@ -162,17 +162,27 @@
   #signing { border-color: color-mix(in srgb, var(--brand) 45%, var(--line)); background: var(--accent-soft); }
   .banner.lost { position: sticky; top: 68px; z-index: 4; max-width: 820px; margin: 8px auto 0; background: var(--bad-soft); border-color: transparent; color: var(--bad); font-weight: 500; }
 
-  .composer { border-radius: 20px; overflow: clip; transition: border-color .15s, box-shadow .15s; }
-  .composer:focus-within { border-color: color-mix(in srgb, var(--brand) 55%, var(--line)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand) 14%, transparent), var(--shadow); }
+  .composer { border-radius: 20px; overflow: clip; }
   .continuing { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 18px; background: var(--accent-soft); color: var(--accent-ink); font-size: 13.5px; font-weight: 500; border-bottom: 1px solid color-mix(in srgb, var(--brand) 25%, transparent); }
   .continuing span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* A column that is named in a goal: the row's own text goes there. */
   .column { padding: 1px .5em 2px; border: 0; border-radius: 7px; background: var(--accent-soft); color: var(--accent-ink); }
   .column.lost { background: var(--bad-soft); color: var(--bad); }
+  /* What the box is for, and what it asks. (On the first page that is the headline.) */
+  .uses { padding: 14px 14px 0; }
+  .asks-for { display: block; padding: 16px 18px 0; font-size: 16px; font-weight: 600; }
+  .uses + .asks-for { padding-top: 14px; }
   /* The goal box: a field, and under it what one reads in it, set the same way and so in the same
      places. The field itself shows the caret, what is selected and the wavy lines. */
-  .goalbox { display: grid; max-height: 46vh; overflow-y: auto; }
-  .goalbox > * { grid-area: 1 / 1; min-width: 0; min-height: 88px; margin: 0; padding: 20px 22px 10px; border: 0; font: 400 17px/1.5 var(--sans); white-space: pre-wrap; overflow-wrap: break-word; }
+  .goalbox { display: grid; max-height: 46vh; overflow-y: auto; margin: 14px 14px 0; border: 1px solid var(--line-2); border-radius: 12px; background: var(--raised); transition: border-color .15s, box-shadow .15s; }
+  .asks-for:not(.sr) + .goalbox { margin-top: 9px; }
+  .goalbox:focus-within { border-color: var(--brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 22%, transparent); }
+  .goalbox > * { grid-area: 1 / 1; min-width: 0; min-height: 88px; margin: 0; padding: 14px 16px 12px; border: 0; font: 400 17px/1.5 var(--sans); white-space: pre-wrap; overflow-wrap: break-word; }
+  /* Under it: what makes a good answer, and that it is kept. */
+  .under { display: flex; gap: 14px; justify-content: space-between; min-height: 20px; padding: 7px 18px 11px; color: var(--ink-3); font-size: 13px; line-height: 1.5; }
+  #kept { margin-left: auto; flex: none; transition: opacity .2s; }
+  #kept.soon { opacity: 0; }
+  #kept svg.i { width: 13px; height: 13px; margin: 0 5px -2px 0; stroke-width: 2.4; color: var(--ok); }
   .goalbox textarea { width: 100%; height: 100%; outline: 0; resize: none; overflow: hidden; background: none; caret-color: var(--ink); -webkit-text-fill-color: transparent; }
   #goalText { -webkit-user-select: none; user-select: none; }
   #goalText.unsaid { color: var(--ink-3); }
@@ -183,7 +193,7 @@
   #goalText.unsaid .column { opacity: .7; }
   #goalText i { font-style: normal; color: transparent; }
   /* What a table has, and what is written down: lines of words with fields in them. */
-  .say { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 0 22px 10px; color: var(--ink-2); font-size: 14px; }
+  .say { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 0 18px 10px; color: var(--ink-2); font-size: 14px; }
   .say .column { padding: 3px 10px 4px 8px; font-weight: 500; }
   .say .column::before { content: '+'; margin-right: 5px; opacity: .65; }
   .say .column:hover { background: color-mix(in srgb, var(--brand) 22%, var(--accent-soft)); }
@@ -208,7 +218,7 @@
   .addon.who svg.i:last-child { width: 12px; height: 12px; opacity: .7; }
 
   /* What the run will do, in a sentence: the words that can be changed open a menu. */
-  .c-foot { display: flex; gap: 12px; align-items: center; padding: 9px 12px 9px 22px; background: var(--sunken); border-top: 1px solid var(--line); font-size: 13.5px; line-height: 1.7; color: var(--ink-2); }
+  .c-foot { display: flex; gap: 12px; align-items: center; padding: 9px 12px 9px 18px; background: var(--sunken); border-top: 1px solid var(--line); font-size: 13.5px; line-height: 1.7; color: var(--ink-2); }
   .c-foot p { flex: 1; min-width: 0; }
   .pick { padding: 0; border: 0; border-radius: 3px; background: none; font-weight: 550; color: var(--ink); text-align: left; text-decoration: underline; text-decoration-style: dotted; text-decoration-color: var(--ink-3); text-underline-offset: 4px; }
   .pick:hover { color: var(--accent-ink); }
@@ -374,7 +384,21 @@
   .switch-line { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
   .switch-line input { accent-color: var(--brand); width: 15px; height: 15px; margin: 0; }
   #list { max-width: 1320px; }
-  #listHead { max-width: 820px; margin: 0 auto; }
+  #listHead, #listForm, #listInside > .empty { max-width: 820px; margin: 0 auto 14px; }
+  #list:not(.filled) > .crumbs { max-width: 820px; margin: 0 auto; }
+  #listHead { padding: 16px 16px 16px 20px; }
+  #listHead .outcome { flex-wrap: wrap; gap: 8px 16px; }
+  #listHead .outcome .grow { min-width: 200px; }
+  .tools { display: flex; flex-wrap: wrap; gap: 2px; }
+  /* Where there is room its records are beside it: what is to be done with them at the left, and what there is at the right. */
+  @media (min-width: 1100px) {
+    #list.filled { display: grid; grid-template-columns: 400px minmax(0, 1fr); gap: 0 22px; max-width: 1680px; align-items: start; }
+    #list.filled > .crumbs { grid-column: 1 / -1; }
+    #list.filled .list-bar { margin: 2px 0 12px; }
+    #list.filled .rows { max-height: calc(100vh - 190px); }
+    #list.filled .tools { margin-left: -13px; }
+    #list.filled #listHead .kv { grid-template-columns: 1fr; gap: 8px; margin-top: 12px; padding-top: 13px; }
+  }
   /* What a run made, under it: its texts and its pictures. */
   .made { margin-top: 14px; }
   .made > h3 { margin: 24px 2px 10px; font: 600 12px/1.2 var(--sans); letter-spacing: .07em; text-transform: uppercase; color: var(--ink-3); }
@@ -393,6 +417,7 @@
   .file small { flex: none; color: var(--ink-3); font: 500 12px/1 var(--sans); }
   .kv a.file { max-width: 100%; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+  .actions .btn.ghost { padding: 0 9px; }
 
   .ask-card { margin-top: 14px; padding: 20px 22px 22px; border-color: color-mix(in srgb, var(--brand) 60%, var(--line)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand) 14%, transparent), var(--shadow); animation: rise .25s ease-out; }
   .asks { display: flex; gap: 16px; align-items: flex-start; margin-bottom: 16px; }
@@ -403,12 +428,21 @@
   .ask-card .input { height: 42px; font-size: 15px; }
   .ask-card .btn { height: 42px; }
   .ask-card .hint { margin-top: 12px; }
-  .tell { margin-top: 14px; display: flex; gap: 8px; align-items: center; padding: 7px 7px 7px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
-  .tell:focus-within { border-color: var(--line-2); }
-  .tell svg.i { color: var(--ink-3); }
-  .tell input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 14.5px; height: 32px; }
-  .tell input::placeholder { color: var(--ink-3); }
-  .tell-note { margin: 6px 4px 0; color: var(--ink-3); font-size: 13px; min-height: 19px; }
+  /* What the person has said to the run stands under its goal. */
+  .told { display: grid; gap: 5px; margin: -4px 0 14px; padding: 0; list-style: none; color: var(--ink-2); font-size: 14.5px; line-height: 1.45; }
+  .told:empty { display: none; }
+  .told li { padding-left: 11px; border-left: 2px solid var(--brand); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .told small { display: block; color: var(--ink-3); font-size: 12.5px; }
+  .kv .told { margin: 8px 0 0; font-size: 14px; }
+  /* And the box for it is at the foot of the window, wherever one is on the page. */
+  #run.going { display: flex; flex-direction: column; min-height: calc(100vh - 60px); padding-bottom: 0; }
+  .dock { position: sticky; bottom: 0; z-index: 3; margin: auto -6px 0; padding: 26px 6px 14px; background: linear-gradient(transparent, var(--bg) 24px); }
+  .tell { display: flex; gap: 8px; align-items: flex-end; padding: 6px 6px 6px 16px; border: 1px solid var(--line-2); border-radius: 15px; background: var(--raised); box-shadow: var(--shadow); transition: border-color .15s, box-shadow .15s; }
+  .tell:focus-within { border-color: var(--brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 22%, transparent); }
+  .tell textarea { flex: 1; min-width: 0; height: 36px; max-height: 32vh; padding: 6px 0; border: 0; outline: 0; background: none; resize: none; font-size: 15.5px; line-height: 24px; }
+  .tell textarea::placeholder { color: var(--ink-3); }
+  .tell-note { margin: 7px 16px 0; color: var(--ink-3); font-size: 13px; min-height: 19px; }
+  body:has(#run:not([hidden]) .dock:not([hidden])) .toasts { bottom: 116px; }
 
   .tabs { display: flex; gap: 2px; margin-top: 22px; border-bottom: 1px solid var(--line); align-items: flex-end; }
   .tab { white-space: nowrap; border: 0; background: none; font-weight: 550; font-size: 14px; line-height: 1; color: var(--ink-3); padding: 10px 12px 12px; border-bottom: 2px solid transparent; margin-bottom: -1px; border-radius: 6px 6px 0 0; }
@@ -542,8 +576,14 @@
     .hero, .hero.small { padding: 18px 0 14px; }
     .hero h1, .hero.small h1 { font-size: 23px; }
     .lede { display: none; }
-    .goalbox > * { padding: 14px 14px 8px; font-size: 16px; }
-    .say { padding: 0 14px 10px; }
+    .uses { padding: 10px 10px 0; }
+    .uses .seg { display: flex; }
+    .uses .seg button { flex: 1 1 auto; padding: 0 6px; }
+    .asks-for, .uses + .asks-for { padding: 12px 12px 0; font-size: 15px; }
+    .goalbox { margin: 10px 10px 0; }
+    .goalbox > * { padding: 11px 12px 10px; font-size: 16px; }
+    .under { flex-wrap: wrap; padding: 6px 12px 9px; gap: 2px 12px; }
+    .say { padding: 0 12px 10px; }
     .c-row { padding: 6px 10px 12px; }
     .c-foot { padding: 9px 8px 9px 14px; }
     .continuing { flex-wrap: wrap; }
@@ -551,7 +591,9 @@
     .section { margin-top: 36px; }
     .list-bar .input { width: 100%; }
     .list-bar .grow { display: none; }
+    #listHead { padding: 12px 10px 10px 14px; }
     #listHead .btn { padding: 0 9px; gap: 6px; font-size: 13px; max-width: 100%; }
+    #listHead .tools { margin-left: -9px; }
     .section-head { flex-wrap: wrap; }
     #liveFolder { width: 30px; padding: 0; gap: 0; font-size: 0; }   /* the icon alone */
     .run-row { padding: 10px; gap: 10px; }
@@ -582,7 +624,11 @@
     .input.num { width: 66px; }
     .file { max-width: 100%; }
     a.file { height: auto; min-height: 28px; flex-wrap: wrap; padding: 6px 9px; }
-    .tell { padding-left: 11px; }
+    #run.going { min-height: calc(100vh - 52px); }
+    .dock { padding-bottom: 10px; }
+    .tell { padding: 5px 5px 5px 13px; }
+    .tell-note { margin: 6px 13px 0; font-size: 12.5px; }
+    #runChips .usual { display: none; }
     .tabs { margin-top: 16px; }
     .tab { padding: 9px 6px 11px; font-size: 13px; flex: none; }
     #tabPrompt { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -663,7 +709,7 @@
 <!-- Home: a goal, the lists, the goals that were saved, earlier runs -->
 <main class="wrap" id="home" hidden>
   <section class="hero" id="hero">
-    <h1>What should the browser do?</h1>
+    <h1 id="asksFor">What should the browser do?</h1>
     <p class="lede">Give it a goal. A model works toward it in its own Chrome window, and what it finds can fill your lists.</p>
   </section>
 
@@ -685,11 +731,13 @@
       <span id="continuingText"></span>
       <button class="btn ghost sm" id="continuingCancel" type="button">Start a new one instead</button>
     </div>
-    <label class="sr" for="goal">What should the browser do?</label>
+    <div class="uses" id="uses" hidden><div class="seg" role="radiogroup" aria-label="What to do with the list" id="use"><button type="button" role="radio" data-value="into">Find more</button><button type="button" role="radio" data-value="each">Do something for each</button></div></div>
+    <label class="asks-for" for="goal" id="goalLabel"></label>
     <div class="goalbox">
       <div id="goalText" aria-hidden="true"></div>
-      <textarea id="goal" rows="2" autofocus placeholder="Find the best-reviewed pour-over kettle under $100, and say why."></textarea>
+      <textarea id="goal" rows="2" aria-describedby="goalHint"></textarea>
     </div>
+    <div class="under"><p id="goalHint"></p><span id="kept" role="status"></span></div>
     <div class="say" id="columns" hidden></div>
     <div class="say" id="into" hidden></div>
     <div class="say" id="keeps" hidden></div>
@@ -737,7 +785,7 @@
 
 <!-- The run that is going, or the last one -->
 <main class="wrap" id="run" hidden>
-  <nav class="crumbs"><a class="back" href="#"><svg class="i"><use href="#i-back"/></svg><span id="runBack">Start</span></a></nav>
+  <nav class="crumbs"><a class="back" href="#"><svg class="i"><use href="#i-back"/></svg>Start</a></nav>
 
   <section class="card head-card" id="runHead">
     <div class="progress" id="runProgress" hidden></div>
@@ -750,6 +798,7 @@
         <button type="button" class="btn danger sm" id="stop"><svg class="i"><use href="#i-stop"/></svg>Stop</button>
       </div>
       <h2 class="goal" id="runGoal"></h2>
+      <ul class="told" id="runTold" aria-label="What you told it"></ul>
       <div class="chips" id="runChips"></div>
       <div class="now" id="now"><span id="nowFace"></span><p id="nowText"></p><button type="button" class="btn sm" id="front" hidden>Bring it to the front</button></div>
       <dl class="kv"><dt>Finish line</dt><dd id="runFinish"></dd></dl>
@@ -764,19 +813,10 @@
     <p class="hint">Something to do in its browser first, such as signing in? <button type="button" class="link" id="askFront">Show me its browser</button>, then answer here.</p>
   </section>
 
-  <div id="tellBox" hidden>
-    <div class="tell">
-      <svg class="i"><use href="#i-message"/></svg>
-      <input id="tell" aria-label="Tell it something while it works" placeholder="Tell it something while it works: a fact, a correction, a place to look" autocomplete="off">
-      <button type="button" class="btn sm" id="tellSend">Tell it</button>
-    </div>
-    <p class="tell-note" id="tellNote"></p>
-  </div>
-
   <div class="tabs" role="tablist" aria-label="What the run did">
     <button type="button" class="tab" role="tab" id="tabSteps" aria-controls="paneSteps" aria-selected="true">Steps</button>
     <button type="button" class="tab" role="tab" id="tabLog" aria-controls="paneLog" aria-selected="false">Log</button>
-    <button type="button" class="tab" role="tab" id="tabPrompt" aria-controls="panePrompt" aria-selected="false">What it was told</button>
+    <button type="button" class="tab" role="tab" id="tabPrompt" aria-controls="panePrompt" aria-selected="false">Full prompt</button>
     <span class="grow"></span>
     <button type="button" class="btn ghost sm" id="order" title="Change the order of the steps"><svg class="i"><use href="#i-order"/></svg><span id="orderText">Newest first</span></button>
   </div>
@@ -793,14 +833,27 @@
     <h3>The opening message</h3><pre class="block" id="promptOpening" tabindex="0"></pre>
     <h3>The standing instructions</h3><pre class="block" id="promptInstructions" tabindex="0"></pre>
   </section>
+
+  <div class="dock" id="tellBox" hidden>
+    <div class="tell">
+      <textarea id="tell" rows="1" aria-label="Tell it something while it works" aria-describedby="tellNote" placeholder="Correct it, or add something"></textarea>
+      <button type="button" class="btn" id="tellSend" disabled>Tell it</button>
+    </div>
+    <p class="tell-note" id="tellNote" role="status"></p>
+  </div>
 </main>
 
 <!-- One list: its records, to read, search and change -->
 <main class="wrap" id="list" hidden>
   <nav class="crumbs"><a class="back" href="#lists"><svg class="i"><use href="#i-back"/></svg>Your lists</a></nav>
-  <section class="card head-card" id="listHead"></section>
+  <div>
+    <section class="card head-card" id="listHead"></section>
+    <div id="listForm"></div>
+  </div>
+  <div>
   <div class="list-bar" id="listBar" hidden><input class="input" id="listFind" aria-label="Search this list" placeholder="Search" spellcheck="false" autocomplete="off" autocapitalize="off"><span class="stats" id="listFound"></span><span class="grow"></span><button type="button" class="btn sm" id="addField">Add a field</button><button type="button" class="btn sm" id="addRecord">Add a record</button></div>
   <section id="listInside"></section>
+  </div>
 </main>
 
 <!-- A saved goal with how each of its records went, or a text that a run wrote -->
@@ -1032,8 +1085,8 @@
     return node;
   }
   const icon = (name) => draw('svg', { class: 'i', 'aria-hidden': 'true' }, draw('use', { href: `#i-${name}` }));
-  async function call(method, path, body) {
-    const res = await fetch(path, { method, headers: { 'x-token': token, 'content-type': 'application/json', ...besideIt() }, body: body ? JSON.stringify(body) : undefined });
+  async function call(method, path, body, how) {
+    const res = await fetch(path, { ...how, method, headers: { 'x-token': token, 'content-type': 'application/json', ...besideIt() }, body: body ? JSON.stringify(body) : undefined });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || 'that did not work');
     return data;
@@ -1042,8 +1095,11 @@
     const note = h('div', { class: 'toast' }, text, undo && h('button', { type: 'button', class: 'link', onclick: () => { note.remove(); undo(); } }, 'Undo'));
     $('toasts').append(note);
     setTimeout(() => note.remove(), Math.max(undo ? 8000 : 3200, text.length * 60));
+    return note;
   }
   const sorry = (err) => toast(sentence(err.message));
+  // A field is as high as what is in it.
+  const fit = (box) => { box.style.height = 'auto'; box.style.height = `${box.scrollHeight}px`; };
   // For a button that makes something: a second click while the first is on its way makes nothing.
   const once = (work) => async ({ currentTarget: button }) => {
     button.disabled = true;
@@ -1273,7 +1329,6 @@
   let next = 0;            // how many of the run's lines are on the page
   let shown = null;        // which run they belong to
   let skew = 0;            // this page's clock minus the server's
-  let filled = false;      // the form has been given what it starts from
   let jump = false;        // something was started on this page: it goes there
   let lost = false;
   let timer = null;
@@ -1337,6 +1392,8 @@
 
   function drawAll() {
     placeWindow();
+    placeBox();
+    if (unkept.size && notKept) keep();   // (it may go well now)
     drawChrome();
     drawOpen();
     drawHome();
@@ -1368,7 +1425,7 @@
     for (const view of ['home', 'run', 'earlier', 'file', 'list']) $(view).hidden = view !== at.view;
     if (at.view === 'earlier' && at.name !== earlierShown) loadEarlier(at.name);
     if (at.view !== 'earlier') earlierShown = null;
-    if (S) { drawFile(); drawList(); }
+    if (S) { placeBox(); drawFile(); drawList(); drawTell(); }
     drawTitle();
     if (at.lists && !listAt) $('listsSection').scrollIntoView(); else window.scrollTo(0, at.lists ? listAt : 0);
   }
@@ -1483,7 +1540,7 @@
     },
   });
 
-  // ——— Home: the form ——————————————————————————————————————————————
+  // ——— The goal box ————————————————————————————————————————————————
   // A goal, and what can be added to it: a list to go through, one to collect into, and a clock. How it is to run stands in a
   // sentence, and each choice is in the words of the sentence that it changes.
   //
@@ -1500,29 +1557,86 @@
   const form = { fill: $('fill'), into: held(), extras: held(), autoApprove: one(may, 'auto', 'ask'), readOnly: one(may, 'read', 'ask') };
   const setUpForm = () => { for (const name of Object.keys(S.flags)) if (!S.usual.includes(name)) form[name] ??= held(); };
   const readForm = () => Object.fromEntries(Object.entries(form).map(([name, control]) => [name, typeof control.value === 'string' ? control.value.trim() : control.value]));
-  // Put options into the form: the ones it starts from, or those of a run or a job.
-  // What they leave out is what the page starts from.
-  function fillForm(options) {
-    mayOnce = null;
-    for (const [name, control] of Object.entries(form)) control.value = options[name] ?? S.factory[name] ?? '';
-    if (!form.signedIn.value) form.profile.value = '';   // (nobody's sign-ins, whoever it names)
-    formChanged();
-  }
-  // Another goal and folder, with the options as they are.
-  function putGoal(goal, folder = '') {
-    $('goal').value = goal;
-    form.folder.value = folder;
-    formChanged();
-  }
-  // Whose sign-ins it works with stays as it is. The rest was for one goal. (One that was typed, and made
-  // way for that of a job, comes back.)
   const asWhom = () => ({ signedIn: form.signedIn.value, profile: form.profile.value });
-  let typed = null;        // that goal, and its options
-  function clearForm() {
-    const [goal = '', options = { ...S.defaults, ...asWhom() }] = typed || [];
-    typed = null;
-    fillForm(options);
-    putGoal(goal);
+
+  // There is one box, and it stands where its goal belongs: on the page of a list, which it fills or goes
+  // through, on that of a saved goal that it changes, and otherwise on the first page. What is in it belongs
+  // to that place, and nobody has to type it twice: it stays until it is done, and for a list it stays for good, as
+  // what that is filled by. A place is
+  //   home · into:<list> · each:<list> · job:<name>
+  // and the server has what was left in each (see createBoxes in ./ui.js), for after a restart. The box shows what is
+  // in `boxes`, and whatever is typed or chosen goes there at once: nothing else holds it.
+  let boxes = {};          // { goal, form }, and `sent` when a run of it was started
+  let boxAt = null;        // the place it is in
+  // (What is not said is as the page starts from. Going ahead without asking is chosen each time, and so it is not kept.)
+  function whole({ goal = '', form: options = {} }) {
+    const all = Object.fromEntries(Object.keys(form).filter(name => name !== 'autoApprove').map(name => [name, options[name] ?? S.factory[name] ?? '']));
+    return { goal, form: all.signedIn ? all : { ...all, profile: '' } };   // (nobody's sign-ins, whoever it names)
+  }
+  const written = () => whole({ goal: $('goal').value, form: readForm() });
+  const isSame = (a, b) => JSON.stringify([a.goal, a.form]) === JSON.stringify([b.goal, b.form]);
+  // What a box begins with: that of a list, with what the newest run into it was for.
+  function startOf(place) {
+    const [, kind, name] = /^(\w+):?(.*)$/.exec(place);
+    const job = kind === 'job' && jobNamed(name);
+    const goal = job ? job.goal : kind === 'into' ? S.runs.find(run => run.collected?.list === name && run.goal)?.goal : '';
+    return whole({ goal, form: { ...S.defaults, ...(job ? { ...job.form, folder: name } : kind !== 'home' && { [kind]: name }) } });
+  }
+  // What was started on the first page is out of the way while it is going, and is back unless it went well.
+  const isOver = ({ goal, sent }) => sent && ((S.running && plainly(S.goal) === plainly(goal)) || S.runs.find(run => plainly(run.goal) === plainly(goal))?.success);
+  const left = (place) => (boxes[place] && !isOver(boxes[place]) ? whole(boxes[place]) : startOf(place));
+  // What was in a box until now can be had back for a while. (Only that: an older one would take the place of a newer.)
+  let offers = null;
+  function offerBack(text, place, was) {
+    offers?.remove();
+    offers = toast(text, () => { leave(place, was); placeBox(); });
+  }
+  let unkept = new Set();  // the places of which the server does not have the newest yet
+  let keeping = null;
+  let notKept = '';        // why it could not be kept
+  // Leave something in a box, or with null nothing. (As it begins anyway there is nothing to keep. But that the
+  // goal of a job is being changed is so before it is another one.)
+  function leave(place, box) {
+    if (box && (place.startsWith('job:') || !isSame(box, startOf(place)))) boxes[place] = box; else delete boxes[place];
+    unkept.add(place);
+    clearTimeout(keeping);
+    keeping = setTimeout(keep, 400);
+  }
+  async function keep(how) {
+    clearTimeout(keeping);
+    const places = [...unkept];
+    unkept = new Set();
+    for (const place of places) {
+      const box = boxes[place];
+      try { await call('POST', '/boxes', { place, box: box && !isSame(box, startOf(place)) ? box : null }, how); notKept = ''; } catch (err) { unkept.add(place); notKept = err.message; }
+    }
+    drawKept();
+  }
+  window.addEventListener('pagehide', () => { if (unkept.size) keep({ keepalive: true }); });
+  // Of a list there are two: what it is filled by, and what is done for each of its records. With nothing in
+  // it there is nothing to go through.
+  const uses = {};         // which of them it is, by the list's id: as it was when that was opened, or as it was chosen since
+  const useOf = ({ id, count: n }) => (!n ? 'into' : uses[id] ??= left(`into:${id}`).goal ? 'into' : 'each');
+  const use = choice($('use'), () => { uses[listOf(where().name).id] = use.value; placeBox(); $('goal').focus(); });
+  // Put the box where it belongs, with what was left there.
+  function placeBox() {
+    if (!boxAt) setUpForm();
+    const { view, name } = where();
+    const list = view === 'list' && listOf(name);
+    const job = view === 'file' && name.endsWith('/table.csv') && `job:${name.slice(0, -'/table.csv'.length)}`;
+    const place = list?.id ? `${useOf(list)}:${list.id}` : job && boxes[job] && jobNamed(job.slice(4)) ? job : 'home';
+    const stands = $(place === 'home' ? 'homeForm' : place === job ? 'fileForm' : 'listForm');
+    if ($('composer').parentNode !== stands) stands.append($('composer'), $('formError'));
+    const box = left(place);
+    if (place === boxAt && isSame(box, written())) return;
+    const first = !boxAt && view === 'home' && !S.running;
+    boxAt = place;
+    mayOnce = null;
+    for (const [option, control] of Object.entries(form)) control.value = option === 'autoApprove' ? S.defaults.autoApprove : box.form[option];
+    $('goal').value = box.goal;
+    complain('');
+    drawForm();
+    if (first) $('goal').focus();
   }
   // (Another list is another goal's, unless a job cannot go on with the one it had: that may be somewhere else now.)
   const isStuck = (job) => Boolean(job?.error || job?.gone);
@@ -1536,18 +1650,26 @@
     const said = String(f[name]).trim();
     return said !== '' && said !== String(S.factory[name] ?? '');
   }
-  $('goal').addEventListener('input', () => { drawGoal(); formChanged(); });
+  $('goal').addEventListener('input', formChanged);
   $('fill').addEventListener('input', formChanged);
   $('composer').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); start(); } });
 
   function formChanged() {
     complain('');   // what was wrong with it may not be any more
+    const box = written();
+    if (!isSame(box, left(boxAt))) leave(boxAt, box);
     drawForm();
-    if (S) drawFile();   // the box may belong on the page of a file now, or no longer
+  }
+  // Whether what is in the box would be there the next time.
+  function drawKept() {
+    const has = Boolean($('goal').value.trim());
+    $('kept').className = notKept ? 'err' : unkept.has(boxAt) ? 'soon' : '';
+    redraw($('kept'), [has, notKept, boxAt.slice(0, 4)], () => (notKept ? [`Not saved: ${notKept}`] : has && boxAt !== 'home' && !boxAt.startsWith('job:') ? [icon('check'), 'Saved with the list'] : has && [icon('check'), 'Saved']));
+    $('kept').title = has && !notKept ? 'It is here when you come back, also after a restart' : '';
   }
   const theJob = (f) => S.jobs.find(job => job.name === f.folder);
   // Whether the goal of a job is being changed: then the box says what comes next, and nothing else does.
-  const inBox = (job) => job.name === form.folder?.value;
+  const inBox = (job) => boxAt === `job:${job.name}`;
 
   // Times, in words: "30 minutes", "2 hours"; "every hour", "every 6 hours".
   const minutesIn = (n) => (n >= 60 && n % 60 === 0 ? count(n / 60, 'hour') : count(n, 'minute'));
@@ -1611,7 +1733,8 @@
     // What the table has, and what is written down: a column to fill in, or what to watch.
     // (The clock does no row twice that may have changed something: it looks for new ones.)
     const onlyNew = Boolean(f.each && f.every && !f.readOnly);
-    const here = $('composer').parentNode.id === 'fileForm';
+    const ofList = /^(into|each):/.test(boxAt);   // it is on the page of its list
+    const here = ofList || boxAt.startsWith('job:');
     const isEmpty = isEmptyList(f);
     const elsewhere = !here && Boolean(listOf(f.each) || jobNamed(f.each));   // it can be looked at, on its page
     redraw($('columns'), [table, elsewhere, isEmpty], () => !table.each ? [] : table.error ? [h('span', { class: 'err', text: sentence(table.error) }), elsewhere && h('a', { class: 'link', href: addressOfFile(table.each), text: 'Look at it' })] : isEmpty ? [
@@ -1649,8 +1772,20 @@
     $('fill').placeholder = 'price';
     $('fill').size = Math.max($('fill').placeholder.length, $('fill').value.length) + 1;
 
-    $('goal').placeholder = table.columns ? `What should it do for each? For example: look up {{${table.columns[0]}}} and …` : f.into ? `What should it look for? For example: the 20 …, from their own sites` : NO_GOAL;
+    // What the box asks, with an example of an answer.
+    const fields = table.columns || (!f.each && into?.fields) || [];
+    const ofPeople = fields.some(field => /mail|phone|mobile|linkedin|first name|last name|surname/i.test(field));
+    $('asksFor').textContent = f.each && f.into ? `What should it find for each of ${nameOf(f.each)}?` : f.each ? `What should it do for each of ${nameOf(f.each)}?` : f.into ? `What should it find for ${nameOf(f.into)}?` : f.every ? 'What should it keep an eye on?' : 'What should the browser do?';
+    $('goalLabel').textContent = !here ? $('asksFor').textContent : f.each ? 'What should it do for each record?' : f.into ? 'What should it find?' : f.every ? 'What should it keep an eye on?' : 'What should it do?';
+    $('goalLabel').classList.toggle('sr', !here);
+    $('goal').placeholder = `For example: ${f.each ? (ofPeople ? `look up {{${fields[0] ?? 'name'}}}, and note where they work now.` : `look up {{${fields[0] ?? 'name'}}}, and note what it costs now.`)
+      : f.into ? (ofPeople ? '20 music producers in Los Angeles who work for film, from their own sites. No agents.' : '20 pour-over kettles under $100, from at least three shops. No bundles.')
+      : f.every ? 'read the title of the first story on news.ycombinator.com.' : 'find the best-reviewed pour-over kettle under $100, and say why.'}`;
+    $('goalHint').textContent = f.into && !f.each ? 'It helps to say how many, where to look, and what to leave out.' : '';
+    $('uses').hidden = !ofList || !listOf(where().name)?.count;
+    use.value = boxAt.slice(0, 4);
     drawGoal();
+    drawKept();
 
     // The sentence.
     $('may').textContent = f.readOnly ? 'only looks' : f.autoApprove ? 'goes ahead' : 'asks you';
@@ -1666,25 +1801,19 @@
     $('other').hidden = !other;
     $('other').textContent = other?.text ?? '';
     $('examples').hidden = Boolean($('goal').value.trim() || f.each || f.into || f.every);
-    $('clear').hidden = Boolean(f.folder) || !($('goal').value || f.each || f.into || f.every || f.fill);
+    $('clear').hidden = Boolean(f.folder) || !($('goal').value || (!here && (f.each || f.into)) || f.every || f.fill);
     // A folder that is there already is a job's, which this changes, or an earlier run's, which this carries on with.
-      const job = theJob(f);
+    const job = theJob(f);
     const run = S.runs.some(run => run.name === f.folder);
     $('continuing').hidden = !job && !run;
     $('continuingText').textContent = job ? `Changing the goal of ${f.folder}` : `Continuing in ${f.folder}`;
     $('continuingText').title = job ? 'From when you start it or save it, it is what the form says.' : run ? 'The run carries on in that folder, from the files it holds.' : '';
     $('continuingCancel').textContent = run ? 'Start a new one instead' : 'Never mind';
     $('table').parentNode.hidden = here && !table.error && !isStuck(job);
+    $('collect').parentNode.hidden = boxAt.startsWith('into:');
     if (job?.form.each) $('tableOff').hidden = true;   // (what it has done goes by its records: it can have another list, but not none)
   }
-  // The box is on the page of the saved goal that it changes, and otherwise on the first page.
   const isFor = (file) => isFilled(file) && inBox(jobOf(file));
-  function placeForm(file) {
-    const box = $(file && isFor(file) ? 'fileForm' : 'homeForm');
-    if ($('composer').parentNode === box) return;
-    box.append($('composer'), $('formError'));
-    drawForm();
-  }
 
   // The goal box. It holds the goal as it is, with {{name}} where a row's own text goes: that is what
   // is saved, copied and sent. What one reads in it is drawn under it, with a pill for each column. So
@@ -1775,7 +1904,6 @@
 
   // The table: one that an earlier run or a job has saved, or a file on this Mac.
   let table = {};          // what is known of the one in the form: { each, columns, rows, error }
-  const NO_GOAL = $('goal').placeholder;
   async function lookAtTable(each) {
     const looked = table = { ...(each === table.each && table), each, at: listOf(each)?.at, error: undefined };
     if (each) try { Object.assign(looked, await call('GET', `/table?each=${encodeURIComponent(each)}`)); } catch (err) { looked.error = err.message; }
@@ -1785,7 +1913,7 @@
   const isEmptyList = (f) => Boolean(f.each) && !f.every && !f.folder && table.of === 0 && Boolean(listOf(f.each)?.id);
   function fillInstead(id) {
     withoutList();
-    choose('into', id);
+    collectInto(id);
     $('goal').focus();
   }
   // Which fields it saves what it finds in: some that the list has, or new ones. One that the goal names
@@ -1816,7 +1944,12 @@
   ].filter(Boolean));
   $('table').addEventListener('click', () => listMenu($('table'), idOf(form.each.value), (id) => choose('each', id),
     S.jobs.filter(job => job.form.each && !listOf(job.form.each)?.id).map(job => ({ text: job.name, hint: 'What this saved goal has done', on: form.each.value === job.name, pick: () => choose('each', job.name) }))));
-  $('collect').addEventListener('click', () => listMenu($('collect'), form.into.value, (id) => choose('into', id)));
+  // (A list brings along what it is filled by, where nothing is typed yet.)
+  function collectInto(id) {
+    if (!$('goal').value.trim() && !form.each.value) $('goal').value = left(`into:${id}`).goal;
+    choose('into', id);
+  }
+  $('collect').addEventListener('click', () => listMenu($('collect'), form.into.value, collectInto));
   $('collectOff').addEventListener('click', () => { choose('into', ''); $('collect').focus(); });
   // Without its list a goal has nothing to put where a field stands: the field is a word like any other then,
   // and nothing is left of what was to be filled in.
@@ -1826,7 +1959,14 @@
     choose('each', '');
   }
   $('tableOff').addEventListener('click', () => { withoutList(); $('table').focus(); });
-  $('clear').addEventListener('click', () => { typed = null; clearForm(); $('goal').focus(); });
+  // (Whose sign-ins it works with stays as it is. The rest was for the goal.)
+  $('clear').addEventListener('click', () => {
+    const [place, box, [kind, list]] = [boxAt, written(), boxAt.split(':')];
+    leave(place, whole({ form: { ...S.defaults, ...asWhom(), ...(list && { [kind]: list }) } }));
+    placeBox();
+    offerBack('The box is empty.', place, box);
+    $('goal').focus();
+  });
 
   // The clock. What is done again and again only looks, unless that is chosen otherwise.
   let mayOnce = null;      // what it was before the clock
@@ -1920,19 +2060,20 @@
     $('formError').hidden = !text;
   }
   $('continuingCancel').addEventListener('click', () => {
-    const f = readForm();
-    if (theJob(f)) { clearForm(); return; }
-    putGoal($('goal').value);
+    if (!theJob(readForm())) { choose('folder', ''); return; }
+    leave(boxAt, null);
+    placeBox();
+    drawFile();
   });
   // Whether there is something to do, and it can be done.
   function complete() {
-    const { each, fill } = readForm();
+    const { each, into, fill } = readForm();
     const goal = $('goal').value.trim();
     // (A text that is there stays: where every row has one, there is no row to run.)
     const isFull = (name) => table.columns?.some(column => column.toLowerCase() === name.trim().toLowerCase() && !table.empty[column]);
     const [, column] = (!each && /\{\{([^{}]+)\}\}/.exec(goal)) || [];
     const wrong = isEmptyList(readForm()) ? `Put something in ${nameOf(each)} first: have the browser fill it, or import data.`
-      : !goal ? 'Type what the browser should do.'
+      : !goal ? `Say what it should ${into && !each ? 'find' : 'do'}.`
       : each && fill && fill.split(',').every(isFull) ? `${fill} is there already in every record: fill in a field of another name.`
       : column && S.lists.some(list => list.fields.some(name => plainly(name) === plainly(column))) ? `The goal names {{${column}}}, and there is no list to take it from: choose one with “Go through a list”.` : '';
     complain(wrong);
@@ -1948,12 +2089,23 @@
     soon();
     return true;
   }
+  // Once it was started, or saved as a goal of its own, the box of the first page is free, and that of a saved
+  // goal is gone. What filled a list stays with that list, wherever it was started.
+  function wasStarted(place, { goal, form }, saved) {
+    const { each, into, every, folder } = form;
+    const plain = { ...form, folder: '', every: '' };
+    const list = into && !each && listOf(into)?.id;
+    if (list) { uses[list] = 'into'; leave(`into:${list}`, whole({ goal, form: { ...plain, into: list } })); }
+    if (place === 'home') leave(place, saved || each || every || jobNamed(folder) ? null : { ...whole({ goal, form: plain }), sent: true });
+    else if (!place.startsWith('into:')) leave(place, null);
+  }
   const canStart = (yes) => { $('start').disabled = $('other').disabled = !yes; };
   async function start(way = offered[0]) {
     if (!complete()) return;
     canStart(false);
+    const [place, box] = [boxAt, written()];
     try {
-      if (await begin({ goal: $('goal').value, ...readForm(), limit: way.limit, retry: way.retry, again: way.again })) clearForm();
+      if (await begin({ goal: $('goal').value, ...readForm(), limit: way.limit, retry: way.retry, again: way.again })) wasStarted(place, box);
     } catch (err) { complain(err.message); }
     canStart(!S.running);
   }
@@ -2040,11 +2192,12 @@
     $('listsCount').hidden = !all.length;
     $('moreLists').hidden = all.length <= LISTS_FIRST;
     $('moreLists').textContent = allLists ? 'Show fewer' : `Show all ${all.length}`;
-    redraw($('lists'), [some, S.options, S.running, new Date().toDateString()], () => (!all.length ? [h('li', { class: 'empty', text: 'Nothing here yet. Make a list for a goal to fill, or import one that you have: contacts, products, links.' })] : some.map(list => {
+    const filledBy = (id) => (id ? left(`into:${id}`).goal.trim() : '');
+    redraw($('lists'), [some, some.map(({ id }) => filledBy(id)), S.options, S.running, new Date().toDateString()], () => (!all.length ? [h('li', { class: 'empty', text: 'Nothing here yet. Make a list for a goal to fill, or import one that you have: contacts, products, links.' })] : some.map(list => {
       const live = S.running && S.options.form.into === list.id;
-      const goal = list.run && S.runs.find(run => run.name === list.run)?.goal;
+      const goal = list.run ? S.runs.find(run => run.name === list.run)?.goal : filledBy(list.id);
       return h('li', { class: 'run-row file-row' }, live ? liveFace() : icon('table'),
-        h('a', { class: 'what', href: `#list/${encodeURIComponent(list.id ?? list.file)}` }, h('span', { class: 'g', text: list.name }), h('span', { class: 'm', text: goal ? `Found by ${quoted(goal)}` : list.fields.map(asWords).join(', '), title: list.fields.map(asWords).join(', ') })),
+        h('a', { class: 'what', href: `#list/${encodeURIComponent(list.id ?? list.file)}` }, h('span', { class: 'g', text: list.name }), h('span', { class: 'm', text: goal ? `${list.run ? 'Found by ' : ''}${quoted(goal)}` : list.fields.map(asWords).join(', '), title: list.fields.map(asWords).join(', ') })),
         h('span', { class: 'much' }, h('span', { text: list.count == null ? '' : count(list.count, 'record') }), live && h('small', { text: 'being filled now' })),
         h('span', { class: 'much' }, h('span', { text: when(list.at) })));
     })));
@@ -2072,7 +2225,7 @@
   // ——— Lists: making one, and putting data in ———————————————————————————————
   // The state as it is now, for what comes next to find what was just made.
   const refresh = async () => { S.lists = (await call('GET', `/state?from=${next}`)).lists; };
-  const openList = (id) => { listAt = 0; location.hash = `#list/${encodeURIComponent(id)}`; route(); };
+  const openList = (id) => { listAt = 0; location.hash = `#list/${encodeURIComponent(id)}`; route(); if (!listOf(id)?.count) $('goal').focus(); };
   const changeList = async (id, what, how) => { const said = await call('POST', '/lists/change', { id, what, ...how }); await refresh(); looksAt.key = null; drawList(); drawForm(); return said; };
   let withNew = null;      // what is done with the list that is being made
   function newList(then) {
@@ -2156,8 +2309,9 @@
       });
       return;
     }
-    $('listBar').hidden = !list;
     if (!list) {
+      $('listBar').hidden = true;
+      $('list').classList.remove('filled');
       redraw($('listHead'), [name, 'gone'], () => [h('p', { class: 'empty', text: 'That list is no longer there.' }), h('div', { class: 'actions' }, h('a', { class: 'btn', href: '#lists' }, 'Your lists'))]);
       $('listInside').replaceChildren();
       madeFrom.delete($('listInside'));
@@ -2176,6 +2330,8 @@
     const goals = S.jobs.filter(({ form }) => form.each === list.id || form.into === list.id);
     const live = S.running && (S.options.form.into === list.id || S.options.form.each === list.id);
     redraw($('listHead'), [list, what, goals, live, S.question, new Date().toDateString()], () => listView(list, what, goals, live));
+    $('list').classList.toggle('filled', what.count > 0);
+    $('listBar').hidden = !what.count;
     $('listFound').textContent = find ? `${lots(what.found)} of ${count(what.count, 'record')}` : '';
     if (!editing) drawRecords(what, find);
   }
@@ -2190,32 +2346,25 @@
 
   function listView(list, { fields, key, left, count: n }, goals, live) {
     const { id } = list;
-    const told = h('button', { type: 'button', class: 'pick', onclick: (e) => openMenu(e.currentTarget, [
-      ...fields.map(field => ({ text: asWords(field), on: field === key, pick: () => changeList(id, 'key', { field }).catch(sorry) })),
-      { text: 'Nothing', hint: 'Whatever is found is a record of its own, also when it is there already', on: !key, pick: () => changeList(id, 'key', { field: '' }).catch(sorry) },
-    ]) }, key ? asWords(key) : 'nothing');
     return [
-      h('div', { class: 'outcome' }, h('div', {}, h('h2', { text: list.name }), h('span', { class: 'stats', text: `${count(n, 'record')} · ${count(fields.length, 'field')} · updated ${when(list.at).replace(/^(Today|Yesterday)/, word => word.toLowerCase())}` }))),
+      h('div', { class: 'outcome' }, h('div', { class: 'grow' }, h('h2', { text: list.name }), h('span', { class: 'stats', text: `${count(n, 'record')} · ${count(fields.length, 'field')} · updated ${when(list.at).replace(/^(Today|Yesterday)/, word => word.toLowerCase())}` })),
+        h('div', { class: 'tools' },
+          h('button', { class: 'btn ghost', title: 'A CSV file, from Numbers, Excel or anywhere else', onclick: () => chooseImport({ into: id }) }, icon('download'), 'Import'),
+          n > 0 && h('button', { class: 'btn ghost', title: 'As a CSV file, for Numbers, Excel or anything else', onclick: () => exportList(id).catch(sorry) }, icon('upload'), 'Export'),
+          h('button', { class: 'btn ghost', 'aria-label': 'More', 'aria-haspopup': 'menu', onclick: (e) => openMenu(e.currentTarget, [
+            { text: 'Give it another name…', pick: () => askName('Name of the list', list.name, (name) => changeList(id, 'name', { name })) },
+            { text: 'Tell records apart by…', hint: key ? `By ${asWords(key)} now: one that is found again is updated, and not added twice` : 'By nothing now: whatever is found is a record of its own', pick: () => openMenu($('listHead').querySelector('.tools > :last-child > svg'), [
+              h('p', { text: 'Tell records apart by' }),
+              ...fields.map(field => ({ text: asWords(field), on: field === key, pick: () => changeList(id, 'key', { field }).catch(sorry) })),
+              { text: 'Nothing', hint: 'Whatever is found is a record of its own, also when it is there already', on: !key, pick: () => changeList(id, 'key', { field: '' }).catch(sorry) },
+            ]) },
+            n > 0 && { text: 'Give each record a code or a link…', hint: 'A line of another list for each, and nobody gets two', pick: () => handOut(id) },
+            { text: 'Take the list away', hint: 'You can have it back right after', pick: () => changeList(id, 'remove').then(() => { location.hash = '#lists'; toast(`${list.name} is gone.`, () => changeList(id, 'restore').then(() => openList(id), sorry)); }, sorry) },
+          ].filter(Boolean)) }, icon('more')))),
       live && h('p', { class: 'summary' }, `${S.question ? 'The run that works on it waits for your answer' : 'A run is working on it now'}. `, toTheRun()),
-      h('p', { class: 'hint summary' }, 'Records are told apart by ', told, key ? ': one that is found again is updated, and not added twice.' : '.'),
       left.length > 0 && h('details', { class: 'more' }, h('summary', { text: `${count(left.length, 'line')} of what was imported did not add up, and ${left.length > 1 ? 'are' : 'is'} not in the list` }), h('pre', { class: 'block', text: left.map(({ line, text }) => `line ${line}:  ${text}`).join('\n') }), h('button', { type: 'button', class: 'link', onclick: () => changeList(id, 'settle').catch(sorry) }, 'I have seen to them')),
       goals.length > 0 && h('dl', { class: 'kv' }, h('dt', { text: 'Goals' }), h('dd', {}, h('div', { class: 'files' }, goals.map(job => h('a', { class: 'file', href: addressOfFile(job.name) }, icon(job.form.every ? 'clock' : 'play'), h('span', { text: job.name }), h('small', { text: job.stands })))))),
-      h('div', { class: 'actions' },
-        h('button', { class: n ? 'btn' : 'btn primary', title: 'A goal that finds more for it', onclick: () => useList({ into: id }) }, icon('spark'), n ? 'Collect more' : 'Collect into it'),
-        n > 0 && h('button', { class: 'btn primary', title: 'A goal that is done for each record by itself', onclick: () => useList({ each: id }) }, icon('order'), 'Do something for each'),
-        h('button', { class: 'btn', onclick: () => chooseImport({ into: id }) }, icon('download'), 'Import'),
-        n > 0 && h('button', { class: 'btn', title: 'As a CSV file, for Numbers, Excel or anything else', onclick: () => exportList(id).catch(sorry) }, icon('upload'), 'Export'),
-        h('button', { class: 'btn ghost', 'aria-label': 'More', 'aria-haspopup': 'menu', onclick: (e) => openMenu(e.currentTarget, [
-          { text: 'Give it another name…', pick: () => askName('Name of the list', list.name, (name) => changeList(id, 'name', { name })) },
-          n > 0 && { text: 'Give each record a code or a link…', hint: 'A line of another list for each, and nobody gets two', pick: () => handOut(id) },
-          { text: 'Take the list away', hint: 'You can have it back right after', pick: () => changeList(id, 'remove').then(() => { location.hash = '#lists'; toast(`${list.name} is gone.`, () => changeList(id, 'restore').then(() => openList(id), sorry)); }, sorry) },
-        ].filter(Boolean)) }, icon('more'))),
     ];
-  }
-  // The goal box with a list in it. (A goal that was typed already stays, unless it was to change something.)
-  function useList(how) {
-    const { folder, each, into, ...f } = readForm();
-    again(folder ? '' : $('goal').value, { ...(folder ? S.defaults : f), ...how });
   }
 
   function drawRecords({ id, fields, records, empty, found, count: n }, find) {
@@ -2225,7 +2374,7 @@
     box.dataset.id = id;
     const beside = records.some(({ more }) => Object.keys(more).length);
     const drawn = redraw(box, [id, fields, records, empty, found, n], () => [
-      !records.length ? h('p', { class: 'empty', text: find ? `No record has ${quoted(find)} in it.` : 'Nothing in it yet. Tell the browser what to collect, import what you have, or add a record yourself.' })
+      !records.length ? h('p', { class: 'empty' }, find ? `No record has ${quoted(find)} in it.` : ['Nothing in it yet. Say what to find and press Start, import what you have, or ', h('button', { type: 'button', class: 'link', onclick: () => $('addRecord').click() }, 'add a record yourself'), '.'])
         : h('div', { class: 'rows list-rows', tabindex: '0' }, h('table', {},
           h('thead', {}, h('tr', {}, h('th'), fields.map(field => h('th', {}, h('button', { type: 'button', 'aria-haspopup': 'menu', onclick: (e) => fieldMenu(e.currentTarget, id, field) }, asWords(field), icon('down')), empty[field] > 0 && h('small', { text: `${lots(empty[field])} empty` }))), beside && h('th', { text: 'More' }))),
           h('tbody', {}, records.map(record => h('tr', { 'data-n': record.n },
@@ -2247,7 +2396,6 @@
       editing = cell;
       let over = false;
       const box = h('textarea', { rows: '1', 'aria-label': asWords(field), spellcheck: 'false' });
-      const fit = () => { box.style.height = 'auto'; box.style.height = `${box.scrollHeight}px`; };
       const leave = async (save, step = 0) => {
         if (over) return;
         over = true;
@@ -2265,7 +2413,7 @@
         drawList();
       };
       box.value = now;
-      box.addEventListener('input', fit);
+      box.addEventListener('input', () => fit(box));
       box.addEventListener('blur', () => leave(true));
       box.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') { e.stopPropagation(); leave(false); }
@@ -2275,7 +2423,7 @@
       cell.replaceChildren(box);
       box.focus();
       box.select();
-      fit();
+      fit(box);
     }
     return cell;
   }
@@ -2316,7 +2464,6 @@
   function drawFile() {
     const { view, name: id } = where();
     const file = view === 'file' && S.files.find(file => file.id === id);
-    placeForm(file);
     if (view !== 'file') return;
     if (!file) {
       $('fileInside').replaceChildren();
@@ -2492,17 +2639,18 @@
 
   // ——— What a run or a job is, and how it stands ————————————————————
   const tag = (text, title, cls = '') => h('span', { class: `tag ${cls}`, text, title });
+  const asUsual = (text, title) => tag(text, title, 'usual');
   // What is not as usual about a run or a job, in a few words each; with `all`, what is usual as well.
   const tagsOf = (f, all) => [
     f.every && tag(sentence(everyWords(f.every))),
     f.each && tag(`For each of ${nameOf(f.each)}`),
     f.into && tag(`Collects into ${nameOf(f.into)}`),
-    f.readOnly ? tag('Only looks', 'It is told to change nothing on any site') : f.autoApprove ? tag('Goes ahead without asking', null, 'caution') : all && tag('Asks first'),
-    f.signedIn ? tag(whose(f), 'It acts as you on the sites that are signed in there') : all && tag(whose(f), 'Nothing is signed in there'),
-    all && tag(f.images ? 'Sees screenshots' : 'Text only'),
-    f.stepAside === false ? tag('Stays in front') : all && tag('Steps aside', 'It waits while you use the Mac. Beside this page its browser stays where it is, and otherwise it is minimized meanwhile'),
+    f.readOnly ? tag('Only looks', 'It is told to change nothing on any site') : f.autoApprove ? tag('Goes ahead without asking', null, 'caution') : all && asUsual('Asks first'),
+    f.signedIn ? tag(whose(f), 'It acts as you on the sites that are signed in there') : all && asUsual(whose(f), 'Nothing is signed in there'),
+    all && asUsual(f.images ? 'Sees screenshots' : 'Text only'),
+    f.stepAside === false ? tag('Stays in front') : all && asUsual('Steps aside', 'It waits while you use the Mac. Beside this page its browser stays where it is, and otherwise it is minimized meanwhile'),
     f.pauseOnUserInput === false && tag('Does not wait for you', 'It uses the mouse and keyboard even while you do', 'caution'),
-    f.model && tag(f.model),
+    f.model && (all ? asUsual : tag)(f.model),
     !all && f.maxTurns && tag(count(Number(f.maxTurns), 'step')),
     !all && f.minutes && tag(count(Number(f.minutes), 'minute')),
   ];
@@ -2519,7 +2667,7 @@
     try {
       await call('POST', '/jobs/save', { goal: $('goal').value, ...readForm(), name });
       $('jobDialog').close();
-      clearForm();
+      wasStarted(boxAt, written(), true);
       openFile(`${name}/table.csv`);
       toast(`${quoted(name)} is with your saved goals`);
     } catch (err) { $('jobError').textContent = sentence(err.message); $('jobError').hidden = false; }
@@ -2599,15 +2747,18 @@
     return { cls: '', face: 'stopped', title: 'Did not finish' };
   }
   const reveal = (body) => call('POST', '/open', body).catch(sorry);
-  // Put a goal in the form: an earlier one to run again, or to carry on with in its folder, or a job's.
-  function again(goal, options, folder) {
-    if (jobNamed(folder) && !form.folder.value && $('goal').value.trim()) typed = [$('goal').value, readForm()];
-    if (options) fillForm(options);
-    putGoal(goal, folder);
-    const id = idOf(jobNamed(folder) ? folder : form.each.value);
-    location.hash = jobNamed(folder) ? addressOfFile(id) : '';
+  // Put a goal in the box where it belongs: an earlier one to run again, or to carry on with in its folder, or a
+  // job's. What somebody had typed there can be had back.
+  function again(goal, options, folder = '') {
+    const list = !jobNamed(folder) && !(options.into && options.each) && listOf(options.into || options.each)?.id;
+    const place = jobNamed(folder) ? `job:${folder}` : list ? `${options.into ? 'into' : 'each'}:${list}` : 'home';
+    const was = left(place);
+    leave(place, whole({ goal, form: { ...options, folder } }));
+    if (list) uses[list] = place.slice(0, 4);
+    location.hash = jobNamed(folder) ? addressOfFile(idOf(folder)) : list ? `#list/${list}` : '';
     route();
     $('goal').focus();
+    if (!place.startsWith('job:') && was.goal.trim() && plainly(was.goal) !== plainly(goal)) offerBack('It took the place of what was in the box.', place, was);
   }
 
   function drawRuns() {
@@ -2630,11 +2781,6 @@
   $('runsSection').addEventListener('toggle', drawRuns);
 
   function drawHome() {
-    if (!filled) {
-      filled = true;
-      setUpForm();
-      fillForm(S.defaults);
-    }
     $('setup').hidden = ready();
     $('setupSub').textContent = S.settings.model ? 'The model is set. It still needs a key.' : 'It takes a model id and, for most servers, a key.';
     $('going').hidden = !S.running;
@@ -2696,12 +2842,12 @@
   const FEED_MOST = 800;   // steps kept on the page; the log has every one
   let run = null;          // what the steps on the page add up to
   function resetRun() {
-    run = { turn: 0, in: 0, out: 0, cached: 0, cost: null, pending: null, noted: null, rows: 0, promptFor: null };
+    run = { turn: 0, in: 0, out: 0, cached: 0, cost: null, pending: null, noted: null, rows: 0, promptFor: null, told: [], unsent: '' };
     $('feed').textContent = '';
     $('log').textContent = '';
     $('feedEmpty').hidden = false;
-    $('tellNote').textContent = '';
     $('askBox').hidden = true;
+    notPassed = '';
     asked = null;
     resultFor = null;
   }
@@ -2783,7 +2929,7 @@
       }
       case 'seen': run.pending?.body.append(h('p', { class: 'detail', text: `The page said ${quoted(e.text)}` })); break;
       case 'finishLine': row({ icon: 'flag', cls: 'flagged', title: 'The finish line was given with the goal', detail: e.text, at: e.at }); break;
-      case 'told': row({ icon: 'message', cls: 'told', title: 'You told it', detail: e.text, at: e.at }); break;
+      case 'told': run.told.push(e.text); row({ icon: 'message', cls: 'told', title: 'You told it', detail: e.text, at: e.at }); break;
       case 'note': if (e.text) row({ icon: 'info', cls: 'info', title: sentence(e.text), at: e.at }); break;
       default: break;
     }
@@ -2813,11 +2959,12 @@
   function drawRun() {
     const going = S.running;
     const done = !going && S.result;
-    $('runBack').textContent = going ? 'Start' : 'A new goal';
     $('runProgress').hidden = !going || Boolean(S.question) || Boolean(S.hold);
     $('live').hidden = Boolean(done);
     $('result').hidden = $('resultMade').hidden = !done;
-    $('tellBox').hidden = !going;
+    // (What was being typed to it when it ended is not for the next one. It is shown with how this one ended.)
+    if (!going && $('tell').value) { run.unsent = $('tell').value.trim(); $('tell').value = ''; fitted = 0; }
+    drawTell();
 
     if (going) {
       const pill = $('statePill');
@@ -2826,6 +2973,7 @@
       if ($('stateText').textContent !== state[1]) $('stateText').textContent = state[1];
       $('stop').disabled = S.stopping;
       $('runGoal').replaceChildren(...theGoal(S));
+      redraw($('runTold'), [run.told, S.unread, keptFor()], () => toldView(run.told, S.unread));
       const o = S.options;
       redraw($('runChips'), o, () => [
         o.job && tag(o.job), o.row && tag(rowOfJob()), o.continued && tag('Continues an earlier run'), tagsOf({ ...o.form, model: o.model }, true),
@@ -2868,7 +3016,8 @@
     if (done && S.result.job) { if (where().view === 'run') location.replace(addressOfFile(S.result.job)); return; }
     if (done) {
       const r = S.result;
-      showResult($('result'), $('resultMade'), { ...r, goal: S.goal, folder: r.folder || null, took: r.took ?? S.endedAt - S.startedAt, files: (r.files || []).map(name => ({ name })), fileCount: (r.files || []).length, options: S.options });
+      const unread = [...S.unread, run.unsent].filter(Boolean);
+      showResult($('result'), $('resultMade'), { ...r, goal: S.goal, told: run.told, unread, folder: r.folder || null, took: r.took ?? S.endedAt - S.startedAt, files: (r.files || []).map(name => ({ name })), fileCount: (r.files || []).length, options: S.options });
     }
     if (going) $('feedEmpty').textContent = 'Getting the browser ready…';
   }
@@ -2889,17 +3038,57 @@
   const answerIt = () => call('POST', '/answer', { text: $('answer').value }).then(soon);
   $('send').addEventListener('click', answerIt);
   $('answer').addEventListener('keydown', (e) => { if (e.key === 'Enter') answerIt(); });
+  // What the person has said to a run, for under its goal. It was for that run. What is to count the next time as well
+  // is put with the goal, in the box that has it: that of its list, or of the first page.
+  function goalIsIn() {
+    const { row, form: { into, each } } = S.options;
+    const list = !row && !each && listOf(into)?.id;
+    return list ? `into:${list}` : plainly(boxes.home?.goal ?? '').startsWith(plainly(S.goal)) ? 'home' : null;
+  }
+  const keptFor = () => (S.options && goalIsIn() ? (boxes[goalIsIn()] ?? left(goalIsIn())).goal : null);
+  function toldView(told, unread = [], itsHere = true) {
+    const goal = itsHere ? keptFor() : null;
+    const add = (text) => {
+      const box = boxes[goalIsIn()] ?? left(goalIsIn());
+      leave(goalIsIn(), { ...whole({ goal: `${box.goal.trimEnd()}\n${text}`, form: box.form }), ...(goalIsIn() === 'home' && { sent: true }) });
+      drawAll();
+    };
+    const line = (text, isRead) => h('li', {}, text, h('small', {}, !isRead && (S.running ? 'It reads this before its next step. ' : 'It ended before it read this. '),
+      goal !== null && (`\n${goal}\n`.includes(`\n${text}\n`) ? 'Kept for next time.' : h('button', { type: 'button', class: 'link', title: 'It is added to the goal, for the next run', onclick: () => add(text) }, 'Keep it for next time'))));
+    return [...told.map(text => line(text, true)), ...unread.map(text => line(text, false))];
+  }
+  let notPassed = '';      // why what was typed did not get there
+  let fitted = 0;          // how wide the field was when it got its height
+  function drawTell() {
+    // (While it asks something there is one field on the page, and that is for the answer.)
+    const hide = !S.running || (Boolean(S.question) && !$('tell').value);
+    $('run').classList.toggle('going', !hide);
+    $('tellBox').hidden = hide;
+    if (hide) return;
+    const { clientWidth } = $('tell');
+    if (clientWidth && clientWidth !== fitted) { fit($('tell')); fitted = clientWidth; }
+    const [waits, last] = [S.unread.at(-1), run.told.at(-1)];
+    const { row } = S.options;
+    $('tellNote').textContent = notPassed || (waits ? 'Passed on. It reads that before its next step.' : last && !$('tell').value ? 'It has read that.' : `It reads this before its next step${row && row.at < row.of ? ', and so do the records after it' : ''}.`);
+    $('tellSend').disabled = !$('tell').value.trim();
+    $('tellSend').classList.toggle('primary', !$('tellSend').disabled);
+  }
   async function tellIt() {
+    const text = $('tell').value.trim();
+    if (!text) return;
     try {
-      await call('POST', '/tell', { text: $('tell').value });
-      $('tell').value = '';
+      await call('POST', '/tell', { text });
+      $('tell').value = notPassed = '';
+      fitted = 0;
       wroteAt = 0;         // what they had to write is written: it goes on
-      const { row } = S.options;
-      $('tellNote').textContent = `Passed on. It reads it before its next step${row && row.at < row.of ? ', and so do the records after it' : ''}.`;
-    } catch (err) { $('tellNote').textContent = sentence(err.message); }
+      soon();
+    } catch (err) { notPassed = sentence(err.message); }
+    drawTell();
   }
   $('tellSend').addEventListener('click', tellIt);
-  $('tell').addEventListener('keydown', (e) => { if (e.key === 'Enter') tellIt(); });
+  $('tell').addEventListener('input', () => { notPassed = ''; fitted = 0; drawTell(); });
+  window.addEventListener('resize', () => { if (S) drawTell(); });
+  $('tell').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); tellIt(); } });
 
   // The three views of what the run did.
   const TABS = { tabSteps: 'paneSteps', tabLog: 'paneLog', tabPrompt: 'panePrompt' };
@@ -2969,7 +3158,7 @@
   // It is drawn again when the job it is of has changed: a row was settled, say.
   function showResult(box, under, r) {
     const job = jobNamed(r.folder?.split('/')[0]);
-    redraw(box, [r, job, S.running, S.files.filter(file => file.run === r.folder), S.lists.map(({ id, name }) => [id, name])], () => resultView(r, job));
+    redraw(box, [r, job, S.running, r.unread && keptFor(), S.files.filter(file => file.run === r.folder), S.lists.map(({ id, name }) => [id, name])], () => resultView(r, job));
     drawMade(under, r);
   }
   // What a run made is under it: its texts to read, and its pictures. (Tables are lists.)
@@ -3009,9 +3198,12 @@
     const main = saved.find(file => file.columns);
     const { saved: into } = r;   // what it collected into a list
     const inList = into && S.lists.some(({ id }) => id === into.list);
+    const well = r.success === true;
+    // (Of an earlier run only its goal and its list are known. And going ahead without asking is chosen each time.)
+    const can = r.options && !r.options.form.autoApprove;
     const line = (name, ...said) => [h('dt', { text: name }), h('dd', ...said)];
     const lines = [
-      r.goal && line('Goal', {}, table ? asRead(r.goal) : r.goal),
+      r.goal && line('Goal', {}, table ? asRead(r.goal) : r.goal, (r.told?.length > 0 || r.unread?.length > 0) && h('ul', { class: 'told' }, toldView(r.told, r.unread, Boolean(r.unread)))),
       // One that was changed shows where it started, and why it moved.
       r.finishLine && line('Finish line', { text: r.finishLine },
         versions.length > 1 && h('small', { text: `It was first: ${versions[0].line} Changed because: ${versions.at(-1).why || 'no reason was given'}` })),
@@ -3037,15 +3229,24 @@
       h('div', { class: 'actions' },
         job && jobButtons(job, 'btn primary'),
         table && h('a', { class: 'btn primary', href: addressOfFile(table.name) }, icon('order'), `Back to ${table.name}`),
-        !itsJob && (inList || main) && h('a', { class: 'btn primary', href: addressOfFile(inList ? into.list : main.id) }, icon('table'), `Look at ${nameOf(inList ? into.list : main.id)}`),
-        !itsJob && r.folder && r.goal && h('button', { class: 'btn', title: 'Carry on in the same folder, from the files it holds', onclick: () => again(r.goal, formAgain(r), r.folder) }, icon('again'), 'Continue it'),
-        !itsJob && r.goal && h('button', { class: 'btn', title: 'Put the goal back in the form, for a new run', onclick: () => again(r.goal, formAgain(r)) }, 'Run it again'),
+        !itsJob && r.goal && !well && can && h('button', { class: 'btn primary', disabled: S.running, title: 'The same goal once more, in the same way', onclick: once(() => sameAgain(r)) }, icon('play'), 'Try again'),
+        !itsJob && (inList || main) && h('a', { class: well || !can ? 'btn primary' : 'btn', href: addressOfFile(inList ? into.list : main.id) }, icon('table'), `Look at ${nameOf(inList ? into.list : main.id)}`),
+        !itsJob && r.goal && well && can && h('button', { class: 'btn', disabled: S.running, title: 'The same goal once more, in the same way', onclick: once(() => sameAgain(r)) }, icon('play'), 'Run it again'),
+        !itsJob && r.goal && h('button', { class: 'btn', title: 'Put it in the box, to change it or to start it', onclick: () => again(goalAgain(r), formAgain(r)) }, can ? 'Change the goal' : 'Use the goal again'),
+        !itsJob && r.folder && r.goal && h('button', { class: 'btn ghost', title: 'Carry on in the same folder, from the files it holds', onclick: () => again(goalAgain(r), formAgain(r), r.folder) }, icon('again'), 'Continue it'),
         r.folder && h('button', { class: 'btn ghost', onclick: () => reveal({ folder: r.folder }) }, icon('folder'), 'Show in the Finder')),
     ];
   }
 
   // Its options again. (Of an earlier run only its list is known.)
-  const formAgain = (r) => r.options?.form ?? (r.saved && { ...S.defaults, ...asWhom(), into: r.saved.list });
+  const formAgain = (r) => r.options?.form ?? { ...S.defaults, ...asWhom(), ...(r.saved && { into: r.saved.list }) };
+  // And its goal: with what the person told it, where they said that it is for the next time too.
+  function goalAgain(r) {
+    const kept = (r.unread && keptFor()) || '';
+    return plainly(kept).startsWith(plainly(r.goal)) ? kept : r.goal;
+  }
+  // (What is set once, under Settings, is as it is now.)
+  const sameAgain = (r) => begin({ goal: goalAgain(r), ...Object.fromEntries(Object.entries(r.options.form).filter(([name]) => !S.usual.includes(name))), folder: r.options.continued ? r.folder : '' });
   let earlier = null;
   const drawEarlier = () => { if (earlier) showResult($('earlierHead'), $('earlierMade'), earlier); };
   async function loadEarlier(name) {
@@ -3188,6 +3389,7 @@
     try {
       const saved = await call('POST', '/settings', body);
       Object.assign(S, saved);
+      boxes = await call('GET', '/boxes');   // (they are with the lists, which may be in another folder now)
       // The phone page was just switched on: its address is shown before the dialog goes.
       const showAddress = saved.view && $('viewBox').hidden;
       fillView();
@@ -3254,7 +3456,7 @@
     rows.forEach((row, y) => { for (let x = 0; x < row.length; x++) if (row[x] === '1') pen.fillRect((x + margin) * square, (y + margin) * square, square, square); });
   }
 
-  poll();
+  call('GET', '/boxes').then((all) => { boxes = all; }, () => { /* then they are empty */ }).then(poll);
 }
 </script>
 </html>

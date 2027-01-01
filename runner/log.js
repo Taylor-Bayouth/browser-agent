@@ -82,7 +82,7 @@ function readBack(dir) {
 
 // What a run folder says about the run that last used it, for whoever lists
 // earlier runs (the start page): { goal, started, status, success, tripwire,
-// summary, finishLine, filled, saved, proof, turns, tokens, cost, files }, or null when the folder
+// summary, finishLine, told, filled, saved, proof, turns, tokens, cost, files }, or null when the folder
 // has no log. A run that never ended (it is still going, or the program was
 // ended) has no status. A log written before the outcome line existed gives its
 // status and summary, and no success.
@@ -97,10 +97,11 @@ function readRun(dir) {
   const lines = text.split('\n');
   const lastStarting = (mark, from = 0, to = lines.length) => { for (let i = to - 1; i >= from; i--) if (lines[i].startsWith(mark)) return i; return -1; };
   const at = lastStarting(GOAL);
-  const run = { goal: at < 0 ? '' : lines[at].slice(GOAL.length), started: null, status: null, success: null, tripwire: null, summary: '', finishLine: null, filled: null, saved: null, proof: null, turns: null, tokens: null, cost: null, files: [] };
+  const run = { goal: at < 0 ? '' : lines[at].slice(GOAL.length), started: null, status: null, success: null, tripwire: null, summary: '', finishLine: null, told: [], filled: null, saved: null, proof: null, turns: null, tokens: null, cost: null, files: [] };
   if (at > 0 && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(lines[at - 1])) run.started = lines[at - 1];
   const line = lastStarting(FINISH, at + 1);
   if (line >= 0) run.finishLine = lines[line].slice(FINISH.length);
+  run.told = lines.slice(at + 1).filter(line => line.startsWith(TOLD)).map(line => line.slice(TOLD.length));
   const back = lastStarting(FILLED, at + 1);
   if (back >= 0) try { run.filled = JSON.parse(lines[back].slice(FILLED.length)); } catch { /* the program was ended while it wrote this */ }
   const listed = lastStarting(LISTED, at + 1);
