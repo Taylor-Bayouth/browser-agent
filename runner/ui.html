@@ -3378,7 +3378,7 @@
     const versions = r.finishLines || [];
     const files = (r.files || []).filter(({ name }) => !IS_PICTURE.test(name));   // (those are shown under it)
     const FILES_SHOWN = 14;
-    const UNSEEN_SHOWN = 5;   // email addresses that came up nowhere
+    const UNSEEN_SHOWN = 5;   // email addresses that no page showed
     const saved = S.files.filter(file => file.run === r.folder);
     const main = saved.find(file => file.columns);
     const { saved: into } = r;   // what it collected into a list

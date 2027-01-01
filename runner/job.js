@@ -560,7 +560,7 @@ async function goThrough(job, opts) {
     let heard = 0;
     const result = await (opts.run || run)(settings.goal, {
       finishedWhen: `What the goal asks is done${settings.each ? ' for this one row' : ''}.`,
-      ...(settings.each && DEFAULTS), ...passing(opts), ...settings, runsDir: path.dirname(dir), fill: job.fill, found: Boolean(job.list), autoApprove, dir: folder, ownTab: true, values: job.toldOf(row),
+      ...(settings.each && DEFAULTS), ...passing(opts), ...settings, runsDir: path.dirname(dir), fill: job.fill, autoApprove, dir: folder, ownTab: true, values: job.toldOf(row),
       notes: path.join(dir, 'notes.md'),
       onAct: settings.readOnly ? undefined : () => { record.keep(entry); acted = true; },
       hear: opts.hear && (() => { told.push(...opts.hear()); return told.slice(heard, heard = told.length); }),

@@ -45,10 +45,8 @@ export interface RunOptions {
   ownTab?: boolean;
   /** Texts the run works with, by name. The model is shown them as information, those that the goal names first and the beginning of a long one, and {{name}} in what it types or in an address it loads is replaced with the text itself. */
   values?: Record<string, string>;
-  /** What the run hands back: done has to give a text for each name, and the result has them in `filled`. An email address in them has to be one that the run was given, that a page showed, or that it has used itself: any other is left out, and the summary says so. */
+  /** What the run hands back: done has to give a text for each name, and the result has them in `filled`. An email address in them has to be one that a page showed, or that the run was given: any other is left out, and the summary says so. */
   fill?: string[];
-  /** All that `fill` names is to be found, such as for a list: one that the run has used itself does not count either. Default off. */
-  found?: boolean;
   /** A list to collect into, by its name or id: the model saves records in it, by field. See ./lists.js. */
   into?: string;
   /** The fields of that list. Needed only when there is no list of that name yet: then it is made. */

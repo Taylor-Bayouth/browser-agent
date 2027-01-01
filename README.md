@@ -345,9 +345,10 @@ thing, and you never have to look for a file.
   that only says that there is none, such as "N/A" or "not listed", counts as missing, unless you typed it.
 - **An email address is saved only when a page showed it**, or you gave it yourself. Mail to one that the browser
   worked out from a name and a domain bounces, so that is left out, and the result names it when none was found in
-  its place. To check an address, open the page it is from: click the number of its record. That a page shows it
-  does not mean that somebody reads what is sent to it. Phone numbers and links are not checked that way, and
-  neither is a file that a run writes.
+  its place. It has to stand there as an address: one that is spelled `jane [at] hart [dot] com`, or is only in a
+  picture or a file, is left out as well. To check one, open the page it is from: click the number of its record.
+  That a page shows it does not mean that it is right: a search also shows what was typed into it. Phone numbers
+  and links are not checked that way, and neither is a file that a run writes.
 - **Look at it, search it, change it** on its page. Click a text to change it. What you typed yourself stays:
   no run and no import writes over it.
 - **One field tells records apart**, such as `email`: who is found again is updated, and not
@@ -539,7 +540,7 @@ was asleep does what was due when it wakes.
 | | `--images` | Also show the model the screenshots it takes. Only for a model that can read images. `capture_burst` and `keep_frame` are offered only with it. On the start page it is a switch under Settings, on by default. |
 | | `--max-turns <n>`, `--minutes <n>` | Defaults to 1000 turns and 120 minutes of working time. At the time limit the runner cancels a pending model request and stops starting tool calls. A tool call already underway can finish. Time spent waiting for your answer is excluded. |
 | | `--read-only` | The model is told to look things up and change nothing on any site. It is not a lock. On the start page: "only looks". |
-| | `--fill <names>` | What to hand back, with commas between. Printed as JSON; for a job, columns of its table. An email address in it has to be one that came up, as in a [list](#lists), or that the run has used itself, such as to sign up. |
+| | `--fill <names>` | What to hand back, with commas between. Printed as JSON; for a job, columns of its table. An email address in it has to be one that a page showed, as in a [list](#lists). |
 | | `--proof <text>` | When you know the words that show that it worked: count the goal as met only if they came up on a page after the model did something. Without it the model quotes what the page said, and the runner checks that it saw that come up. |
 | | `--into <list>`, `--fields <names>`, `--required <names>` | Save what it finds as records in this [list](#lists). With `--fields` the list is made when there is none of that name. `--required` says which of them every record needs: one without is kept as incomplete, and does not count. |
 | | `--extras` | With `--into`: also keep what else is useful about a record and has no field. |

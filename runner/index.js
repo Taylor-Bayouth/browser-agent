@@ -24,7 +24,7 @@
 // This file is the loop. What the loop goes through has files of its own:
 //   prompt.js         what the model is told, and the tools it is given
 //   collecting.js     saving records in one of the user's lists (lists.js)
-//   emails.js         which email addresses came up: no other is saved
+//   emails.js         whether an email address stood on a page: no other is saved
 //   conversation.js   the messages, and which of them are still shown whole
 //   files.js          the run's folder, and the model's file tools
 //   log.js            the run's log, written and read back
@@ -45,11 +45,11 @@ const { cleanUrl } = require('../lib/url');
 const { StatusIcon, iconStatus } = require('../lib/status-icon');
 const { isNote } = require('../lib/faces');
 const { clean, oneLine, squash, plural, dollars } = require('./words');
-const { LOG_NAME, SHORTENED_MARK, runsFolder, isJob, newRunDir, filesIn, folderCount, fileTools, readNotes, addNote } = require('./files');
+const { SHORTENED_MARK, runsFolder, isJob, newRunDir, filesIn, folderCount, fileTools, readNotes, addNote } = require('./files');
 const { openLog, readBack, readRun, FINISH, CHANGED, TOLD, FILLED, SAID, LISTED } = require('./log');
 const { SYSTEM, toolsFor, keysFor, openingText, ruleOf } = require('./prompt');
 const { openCollecting } = require('./collecting');
-const { createSeen, onlyKnown } = require('./emails');
+const { NO_GUESS, createSeen, onlyKnown } = require('./emails');
 const { createConversation } = require('./conversation');
 const { createStandIns } = require('./standins');
 const { createCanary } = require('./canary');
@@ -177,16 +177,14 @@ function createTrail() {
 //              it types or in an address it loads is replaced with the text itself
 //   fill       [name, …]: what the run hands back. done then asks for a text for
 //              each, and the result has them in `filled`. An email address in them has
-//              to be one that came up, or that the run has used itself: see ./emails.js
-//   found      what `fill` names is to be found, such as for a list: then one that the
-//              run has used itself does not count either (off by default)
+//              to be one that a page showed: see ./emails.js
 //   into       the list that what it finds goes into, by its name or its id (see
 //              ./lists.js). The model then saves records by their fields, and the
 //              result says in `saved` how many. `fields` are those to make the list
 //              with when there is none of that name, `required` those of them that a
 //              record has to have a text for, or it does not count, and with `extras` a
 //              record can also hold what the fields have no place for. An email address
-//              is saved only when it came up
+//              is saved only when a page showed it
 //   proof      a text that a page shows only once the goal is met, such as
 //              "Message sent" (it may hold {{name}}). The run counts as a success
 //              only if the runner saw it come up after the run did something.
@@ -228,8 +226,8 @@ function createTrail() {
 // fill, or null when nothing was, and `filledFrom` the page that showed the email address
 // in them, if there is one. `saved` is { list, name, added, updated } of a run that
 // collected into a list, or null. If there are any, it also has how many of its records are
-// `incomplete`, and in `unseen` the email addresses that were left out because they came up
-// nowhere, where nothing was found in their place. `proof` has the words that came up on a page and show
+// `incomplete`, and in `unseen` the email addresses that were left out because no page showed
+// them, where nothing was found in their place. `proof` has the words that came up on a page and show
 // that it worked, as the runner saw them: '' when it changed something and none did,
 // null when there was nothing to show. `stopChosen` says that the user stopped the run,
 // and `leftOpen` that a page was left open for the user.
@@ -246,7 +244,7 @@ async function run(goal, opts = {}) {
   const guest = !opts.browser && opts.signedIn === false;
   let onSave = () => {};
   let hereNow = () => null;
-  const seen = createSeen();         // the email addresses that came up: no other counts (see ./emails.js)
+  const seen = createSeen();         // the text of the pages: an email address has to stand there (see ./emails.js)
   const list = opts.into ? openCollecting(opts, opts.runsDir || runsFolder(), { here: () => hereNow(), onSave: (saved) => onSave(saved), seen }) : null;
   // Stop from the caller (opts.signal) or from the menu bar icon.
   const stopper = new AbortController();
@@ -256,10 +254,8 @@ async function run(goal, opts = {}) {
   if (isJob(dir)) throw new Error(`${dir} is the folder of a job, not of a run: carry on with it as a job (--job ${path.basename(dir)}), or give the run another folder`);
   fs.mkdirSync(dir, { recursive: true });
   const earlier = filesIn(dir);
-  // The files that no model wrote, with where they are from: what the user had put there, and what was downloaded.
-  const theirs = new Map(fs.existsSync(path.join(dir, LOG_NAME)) ? [] : earlier.map(name => [name, '']));
   const before = readBack(dir);
-  seen.given([goal, ...standIns.values.map(({ text }) => text), ...before.told].join('\n'));
+  seen.add([goal, ...standIns.values.map(({ text }) => text), ...before.told].join('\n'));   // (one that the user gives it counts too)
   const { log, say, mark, ...logbook } = openLog(dir, opts.log);
 
   const now = opts.now || Date.now;
@@ -387,7 +383,7 @@ async function run(goal, opts = {}) {
       if (!page) return;
       if (!acted) pages.length = 0;
       pages.push({ text: seenOn(page), typing });
-      seen.shown([page.title, page.dialog?.message, page.listing ?? page.text].join('\n'), page.url);
+      seen.add([page.title, page.dialog?.message, page.listing ?? page.text].join('\n'), page.url);
     };
     const cameUp = (words) => pages.some(({ text, typing }, i) => i > 0 && !typing && text.includes(words) && !pages[i - 1].text.includes(words));
     // A notice can come up a moment after the model says it is done.
@@ -448,8 +444,6 @@ async function run(goal, opts = {}) {
         if (name === 'navigate' && typeof rest.url === 'string') rest.url = standIns.forAddress(rest.url);
       } catch (err) { return answer(call, `error: ${err.message}`); }
       checkStop();   // looking up a password can take working time too
-      if (typeof rest.text === 'string') seen.typed(rest.text, trail.page?.url);
-      if (typeof rest.url === 'string') seen.loaded(rest.url);
       if (!acted && canChange(name)) { opts.onAct?.(); acted = true; }
       const result = standIns.hidePasswords(await browser.call(args ? { ...call, function: { ...call.function, arguments: JSON.stringify(rest) } } : call));
       const ok = result.ok !== false;
@@ -457,12 +451,11 @@ async function run(goal, opts = {}) {
       if (result.page) conversation.show(result.message, result.summary, { kind: 'page' });
       else if (ok && PAGE_READS.has(name)) {
         conversation.show(result.message, `${result.summary.split('\n')[0]} … (shortened since; read it again to see it)`, { kind: 'text', url: trail.here });
-        seen.shown(result.summary, trail.page?.url);
+        seen.add(result.summary, trail.page?.url);
       } else messages.push(result.message);
       trail.add(result.page, ok && name !== 'read_page');
       took(result.page, name === 'type' && rest.submit !== true);
       if (ok && result.openedTabId) openedTabs.add(result.openedTabId);
-      if (result.file) theirs.set(path.basename(result.file.path), result.file.sourceUrl);
       images.push(...(result.image ? [result.image] : []), ...(result.images || []));
       if (result.image || result.file) lastSaved = turn;
       return { ok, stops: result.differs && 'did not leave the field holding what was typed' };
@@ -472,7 +465,6 @@ async function run(goal, opts = {}) {
     // goes out of date), or throws an Error whose message is the answer.
     const own = {
       ...fileTools(dir, (name, lines, replaced) => {
-        theirs.delete(name);
         written.delete(name);
         written.set(name, lines);
         lastSaved = turn;
@@ -505,7 +497,6 @@ async function run(goal, opts = {}) {
         call.function.arguments = JSON.stringify({ records: args.records.slice(0, 1), saved_as_well: `${args.records.length - 1} more: the list has them all` });
       }
       if (typeof said === 'string') return answer(call, `ok: ${said}`);
-      if (name === 'read_file' && theirs.has(args.name)) seen.shown(said.text, theirs.get(args.name));
       log(`  ${said.logged}`);
       conversation.show({ role: 'tool', tool_call_id: call.id, content: `ok: ${said.text}` }, said.short, said);
       return { ok: true };
@@ -524,7 +515,7 @@ async function run(goal, opts = {}) {
       try { reply = await opts.ask(clean(question)); } finally { waited += now() - asked; asking = false; }
       checkStop();
       await browser.toFront?.();
-      seen.given(reply);
+      seen.add(reply);
       return answer(call, `the user answered: ${reply || '(nothing)'}`);
     };
 
@@ -532,15 +523,13 @@ async function run(goal, opts = {}) {
       const met = args.success === true;
       const values = args.values || {};
       if (met && [...wanted.keys()].some(key => values[key] === undefined)) return answer(call, `error: values must hold ${[...wanted.keys()].join(', ')}: what you wrote, or what the pages show, or an empty text for what they do not show`);
-      // An email address that came up nowhere can be put right once, and is left out then. (What goes into a list is found.
-      // Anything else can also be what the run has used itself, such as an address that it signed up with.)
-      const counts = (address) => seen.has(address) || (!opts.found && seen.isOwn(address));
+      // An email address that no page showed can be put right once, and is left out then.
       const text = (value) => clean(typeof value === 'string' ? value : JSON.stringify(value ?? '')).trim();
-      const back = [...wanted].map(([key, name]) => [name, onlyKnown(text(values[key] ?? ''), name, counts)]);
+      const back = [...wanted].map(([key, name]) => [name, onlyKnown(text(values[key] ?? ''), seen.has)]);
       const unseen = [...new Set(back.flatMap(([, { out }]) => out))];
       if (unseen.length && !refused) {
         refused = true;
-        return answer(call, `error: no page that you opened shows ${unseen.join(' or ')}. Open one that does, or give an empty text for it: never work an address out.`);
+        return answer(call, `error: the text of no page that you opened shows ${unseen.join(' or ')}. Find the real one on a page, or give an empty text for it. ${NO_GUESS}`);
       }
       let success = met;
       if (met && asked) {
@@ -609,7 +598,7 @@ async function run(goal, opts = {}) {
       for (const words of heard.map(text => clean(text).trim()).filter(Boolean)) {
         mark(TOLD, words);
         say(`${TOLD}${words}`);
-        seen.given(words);
+        seen.add(words);
         conversation.say(`From the user, while you work: ${words}`);
       }
       takeStatusOut = conversation.say(statusText());

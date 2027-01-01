@@ -54,16 +54,18 @@ const NONE = new RegExp(`^[\\s"'([{<*]*(?:${[
   '(?:not?|none|could not|couldn[\'’]t)\\b[^.,;!?\\n]{0,30}\\b(?:find|found|listed|shown|given|provided|specified|stated|disclosed|available|known|published|public)(?: (?:on|in|at|by|from|to|it)\\b[^.,;!?\\n]{0,30})?',
   'not on (?:the |this |its |their )?(?:page|site|website)',
 ].join('|')})[\\s"')\\]}>*.!]*$`, 'i');
-const saysNone = (field, text) => (isForEmail(field) ? !addressesIn(text, field).length : text.length < 100 && NONE.test(text) && !(text && /stock|avail|status/i.test(field)));
+const saysNone = (field, text) => (isForEmail(field) ? !addressesIn(text).length : text.length < 100 && NONE.test(text) && !(text && /stock|avail|status/i.test(field)));
 // What a record goes by, of the text in its key field. (Two that both say that there is none are not the same one for that.)
 const keyOf = ({ key, values }) => {
   const text = textOf(values[key]);
-  if (isForEmail(key)) return addressesIn(text, key)[0] ?? '';
+  if (isForEmail(key)) return addressesIn(text)[0] ?? '';
   return saysNone('', text) ? '' : squash(text).replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '');
 };
 // The field that goes by a name: one that there is, or that had it until it got another. So what names a field, such as
 // a goal that was saved, or a run that is going, need not be told when a person gives that another name.
 const fieldIn = ({ fields, was }, name) => fields.find(field => same(field, name)) ?? fields.find(field => field === was.get(squash(name)));
+const textsOf = ({ values, more = {} }) => [...Object.values(values), ...Object.values(more)];
+const hasAddress = (record) => textsOf(record).some(text => addressesIn(text).length);
 // What a person knows a record by: the text that it goes by, or else the first one that it has.
 const labelOf = ({ fields, key }, { values }) => oneLine(keyOf({ key, values }) ? values[key] : fields.map(field => values[field]).find(Boolean)).slice(0, 60);
 // Which of these fields a record has nothing for. What a person has typed is taken at its word.
@@ -193,7 +195,8 @@ function createLists(runsDir) {
     return readList(dir);
   }
 
-  // Records that were found, or imported: { values, more, page }. One whose key stands in the list
+  // Records that were found, or imported: { values, more, page, at }. `page` is the one that showed its email address, and
+  // `at` the one that the run was at, which is where a record is from when it has no address. One whose key stands in the list
   // already is that one, and what is new of it takes the place of what was there; but for what a
   // person has typed, which nobody else changes. An empty text says nothing. (`left` as for create.)
   // An incomplete one may have no key to go by: that is the one whose number is given (`n`), or the one that has the same
@@ -219,7 +222,7 @@ function createLists(runsDir) {
     let next = list.next;
     const [added, updated, numbers] = [[], [], []];
     let [unchanged, empty] = [0, 0];
-    for (const { n: number, values: texts = {}, more = {}, page } of found) {
+    for (const { n: number, values: texts = {}, more = {}, page, at } of found) {
       const values = {};
       const extras = {};
       for (const [name, value] of [...Object.entries(texts), ...Object.entries(more)]) {
@@ -237,7 +240,7 @@ function createLists(runsDir) {
       const n = known ?? was;
       numbers.push(n ?? next);
       if (n === undefined) {
-        entries.push({ put: next, values, ...(Object.keys(extras).length && { more: extras }), ...(page && { page }), ...(hand && { hand }) });
+        entries.push({ put: next, values, ...(Object.keys(extras).length && { more: extras }), ...((page || at) && { page: page || at }), ...(hand && { hand }) });
         now.set(next, { n: next, values, more: extras, hand: new Set(hand ? Object.keys(values) : []) });
         if (key) byKey.set(key, next);
         if (isOpen(now.get(next))) open.add(next);
@@ -256,7 +259,8 @@ function createLists(runsDir) {
       const news = (texts, before, mine) => Object.fromEntries(Object.entries(texts).filter(([name, text]) => (before[name] ?? '') !== text && !stays(name, before[name], text, mine)));
       const [changed, extra] = [news(values, last.values, last.hand), news(extras, last.more)];
       if (!Object.keys(changed).length && !Object.keys(extra).length) { unchanged++; continue; }
-      entries.push({ put: n, values: changed, more: extra, ...(page && { page }), ...(hand && { hand }) });
+      const from = page || (last.page && hasAddress(last) ? '' : at);   // (the page that showed its address stays)
+      entries.push({ put: n, values: changed, more: extra, ...(from && { page: from }), ...(hand && { hand }) });
       now.set(n, { ...last, values: { ...last.values, ...changed }, more: { ...last.more, ...extra }, hand: new Set([...last.hand, ...(hand ? Object.keys(changed) : [])]) });
       if (key) byKey.set(key, n);
       if (!isOpen(now.get(n))) open.delete(n);
@@ -380,4 +384,4 @@ function createLists(runsDir) {
   return { all, find, get, create, add, fill, change, exported, sources, isGone };
 }
 
-module.exports = { createLists, fieldNames, fieldIn, guessKey, labelOf, FOLDER };
+module.exports = { createLists, fieldNames, fieldIn, guessKey, labelOf, textsOf, hasAddress, FOLDER };

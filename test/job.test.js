@@ -214,26 +214,25 @@ async function pageWith(complete) {
     assert.match(read('Write'), /it is incomplete: phone is missing/);
   });
 
-  await test('an email address that a job finds for a record goes into the list only when a page showed it', async () => {
+  await test('an email address that a job finds goes into its list, or its table, only when a page showed it', async () => {
     const { go, runsDir, read } = place();
     fs.mkdirSync(runsDir, { recursive: true });
     const lists = createLists(runsDir);
     const { id } = lists.create({ name: 'People', fields: ['name'], required: ['email'], rows: ['Ada', 'Bob'].map(name => ({ values: { name } })) });
-    // (It types what it has worked out into a search, and hands that back, also when it is told.)
+    // (It hands back what it has worked out, also when it is told.)
     const complete = async ({ messages }) => {
       const [, name] = /^- name: "(.*)"$/m.exec(messages[1].content);
       const email = `${name.toLowerCase()}@hart.test`;
-      return { message: { role: 'assistant', content: null, tool_calls: [...(messages.length > 2 ? [] : [call('type', { memo: 'm', ref: '@e1', text: email })]), call('done', { success: true, changed: false, summary: 'Found it.', values: { email } })] } };
+      return { message: { role: 'assistant', content: null, tool_calls: [call('done', { success: true, changed: false, summary: 'Found it.', values: { email } })] } };
     };
     const find = { each: id, goal: 'Find the email of {{name}}', fill: ['email'], readOnly: true, complete, browser: showing('Ada@hart.test') };
     await go('Look up', find);
     assert.deepEqual([...lists.get(id).records.values()].map(({ values, page }) => [values.email, page]), [['ada@hart.test', 'https://shop.test/a'], ['', '']], 'with the page that showed it');
     assert.deepEqual([...lists.get(id).lacks.keys()], [2]);
     assert.match(read('Look up'), /Left out, because no page showed it: bob@hart\.test/);
-    // In a table of the user's own it can be one that the run has made for it.
-    fs.writeFileSync(path.join(runsDir, 'own.csv'), 'name\nBob\n');
-    await go('Sign up', { ...find, each: path.join(runsDir, 'own.csv') });
-    assert.match(read('Sign up'), /^Bob,bob@hart\.test,done/m);
+    fs.writeFileSync(path.join(runsDir, 'own.csv'), 'name\nAda\nBob\n');
+    await go('In a table', { ...find, each: path.join(runsDir, 'own.csv') });
+    assert.match(read('In a table'), /^Ada,ada@hart\.test,done.*\nBob,,done.*Left out, because no page showed it: bob@hart\.test/m);
   });
 
   await test('a field for email addresses holds addresses: any other text there is none, and a record goes by the address in it', () => {
