@@ -61,7 +61,8 @@ What the goal is held to:
   --fill <names>      what to hand back, with commas between: --fill "price, in stock".
                       They are printed as JSON, or fill columns of a job's table
   --into <list>       collect what it finds into this list: records with fields, which
-                      are on the start page. One that is there already is updated
+                      are on the start page. One that is there already is updated. An
+                      email address is saved only when a page showed it
   --fields <names>    the fields of that list, to make it with when there is none
                       of that name: --into Contacts --fields "name, email, phone"
   --required <names>  those of them that every record needs: one without is kept
@@ -283,7 +284,7 @@ async function main() {
   if (result.filled) console.error(result.summary);
   console.log(result.filled ? JSON.stringify(result.filled, null, 2) : result.summary);
   if (result.success && result.proof === '') console.error('\nNothing on the page confirmed it: have a look yourself.');
-  if (result.saved) console.error(`\nlist ${result.saved.name}: ${result.saved.added} added, ${result.saved.updated} updated${result.saved.incomplete ? `, ${result.saved.incomplete} incomplete` : ''}`);
+  if (result.saved) console.error(`\nlist ${result.saved.name}: ${result.saved.added} added, ${result.saved.updated} updated${result.saved.incomplete ? `, ${result.saved.incomplete} incomplete` : ''}${result.saved.unseen ? `\nleft out, because no page showed ${result.saved.unseen.length > 1 ? 'them' : 'it'}: ${result.saved.unseen.join(', ')}` : ''}`);
   if (result.finishLine) console.error(`\nfinish line: ${result.finishLine}`);
   if (result.finishLines?.length > 1) console.error(`it was first: ${result.finishLines[0].line}\nchanged because: ${result.finishLines.at(-1).why || 'no reason was given'}`);
   // A folder of hundreds is counted, not spelled out.

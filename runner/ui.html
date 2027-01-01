@@ -2566,7 +2566,7 @@
     const now = values[field] ?? '';
     const missing = lacks?.includes(field);
     const shows = (text) => h('div', { text: text || (missing ? 'missing' : '') });
-    const cell = h('td', { tabindex: '0', class: missing ? 'missing' : null, title: missing && now ? 'This only says that there is none' : null, 'aria-label': `${asWords(field)}: ${now || (missing ? 'missing' : 'empty')}`, onclick: () => edit(), onkeydown: (e) => { if (e.key === 'Enter' && e.target === cell) { e.preventDefault(); edit(); } } }, shows(now));
+    const cell = h('td', { tabindex: '0', class: missing ? 'missing' : null, title: missing && now ? `There is no ${asWords(field)} in this` : null, 'aria-label': `${asWords(field)}: ${now || (missing ? 'missing' : 'empty')}`, onclick: () => edit(), onkeydown: (e) => { if (e.key === 'Enter' && e.target === cell) { e.preventDefault(); edit(); } } }, shows(now));
     function edit() {
       if (editing === cell || !getSelection().isCollapsed) return;
       editing = cell;
@@ -3378,6 +3378,7 @@
     const versions = r.finishLines || [];
     const files = (r.files || []).filter(({ name }) => !IS_PICTURE.test(name));   // (those are shown under it)
     const FILES_SHOWN = 14;
+    const UNSEEN_SHOWN = 5;   // email addresses that came up nowhere
     const saved = S.files.filter(file => file.run === r.folder);
     const main = saved.find(file => file.columns);
     const { saved: into } = r;   // what it collected into a list
@@ -3393,7 +3394,8 @@
         versions.length > 1 && h('small', { text: `It was first: ${versions[0].line} Changed because: ${versions.at(-1).why || 'no reason was given'}` })),
       ...Object.entries(r.filled || {}).map(([name, text]) => line(name, { text: text || '(empty)' })),
       table && line('One of', {}, linkTo(table.name)),
-      into && line('List', {}, inList ? linkTo(into.list) : into.name, `: ${[`${count(into.added, 'record')} added`, into.updated > 0 && `${lots(into.updated)} updated`, into.incomplete > 0 && `${lots(into.incomplete)} incomplete`].filter(Boolean).join(', ')}`),
+      into && line('List', {}, inList ? linkTo(into.list) : into.name, `: ${[`${count(into.added, 'record')} added`, into.updated > 0 && `${lots(into.updated)} updated`, into.incomplete > 0 && `${lots(into.incomplete)} incomplete`].filter(Boolean).join(', ')}`,
+        into.unseen?.length > 0 && h('small', { text: `Left out, because no page showed ${into.unseen.length > 1 ? 'them' : 'it'}: ${into.unseen.slice(0, UNSEEN_SHOWN).join(', ')}${into.unseen.length > UNSEEN_SHOWN ? ` and ${lots(into.unseen.length - UNSEEN_SHOWN)} more` : ''}` })),
       files.length > 0 && line('Files', {}, files.length
         ? h('div', { class: 'files' },
           files.slice(0, FILES_SHOWN).map(({ name }) => {

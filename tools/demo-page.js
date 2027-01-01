@@ -19,9 +19,9 @@
 // whose prices are not the same each time it looks, and which saves a mug only as a
 // draft: there is a list, Products, to try it with, and codes.txt in that folder has a
 // line for each record. A goal that collects into a list finds people for it. Three of
-// them show no e-mail address, which Contacts requires, and one of those has it on a page
-// of her own. With "write" in the goal it goes nowhere, and only writes a text. Anything else is about
-// Hacker News.
+// them show no e-mail address, which Contacts requires: one of those has it on a page
+// of her own, and for another it makes one up, which is left out. With "write" in the goal
+// it goes nowhere, and only writes a text. Anything else is about Hacker News.
 //
 // Words in the goal change what the pretend run does:
 //   ask      it asks a question on the way
@@ -78,9 +78,9 @@ function shopping(goal, { values = {}, readOnly }) {
   return [
     ...(writes ? [] : [
       { calls: [['navigate', { memo: `Looking for ${what}.`, url: 'https://shop.example/' }]] },
-      { calls: [['type', { ref: '@e3', text: what }], ['press', { key: 'Enter' }]] },
+      { calls: [['type', { ref: '@e3', text: what }], ['press', { key: 'Enter' }]], shows: [what, mailOf(what)] },
     ]),
-    ...(changes ? [{ calls: [['click', { memo: `This is ${what}, and here is the button to save it.`, ref: '@e7' }]], shows: savedAs(what) }] : []),
+    ...(changes ? [{ calls: [['click', { memo: `This is ${what}, and here is the button to save it.`, ref: '@e7' }]], shows: [savedAs(what)] }] : []),
     { ends: (names) => ({
       success: !notmet, summary: notmet ? 'The page went blank after the click on Save, and does not show whether it was saved.' : writes ? `Wrote a text about ${what}.` : readOnly ? `shop.example has ${what} for ${price}.` : `Changed ${what} on shop.example, and the page says that it is saved.`,
       ...(changes && !notmet && { changed: true, proof: savedAs(what) }),
@@ -90,21 +90,23 @@ function shopping(goal, { values = {}, readOnly }) {
 }
 
 // For a goal that collects into a list: three pages of records, by the fields that the tool has. Three of the people
-// have no mail address there. Where every record needs one, that of the first of them is on a page of her own.
+// have no mail address there. Where every record needs one, that of the first of them is on a page of her own. For
+// the last it makes one up.
 const PEOPLE = ['Ada Moreno', 'Ben Okafor', 'Chloe Lind', 'Dev Patel', 'Elif Demir', 'Femi Adeyemi', 'Grace Kim', 'Hugo Blanc', 'Ines Costa'];
 const SHY = [2, 6, 7];
+const MADE_UP = 7;
 const mailOf = (name) => `${name.trim().replace(/\s+/, '@').replace(/\s+/g, '')}.example`.toLowerCase();
 function collecting(goal) {
   const wants = (word) => new RegExp(`\\b${word}\\b`, 'i').test(goal);
   const found = (field, i) => {
-    return /mail/i.test(field) ? (SHY.includes(i) ? '' : mailOf(PEOPLE[i])) : /phone/i.test(field) ? `+1 555 01${10 + i}` : /price|cost/i.test(field) ? `$${39 + i * 7}` : /link|url|site/i.test(field) ? `https://shop.example/${i + 1}`
+    return /mail/i.test(field) ? (SHY.includes(i) && i !== MADE_UP ? '' : mailOf(PEOPLE[i])) : /phone/i.test(field) ? `+1 555 01${10 + i}` : /price|cost/i.test(field) ? `$${39 + i * 7}` : /link|url|site/i.test(field) ? `https://shop.example/${i + 1}`
       : /shop|company/i.test(field) ? ['Northwind', 'Shop Example', 'Kettle & Co'][i % 3] : /name|contact/i.test(field) ? PEOPLE[i] : '';
   };
   const save = (from) => ({ saves: ({ more, ...fields }) => [0, 1, 2].map(k => ({ ...Object.fromEntries(Object.keys(fields).map(key => [key, found(key, from + k)]).filter(([, text]) => text)), ...(more && k !== 1 && { more: { extension: String(210 + from + k) } }) })) });
   const replies = [
     { calls: [['set_finish_line', { finished_when: 'The list holds nine more records, from three pages.' }]] },
-    ...[0, 3, 6].flatMap(from => [{ calls: [['navigate', { memo: `Page ${from / 3 + 1} lists three of them.`, url: `https://shop.example/team/${from / 3 + 1}` }]] }, save(from)]),
-    { completes: PEOPLE[SHY[0]], calls: [['navigate', { memo: 'One of them has a page of her own, which may have the address that is missing.', url: 'https://lind.example/' }]] },
+    ...[0, 3, 6].flatMap(from => [{ calls: [['navigate', { memo: `Page ${from / 3 + 1} lists three of them.`, url: `https://shop.example/team/${from / 3 + 1}` }]], shows: [0, 1, 2].flatMap(k => [PEOPLE[from + k], ...(SHY.includes(from + k) ? [] : [mailOf(PEOPLE[from + k])])]) }, save(from)]),
+    { completes: PEOPLE[SHY[0]], calls: [['navigate', { memo: 'One of them has a page of her own, which may have the address that is missing.', url: 'https://lind.example/' }]], shows: [PEOPLE[SHY[0]], mailOf(PEOPLE[SHY[0]])] },
     { completes: PEOPLE[SHY[0]] },
     { calls: [['done', { success: true, summary: 'Saved nine records, three from each page. One in three shows no extension.' }]] },
   ];
@@ -208,7 +210,7 @@ function pretendBrowser(dir, speed, state) {
         : 'error: clicked "More" — failed: it is covered by something else on the page (a cookie notice), so the click would not reach it. Close what covers it first';
       if (name === 'take_screenshot') fs.writeFileSync(path.join(dir, 'screenshot.jpg'), Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2Q==', 'base64'));
       const changes = ok && name !== 'read_text' && name !== 'take_screenshot';
-      if (changes) page = { url: args.url || page.url, briefHash: `h${++n}`, viewport: { scrollX: 0, scrollY: name === 'scroll' ? n * 100 : 0 }, text: `URL: ${args.url || page.url}\n[@t1] Hacker News${state.reply?.shows ? `\n[@t2] "${state.reply.shows}"` : ''}` };
+      if (changes) page = { url: args.url || page.url, briefHash: `h${++n}`, viewport: { scrollX: 0, scrollY: name === 'scroll' ? n * 100 : 0 }, text: `URL: ${args.url || page.url}\n[@t1] Hacker News${(state.reply?.shows || []).map((text, i) => `\n[@t${i + 2}] "${text}"`).join('')}` };
       const content = changes ? `${summary}\n\n${page.text}` : summary;
       return { ok, name, summary, content, message: { role: 'tool', tool_call_id: toolCall.id, content }, page: changes ? page : null };
     },

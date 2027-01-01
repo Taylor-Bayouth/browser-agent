@@ -12,7 +12,7 @@ const path = require('path');
 const { run, toResponsesItems } = require('../runner');
 const { toolDefinitions } = require('../lib/tools');
 
-const { test, finished, tmp, inHome, fakeChromes, startPage, fakeBrowser, siteBrowser, call, done, scripted, go, said, statusOf, STATUS } = require('./stand-ins');
+const { test, finished, tmp, inHome, fakeChromes, startPage, fakeBrowser, siteBrowser, listed, showing, call, done, scripted, go, said, statusOf, STATUS } = require('./stand-ins');
 
 (async () => {
   await test('a new run folder is named by its goal, and numbered when the name is taken', async () => {
@@ -117,7 +117,7 @@ const { test, finished, tmp, inHome, fakeChromes, startPage, fakeBrowser, siteBr
       [call('save_records', { records: [{ 'full name': 'Sam B', email: 'S@a.test' }] }), call('save_records', { records: 'no' })],
       [call('read_records', {})],
       [done()],
-    ], { ...into, browser: siteBrowser([{ to: 'https://a.test/team' }]) });
+    ], { ...into, browser: siteBrowser([{ to: 'https://a.test/team', shows: listed('s@a.test', ...many.map(({ Email }) => Email)) }]) });
     assert.deepEqual(result.saved, { list: result.saved.list, name: 'Contacts', added: 21, updated: 0 });
     const list = createLists(runsDir).get('Contacts');
     assert.deepEqual([list.key, list.records.get(1).values, list.records.get(1).more, list.records.get(1).page], ['Email', { 'Full name': 'Sam B', Email: 's@a.test' }, { extension: '12' }, 'https://a.test/team']);
@@ -133,7 +133,7 @@ const { test, finished, tmp, inHome, fakeChromes, startPage, fakeBrowser, siteBr
     assert.match(seen[0].messages[1].content, /with save_records, and not into a file\. Its fields: Full name, Email\. It is empty\./);
     assert.deepEqual(require('../runner').readRun(dir).saved, result.saved);
     // Without the extras there is no place for them, and a list has to be there or have fields.
-    const plain = await go([[call('save_records', { records: [{ Email: 'z@a.test', more: { a: 'b' } }] })], [done()]], { ...into, extras: false });
+    const plain = await go([[call('save_records', { records: [{ Email: 'z@a.test', more: { a: 'b' } }] })], [done()]], { ...into, extras: false, browser: showing('z@a.test') });
     assert.deepEqual([plain.result.saved.added, [...createLists(runsDir).get('Contacts').records.values()].at(-1).more], [1, {}]);
     assert.match(plain.seen[0].messages[1].content, /holds 21 records already/);
     await assert.rejects(go([], { into: 'Nobody', runsDir }), /there is no list named Nobody/);
@@ -151,7 +151,7 @@ const { test, finished, tmp, inHome, fakeChromes, startPage, fakeBrowser, siteBr
       [call('save_records', { records: [{ record: 44, 'E-mail': 'x@a.test' }, { Name: 'Nobody' }] })],
       [call('read_records', { from: 3 })],
       [done()],
-    ], into);
+    ], { ...into, browser: showing('ada@a.test', 'bob@a.test', 'old@a.test', 'x@a.test') });
     assert.deepEqual(result.saved, { list: old.id, name: 'Contacts', added: 3, updated: 0, incomplete: 1 }, 'one that was there and was incomplete counts from when it is not');
     const answers = seen.at(-1).messages.filter(m => m.role === 'tool').map(m => m.content);
     assert.match(answers[0], /^ok: 3 records added to Contacts\. It holds 2 records, and 3 incomplete now\.\nIncomplete, and not counted: 4 \(Bob\) lacks E-mail; 5 \(Cy\) lacks E-mail\. .*: \{"record":4,"E-mail":"…"\}\. What no page shows stays out\.$/);
@@ -169,12 +169,172 @@ const { test, finished, tmp, inHome, fakeChromes, startPage, fakeBrowser, siteBr
     // A field can get another name while the run is at it, which knows it by the one before.
     const { id } = lists.create({ name: 'More', fields: ['Name', 'E-mail'], required: ['E-mail'] });
     const rename = (line) => { if (/^ok: 1 record added/.test(line.trim()) && lists.get(id).fields.includes('E-mail')) lists.change(id, { what: 'fields', rows: [{ was: 'E-mail', name: 'Address', required: true }] }); };
-    const { result: on } = await go([[call('save_records', { records: [{ Name: 'Ada', 'E-mail': 'a@a.test' }] })], [call('save_records', { records: [{ Name: 'Bob', 'E-mail': 'b@a.test' }, { Name: 'Cy', Address: 'c@a.test' }] })], [done()]], { ...into, into: 'More', log: rename });
+    const { result: on } = await go([[call('save_records', { records: [{ Name: 'Ada', 'E-mail': 'a@a.test' }] })], [call('save_records', { records: [{ Name: 'Bob', 'E-mail': 'b@a.test' }, { Name: 'Cy', Address: 'c@a.test' }] })], [done()]], { ...into, into: 'More', log: rename, browser: showing('a@a.test', 'b@a.test', 'c@a.test') });
     assert.deepEqual([on.saved.added, on.saved.incomplete, [...lists.get(id).records.values()].map(({ values }) => values.Address)], [3, undefined, ['a@a.test', 'b@a.test', 'c@a.test']]);
     // The list can go while the run is at it. What came of it until then is known.
     const takeAway = (line) => { if (/1 record added/.test(line)) lists.change(lists.find('Others').id, { what: 'remove' }); };
-    const { result: cut } = await go([[call('save_records', { records: [{ Name: 'Ada', 'E-mail': 'a@a.test' }] })], [done()]], { ...into, into: 'Others', log: takeAway });
+    const { result: cut } = await go([[call('save_records', { records: [{ Name: 'Ada', 'E-mail': 'a@a.test' }] })], [done()]], { ...into, into: 'Others', log: takeAway, browser: showing('a@a.test') });
     assert.deepEqual([cut.status, cut.summary, cut.saved.added], ['failed', 'that list is no longer there', 1]);
+  });
+
+  await test('an email address is read off a page however it stands there, and anything else is none', () => {
+    const { addressesOn, addressesIn, isForEmail, onlyKnown } = require('../runner/emails');
+    // (These lines are what the reader makes of such pages in a real Chrome. A search result has what was looked for in bold.)
+    const page = `[@t9] "w1@a.test and W2@A.Test."
+[@e2] link "Write to us" -> mailto:w3@a.test?subject=Hello%20ther…
+[@e3] link "Write" -> mailto:w4%40a.test
+[@e4] link "Share" -> https://b.test/?to=%22w22%40a.test%22
+[@t3] "w5"
+[@t4] "@a.test"
+[@t5] "Snippet: mail w6@"
+[@t42] "a"
+[@t6] ".test and more words"
+[@t32] "jane" ↓
+[@t33] "." ↓
+[@t34] "w7" ↓
+[@t35] "@a.co" ↓
+[@t36] ".uk" ↓
+[@t7] "w8 [at] a [dot] test, w9(at)a.test, w10 (ät) a.test, w11{at}a{dot}test"
+[@t8] "w12 AT a DOT test or w23 AT a.test"
+[@t9] "MORE INFO AT A.TEST, sales at a.test"
+[@t10] "w13 @ a.test"
+[@t11] "w14@"
+[@t12] "a.test"
+[@t22] "w15.jane\u00addoe\u200b@a.test"
+[@t18] "o\u2019w16@a.test and w17@m\u00fcller.test"
+[@t50] "Bo Lee" | [@t51] "Owner" | [@t52] "w18@a.test" ↓
+[@e6] textbox "Copy it" = "w19@a.test" ↓
+[@e5] combobox (unnamed) = "Pick one" (opens menu) (choices: Pick one | w20@a.test | w21@a.test)
+[@t60] "More info at a.test. CEO @a.test, j***@b.test, @handle, first@"`;
+    const there = addressesOn(page);
+    const all = ['w1@a.test', 'w2@a.test', 'w3@a.test', 'w4@a.test', 'w5@a.test', 'w6@a.test', 'jane.w7@a.co.uk', 'w22@a.test', ...[8, 9, 10, 11, 12, 13, 14].map(n => `w${n}@a.test`), 'w15.janedoe@a.test', "o'w16@a.test", 'w17@m\u00fcller.test', ...[18, 19, 20, 21, 23].map(n => `w${n}@a.test`)];
+    assert.deepEqual(all.filter(address => !there.has(address)), []);
+    assert.deepEqual(['info@a.test', 'sales@a.test', 'ceo@a.test', 'j@b.test', 'first@a.test', '1@a.test'].filter(address => there.has(address)), [], 'a word before a site is no address');
+    // Of a text in a record only what is written as one is taken for one, but in a field that is for them.
+    assert.deepEqual(['email', 'E-mail address', 'work_email', 'Email 2', 'Email sent', 'Intro email', 'mail', ''].map(isForEmail), [true, true, true, true, false, false, false, false]);
+    assert.deepEqual([addressesIn('CEO @ Acme.test, jane [at] a [dot] test'), addressesIn('Jane <Jane.Doe@A.test>; j@b.test, j@b.test'), addressesIn('jane [at] a [dot] test', 'email')], [[], ['jane.doe@a.test', 'j@b.test'], ['jane@a.test']]);
+    const kept = (text, field) => { const { text: left, out } = onlyKnown(text, field, address => address.endsWith('@a.test')); return [left, ...out]; };
+    assert.deepEqual([
+      kept('jane [at] a [dot] test', 'email'), kept('mailto:Jane@a.test', 'email'), kept('jane [at] a [dot] test', 'notes'), kept('j@a.test, k@b.test, l@a.test', 'email'), kept('likely k@b.test', 'email'),
+      kept('k@b.test / +1 555 1234', 'contact'), kept('Composer, writes from k@b.test (slowly)', 'notes'), kept('Kim <k@b.test>', 'contact'), kept('see the form', 'email'), kept('Suite (a) 12', 'email'),
+    ], [
+      ['jane@a.test'], ['Jane@a.test'], ['jane [at] a [dot] test'], ['j@a.test, l@a.test', 'k@b.test'], ['', 'k@b.test'],
+      ['+1 555 1234', 'k@b.test'], ['Composer, writes from (slowly)', 'k@b.test'], ['Kim', 'k@b.test'], ['see the form'], ['Suite (a) 12'],
+    ]);
+    // A page cannot hold up a run with a text that is made for it.
+    const began = Date.now();
+    for (const text of ['x'.repeat(2e5), 'a.'.repeat(1e5), `a${' '.repeat(2e5)}`, '( '.repeat(1e5), 'a@'.repeat(5e4), `a at b${' dot b'.repeat(3e4)}`]) { addressesOn(text); addressesIn(text, 'email'); }
+    assert.ok(Date.now() - began < 10000);
+  });
+
+  await test('an email address is saved only when it came up, and a record that lacks it for that can be completed', async () => {
+    const { createLists } = require('../runner/lists');
+    const runsDir = tmp();
+    const into = { into: 'Studios', fields: ['name', 'email', 'notes'], required: ['email'], extras: true, runsDir };
+    const save = (...records) => call('save_records', { records });
+    const open = (url) => call('navigate', { memo: 'm', url });
+    const { result, seen, dir } = await go([
+      [open('https://hart.test/team'), save({ name: 'Ada', email: 'ada@hart.test', more: { floor: 2, assistant: 'eve@hart.test' } }, { name: 'Bob', email: 'bob@hart.test', notes: 'Books rooms' }, { name: 'Cy', email: 'cy@hart.test, info@hart.test' })],
+      // What the run typed itself comes up on that site, on a page that has it in its address, and on a site that it was asked of in one.
+      [open('https://search.test/'), call('type', { memo: 'm', ref: '@e1', text: '"bob@hart.test"', submit: true }), save({ record: 2, email: 'bob@hart.test' })],
+      [call('click', { memo: 'bob@hart.test', ref: '@e2' }), save({ record: 2, email: 'bob@hart.test' })],
+      [open('https://check.test/?mail=bob%40hart.test'), save({ record: 2, email: 'bob@hart.test' })],
+      // (A note of its own is nothing that it typed, and that a page has one in its address nothing that the run put there.)
+      [open('https://hart.test/'), call('click', { memo: 'Bob is bob@hart.test, I think', ref: '@e3' }), call('click', { memo: 'm', ref: '@e4' }), open('https://other.test/'), save({ record: 2, email: 'bob [at] hart [dot] test' }, { name: 'Dee', email: 'dee@hart.test' }, { name: 'Flo', email: 'flo@hart.test' })],
+      [done()],
+    ], { ...into, browser: siteBrowser([
+      { to: 'https://hart.test/team', shows: listed('Ada', 'ada@hart.test', 'Bob', 'Cy', 'info@hart.test') }, { to: 'https://search.test/' }, { to: 'https://search.test/results', shows: listed('Nothing for bob@hart.test') },
+      { to: 'https://find.test/?q=email+bob%40hart.test+%22hart%22', shows: listed('Did you mean bob@hart.test') }, { to: 'https://check.test/result/1', shows: listed('bob@hart.test may exist') }, { to: 'https://hart.test/', shows: '' }, { to: 'https://hart.test/contact', shows: listed('Bob', 'bob@', 'hart', '.test') }, { to: 'https://list.test/card/flo@hart.test', shows: listed('Flo', 'flo@hart.test') }, { to: 'https://other.test/', shows: '' },
+    ]) });
+    const answers = seen.at(-1).messages.filter(m => m.role === 'tool').map(m => m.content).filter(text => /saved|added/.test(text));
+    assert.match(answers[0], /^ok: 3 records added to Studios\. It holds 2 records, and 1 incomplete now\.\nLeft out, because no page that you opened shows eve@hart\.test \(record 1, Ada\) or bob@hart\.test \(record 2, Bob\) or cy@hart\.test \(record 3, Cy\)\. Open a page that has it, .*\nIncomplete, and not counted: 2 \(Bob\) lacks email\./);
+    assert.doesNotMatch(answers[0], /typed|picture/);
+    assert.match(answers[1], /^error: nothing was saved, because no page that you opened shows bob@hart\.test \(record 2, Bob\)\. That it comes up where you typed it yourself does not count\./);
+    for (const answer of answers.slice(2, 4)) assert.match(answer, /^error: nothing was saved, .* you typed it yourself/);
+    assert.match(answers[4], /^ok: 2 records added to Studios, 1 there already and updated\. It holds 4 records, and 1 incomplete now\. Bob: email is "bob@hart\.test"\.\nLeft out, .* dee@hart\.test \(record 4, Dee\)/);
+    const list = createLists(runsDir).get('Studios');
+    assert.deepEqual([...list.records.values()].map(({ values: { name, email = null }, page }) => [name, email, page]), [
+      ['Ada', 'ada@hart.test', 'https://hart.test/team'], ['Bob', 'bob@hart.test', 'https://hart.test/contact'], ['Cy', 'info@hart.test', 'https://hart.test/team'], ['Dee', null, 'https://other.test/'], ['Flo', 'flo@hart.test', 'https://list.test/card/flo@hart.test'],
+    ], 'each with the page that showed its address, whichever it was saved from');
+    assert.deepEqual(list.records.get(1).more, { floor: '2' }, 'beside the fields as well');
+    assert.deepEqual([result.saved, require('../runner').readRun(dir).saved], Array(2).fill({ list: list.id, name: 'Studios', added: 4, updated: 0, incomplete: 1, unseen: ['dee@hart.test'] }), 'not what came up in the end, and not where there is another');
+    assert.match(seen[0].messages[1].content, /An email address counts only when a page that you opened shows it: the runner checks that/);
+  });
+
+  await test('a record that an email address was left out of is saved once, and is from the page that showed its address', async () => {
+    const { createLists } = require('../runner/lists');
+    const runsDir = tmp();
+    const into = { into: 'Studios', fields: ['name', 'email', 'phone'], images: true, runsDir };
+    const save = (...records) => call('save_records', { records });
+    const open = (url) => call('navigate', { memo: 'm', url });
+    const records = () => [...createLists(runsDir).get('Studios').records.values()].map(({ n, values: { name, email = '', phone = '' }, page }) => [n, name, email, phone, new URL(page).pathname].join(' '));
+    const { seen } = await go([
+      [save({ name: 'Bob', email: 'bob@hart.test' }, { name: 'Ann', email: 'info@hart.test' })],
+      [save({ name: 'bob', email: 'Bob@hart.test', phone: '1' }, { name: 'Kim', email: 'info@hart.test' })],
+      [open('https://hart.test/contact'), open('https://hart.test/imprint'), open('https://other.test/phones')],
+      // Without its number it is the one of that name that the address was left out of: not another, and not somebody else.
+      [save({ name: 'Bob', email: 'bob@hart.test' }, { name: 'Dee', email: 'info@hart.test' })],
+      [done()],
+    ], { ...into, browser: siteBrowser([{ to: 'https://hart.test/contact', shows: listed('bob@hart.test', 'info@hart.test') }, { to: 'https://hart.test/imprint' }, { to: 'https://other.test/phones' }]) });
+    assert.deepEqual(records(), ['1 Bob bob@hart.test 1 /contact', '2 Ann   /a', '3 Kim   /a', '4 Dee info@hart.test  /contact']);
+    assert.match(seen.at(-1).messages.filter(m => m.role === 'tool')[1].content, /^ok: 1 record added to Studios, 1 there already and updated\..*\nLeft out, .* bob@hart\.test \(record 1, Bob\) or info@hart\.test \(record 3, Kim\).* One that is only in a picture cannot be checked: name it in done\./);
+    // What a later run adds to it from another page does not take it away from there, until that run has seen the address too.
+    const more = (shows, one) => go([[open('https://other.test/phones'), save(one)], [done()]], { ...into, browser: siteBrowser([{ to: 'https://other.test/phones', shows }]) });
+    await more('', { name: 'Bob', email: 'bob@hart.test', phone: '2' });
+    await more('', { record: 4, phone: '4' });
+    await more('', { record: 2, phone: '3' });
+    assert.deepEqual(records(), ['1 Bob bob@hart.test 2 /contact', '2 Ann  3 /phones', '3 Kim   /a', '4 Dee info@hart.test 4 /contact']);
+    await more(listed('bob@hart.test'), { record: 1, phone: '5' });
+    assert.equal(records()[0], '1 Bob bob@hart.test 5 /phones');
+  });
+
+  await test('an email address counts as well when the user gave it, when the list has it, and when it is in a file from a page', async () => {
+    const { createLists } = require('../runner/lists');
+    const runsDir = tmp();
+    const list = createLists(runsDir).create({ name: 'People', fields: ['name', 'email'], rows: [{ values: { name: 'Old', email: 'old@a.test' } }] });
+    const dir = tmp();
+    const browser = siteBrowser([{}, { text: 'A long text with read@a.test in it' }]);
+    const page = browser.call;
+    browser.call = async (made) => {
+      const result = await page.call(browser, made);
+      if (made.function.name === 'save_file') { result.file = { path: path.join(dir, 'people.csv'), sourceUrl: 'https://a.test/people.csv' }; fs.writeFileSync(result.file.path, 'name,email\nFi,file@a.test\n'); }
+      return result;
+    };
+    const save = (...names) => call('save_records', { records: names.map(name => ({ email: `${name}@a.test` })) });
+    const said = ['told@a.test is one of them'];
+    const { result, seen } = await go([
+      [call('save_file', { memo: 'm', url: 'https://a.test/people.csv' }), call('read_text', { memo: 'm', ref: '@t1' }), save('goal', 'row', 'told', 'old', 'read')],
+      [save('file')],
+      [call('read_file', { name: 'people.csv' }), save('file')],
+      [call('ask_user', { question: 'Who else?' }), save('asked')],
+      // What the run wrote itself is no more than its word, also where it wrote over a file that it had downloaded.
+      [call('write_file', { name: 'mine.txt', text: 'mine@a.test' }), call('read_file', { name: 'mine.txt' }), save('mine')],
+      [call('append_file', { name: 'people.csv', text: 'Mo,mine@a.test' }), call('read_file', { name: 'people.csv' }), save('mine')],
+      [done()],
+    ], { into: 'People', runsDir, dir, goal: 'Write to goal@a.test', values: { row: 'row@a.test' }, browser, hear: () => said.splice(0), ask: async () => 'asked@a.test' });
+    assert.deepEqual([...createLists(runsDir).get(list.id).records.values()].map(({ values }) => values.email), ['old', 'goal', 'row', 'told', 'read', 'file', 'asked'].map(name => `${name}@a.test`));
+    assert.deepEqual([result.saved.unseen, seen.at(-1).messages.filter(m => /^error: nothing was saved/.test(m.content)).length], [['mine@a.test'], 3]);
+    assert.equal(createLists(runsDir).get(list.id).records.get(6).page, 'https://a.test/people.csv');
+    // A folder that a run has been in has files that a model wrote: what is in them has to come up once more. The user's own count.
+    const from = async (folder) => (await go([[call('read_file', { name: 'people.csv' }), save('mine')], [done()]], { into: 'People', runsDir, dir: folder })).result.saved;
+    const own = tmp();
+    fs.writeFileSync(path.join(own, 'people.csv'), 'mine@a.test');
+    assert.deepEqual([(await from(dir)).unseen, (await from(own)).unseen, (await from(own)).added], [['mine@a.test'], undefined, 0]);
+  });
+
+  await test('an email address that a run hands back has to have come up too, or be one that it has used itself', async () => {
+    const back = (email, summary = 'It is that.') => [call('done', { success: true, summary, values: { email } })];
+    const typed = [call('type', { memo: 'm', ref: '@e1', text: 'new1@a.test' })];
+    const ask = async (replies, opts = {}) => { const { result, seen } = await go(replies, { fill: ['email'], browser: showing('Kim', 'kim@a.test'), ...opts }); return [result.filled.email, result.success, result.summary, seen.at(-1).messages.filter(m => m.role === 'tool').map(m => m.content).filter(text => /^error/.test(text))]; };
+    assert.deepEqual(await ask([back('kim [at] a [dot] test')]), ['kim@a.test', true, 'It is that.', []]);
+    const why = 'error: no page that you opened shows bob@a.test. Open one that does, or give an empty text for it: never work an address out.';
+    assert.deepEqual(await ask([back('bob@a.test'), back('', 'It is not there.')]), ['', true, 'It is not there.', [why]]);
+    assert.deepEqual(await ask([back('bob@a.test'), back('bob@a.test')]), ['', true, 'It is that.\n\nLeft out, because no page showed it: bob@a.test.', [why]], 'told once, and then it is left out');
+    assert.deepEqual((await ask([typed, back('new1@a.test')])).slice(0, 2), ['new1@a.test', true]);
+    const { result, seen } = await go([[call('navigate', { memo: 'm', url: 'https://b.test/' })], back('ann@a.test, kim@a.test')], { fill: ['email'], values: { by: 'ann@a.test' }, browser: siteBrowser([{ to: 'https://b.test/', shows: '' }], listed('kim@a.test')) });
+    assert.deepEqual([result.filled, result.filledFrom], [{ email: 'ann@a.test, kim@a.test' }, 'https://shop.test/a'], 'with the page that showed it');
+    assert.match(seen[0].messages[1].content, /An email address counts only when a page that you opened shows it: the runner checks that/);
+    assert.deepEqual((await ask([typed, back('new1@a.test'), back('new1@a.test')], { found: true })).slice(0, 2), ['', true], 'but what goes into a list is found');
   });
 
   await test('a file name cannot leave the folder, name a hidden file, or reach the log under any spelling', async () => {

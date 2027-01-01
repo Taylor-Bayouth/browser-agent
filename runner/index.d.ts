@@ -45,8 +45,10 @@ export interface RunOptions {
   ownTab?: boolean;
   /** Texts the run works with, by name. The model is shown them as information, those that the goal names first and the beginning of a long one, and {{name}} in what it types or in an address it loads is replaced with the text itself. */
   values?: Record<string, string>;
-  /** What the run hands back: done has to give a text for each name, and the result has them in `filled`. */
+  /** What the run hands back: done has to give a text for each name, and the result has them in `filled`. An email address in them has to be one that the run was given, that a page showed, or that it has used itself: any other is left out, and the summary says so. */
   fill?: string[];
+  /** All that `fill` names is to be found, such as for a list: one that the run has used itself does not count either. Default off. */
+  found?: boolean;
   /** A list to collect into, by its name or id: the model saves records in it, by field. See ./lists.js. */
   into?: string;
   /** The fields of that list. Needed only when there is no list of that name yet: then it is made. */
@@ -118,8 +120,10 @@ export interface RunResult {
   cost: number | null;
   /** What `fill` asked for, by name; null when nothing was asked for or the model never got to done. */
   filled: Record<string, string> | null;
-  /** What it did to the list that `into` named: how many records it added, and how many it updated; null without one. Those of its own that lack something the list requires do not count, and are `incomplete`. */
-  saved: { list: string; name: string; added: number; updated: number; incomplete?: number } | null;
+  /** The page that showed the email address in `filled`; null when there is none in it, or no page did. */
+  filledFrom: string | null;
+  /** What it did to the list that `into` named: how many records it added, and how many it updated; null without one. Those of its own that lack something the list requires do not count, and are `incomplete`. `unseen` has the email addresses that were left out, because no page showed them, where nothing was found in their place. */
+  saved: { list: string; name: string; added: number; updated: number; incomplete?: number; unseen?: string[] } | null;
   /** The words that came up on a page and show that it worked, as the runner saw them: '' when it changed something and none did, null when there was nothing to show. */
   proof: string | null;
   /** The user stopped it, in the menu bar or through `signal`: a host with more runs to do does not go on to the next. */

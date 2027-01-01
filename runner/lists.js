@@ -28,6 +28,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { replaceFile } = require('./files');
 const { tableText, columnName } = require('./table');
+const { addressesIn, isForEmail } = require('./emails');
 const { oneLine, squash } = require('./words');
 
 const FOLDER = '.lists';
@@ -47,20 +48,24 @@ function fieldNames(names) {
 const guessKey = (fields) => [/e-?mail/i, /^(url|link|address|website|web ?site|page)$|\b(url|link)$/i, /\b(id|sku|isbn|code)$/i, /^(phone|mobile)/i]
   .map(kind => fields.find(field => kind.test(field))).find(Boolean) ?? fields[0] ?? '';
 // Whether a text only says that there is none: a run may have written that, or whoever filled in a table. (Of
-// whether a thing is in stock it is the answer.)
+// whether a thing is in stock it is the answer.) In a field for email addresses that is any without one, such as "see the contact form".
 const NONE = new RegExp(`^[\\s"'([{<*]*(?:${[
   '[-\\u2013\\u2014_.?]*', 'n\\s?[/.]?\\s?a', 'none', 'nil', 'null', 'undefined', 'unknown', 'missing', 'tb[acd]',
   '(?:not?|none|could not|couldn[\'’]t)\\b[^.,;!?\\n]{0,30}\\b(?:find|found|listed|shown|given|provided|specified|stated|disclosed|available|known|published|public)(?: (?:on|in|at|by|from|to|it)\\b[^.,;!?\\n]{0,30})?',
   'not on (?:the |this |its |their )?(?:page|site|website)',
 ].join('|')})[\\s"')\\]}>*.!]*$`, 'i');
-const saysNone = (field, text) => text.length < 100 && NONE.test(text) && !(text && /stock|avail|status/i.test(field));
-// (Two that both say so are not the same one for that.)
-const keyOf = (text) => (saysNone('', textOf(text)) ? '' : squash(text).replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''));
+const saysNone = (field, text) => (isForEmail(field) ? !addressesIn(text, field).length : text.length < 100 && NONE.test(text) && !(text && /stock|avail|status/i.test(field)));
+// What a record goes by, of the text in its key field. (Two that both say that there is none are not the same one for that.)
+const keyOf = ({ key, values }) => {
+  const text = textOf(values[key]);
+  if (isForEmail(key)) return addressesIn(text, key)[0] ?? '';
+  return saysNone('', text) ? '' : squash(text).replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '');
+};
 // The field that goes by a name: one that there is, or that had it until it got another. So what names a field, such as
 // a goal that was saved, or a run that is going, need not be told when a person gives that another name.
 const fieldIn = ({ fields, was }, name) => fields.find(field => same(field, name)) ?? fields.find(field => field === was.get(squash(name)));
 // What a person knows a record by: the text that it goes by, or else the first one that it has.
-const labelOf = ({ fields, key }, { values }) => oneLine(keyOf(values[key]) ? values[key] : fields.map(field => values[field]).find(Boolean)).slice(0, 60);
+const labelOf = ({ fields, key }, { values }) => oneLine(keyOf({ key, values }) ? values[key] : fields.map(field => values[field]).find(Boolean)).slice(0, 60);
 // Which of these fields a record has nothing for. What a person has typed is taken at its word.
 const lacking = (fields, { values, hand }) => fields.filter(field => !values[field] || (!hand.has(field) && saysNone(field, values[field])));
 
@@ -194,15 +199,17 @@ function createLists(runsDir) {
   // An incomplete one may have no key to go by: that is the one whose number is given (`n`), or the one that has the same
   // texts as far as both have any. When its key turns out to be that of another, the two are one, and this one goes out.
   // And one that lacks something, and says nothing that another does not say as well, is that other, found with less.
-  // Returns { added: [n, …], updated: [{ n, label, changed: [{ name, was, now }] }], unchanged, empty }.
+  // Returns { added: [n, …], updated: [{ n, label, changed: [{ name, was, now }] }], unchanged, empty, numbers: what each of
+  // `found` is now, in their order, and undefined for an empty one }.
   function add(given, found, { hand = false, left = [] } = {}) {
     const list = get(given);
     const entries = [];
     const now = new Map(list.records);   // as they are with what is added here
-    const byKey = new Map([...now.values()].map(({ n, values }) => [keyOf(values[list.key]), n]).filter(([key]) => key));
+    const goesBy = (values) => keyOf({ key: list.key, values });
+    const byKey = new Map([...now.values()].map(({ n, values }) => [goesBy(values), n]).filter(([key]) => key));
     const says = (values) => Object.entries(values).filter(([field, text]) => !saysNone(field, text));
     const isIn = (some, values) => some.length > 0 && some.every(([field, text]) => squash(values[field]) === squash(text));
-    const isOpen = ({ values, hand }) => !keyOf(values[list.key]) && lacking(list.required, { values, hand }).length > 0;
+    const isOpen = ({ values, hand }) => !goesBy(values) && lacking(list.required, { values, hand }).length > 0;
     const open = new Set([...list.lacks.keys()].filter(n => isOpen(now.get(n))));
     const byText = new Map();   // field → text → the numbers that have it there, for the fields that were asked for
     const withText = ([field, text]) => {
@@ -210,7 +217,7 @@ function createLists(runsDir) {
       return [...(byText.get(field).get(squash(text)) ?? []).map(({ n }) => n), ...added].filter(n => now.has(n));
     };
     let next = list.next;
-    const [added, updated] = [[], []];
+    const [added, updated, numbers] = [[], [], []];
     let [unchanged, empty] = [0, 0];
     for (const { n: number, values: texts = {}, more = {}, page } of found) {
       const values = {};
@@ -220,14 +227,15 @@ function createLists(runsDir) {
         const field = fieldIn(list, name);
         if (text && field) values[field] ??= text; else if (text && oneLine(name)) extras[oneLine(name).slice(0, 60)] = text;
       }
-      if (!Object.keys(values).length) { empty++; continue; }
-      const key = keyOf(values[list.key]);
+      if (!Object.keys(values).length) { empty++; numbers.push(undefined); continue; }
+      const key = goesBy(values);
       const known = key ? byKey.get(key) : undefined;
       // (A number that is somebody else's, going by the key, is a mistake.)
-      const isNumbers = now.has(number) && !(key && keyOf(now.get(number).values[list.key]) && known !== number);
+      const isNumbers = now.has(number) && !(key && goesBy(now.get(number).values) && known !== number);
       const was = isNumbers ? number : [...open].find((n) => { const had = now.get(n).values; return isIn(says(had), values) || isIn(says(values), had); })
         ?? (isOpen({ values, hand: new Set() }) && says(values).length ? withText(says(values)[0]).find(n => isIn(says(values), now.get(n).values)) : undefined);
       const n = known ?? was;
+      numbers.push(n ?? next);
       if (n === undefined) {
         entries.push({ put: next, values, ...(Object.keys(extras).length && { more: extras }), ...(page && { page }), ...(hand && { hand }) });
         now.set(next, { n: next, values, more: extras, hand: new Set(hand ? Object.keys(values) : []) });
@@ -256,11 +264,11 @@ function createLists(runsDir) {
       updated.push({ n, label: labelOf(list, last), changed: [...pairs(changed, last.values), ...pairs(extra, last.more)] });
     }
     write(list.dir, [...entries, ...(left.length ? [{ left: [...list.left, ...left] }] : [])]);
-    return { added: added.filter(n => now.has(n)), updated, unchanged, empty };
+    return { added: added.filter(n => now.has(n)), updated, unchanged, empty, numbers };
   }
 
-  // Texts for records that are there, by their numbers: [n, { field: text }]. A field that the
-  // list does not have yet is added at its end. What a person has typed stays here too.
+  // Texts for records that are there, by their numbers: [n, { field: text }, and the page they are from, if that is known].
+  // A field that the list does not have yet is added at its end. What a person has typed stays here too.
   function fill(given, texts, { hand = false } = {}) {
     const list = get(given);
     const called = (name) => fieldIn(list, columnName(name)) ?? columnName(name);
@@ -268,9 +276,9 @@ function createLists(runsDir) {
     const inList = (values) => Object.fromEntries(Object.entries(values).map(([name, text]) => [fields.find(field => same(field, called(name))), textOf(text)]).filter(([field]) => field));
     write(list.dir, [
       ...(fields.length > list.fields.length ? [{ fields }] : []),
-      ...texts.filter(([n]) => list.records.has(n)).map(([n, values]) => {
+      ...texts.filter(([n]) => list.records.has(n)).map(([n, values, page]) => {
         const { values: had, hand: mine } = list.records.get(n);
-        return { put: n, values: Object.fromEntries(Object.entries(inList(values)).filter(([field]) => hand || !(had[field] && mine.has(field)))), ...(hand && { hand }) };
+        return { put: n, values: Object.fromEntries(Object.entries(inList(values)).filter(([field]) => hand || !(had[field] && mine.has(field)))), ...(page && { page }), ...(hand && { hand }) };
       }).filter(({ values }) => Object.keys(values).length),
     ]);
   }

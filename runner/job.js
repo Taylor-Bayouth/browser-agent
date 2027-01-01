@@ -504,11 +504,11 @@ function catchUp(each, runsDir) {
   } catch { /* it is at work, or cannot go on: its table is as it is */ } finally { release?.(); }
 }
 
-// What was filled in for a record goes into its list, where nothing was: that the list is gone, or cannot
-// be written, does not stop the job, which has it on its own record.
-function keepIn({ dir, list, called }, { n, values }, filled, log) {
+// What was filled in for a record goes into its list, where nothing was, with the page `from` that showed its email
+// address: that the list is gone, or cannot be written, does not stop the job, which has it on its own record.
+function keepIn({ dir, list, called }, { n, values }, filled, from, log) {
   const found = Object.entries(filled).filter(([column]) => !values[column]?.trim());
-  try { if (found.length) createLists(path.dirname(dir)).fill(list, [[n, Object.fromEntries(found)]]); } catch (err) { log(`what was found could not be put in ${called}: ${err.message}`); }
+  try { if (found.length) createLists(path.dirname(dir)).fill(list, [[n, Object.fromEntries(found), from]]); } catch (err) { log(`what was found could not be put in ${called}: ${err.message}`); }
 }
 
 async function goThrough(job, opts) {
@@ -560,7 +560,7 @@ async function goThrough(job, opts) {
     let heard = 0;
     const result = await (opts.run || run)(settings.goal, {
       finishedWhen: `What the goal asks is done${settings.each ? ' for this one row' : ''}.`,
-      ...(settings.each && DEFAULTS), ...passing(opts), ...settings, runsDir: path.dirname(dir), fill: job.fill, autoApprove, dir: folder, ownTab: true, values: job.toldOf(row),
+      ...(settings.each && DEFAULTS), ...passing(opts), ...settings, runsDir: path.dirname(dir), fill: job.fill, found: Boolean(job.list), autoApprove, dir: folder, ownTab: true, values: job.toldOf(row),
       notes: path.join(dir, 'notes.md'),
       onAct: settings.readOnly ? undefined : () => { record.keep(entry); acted = true; },
       hear: opts.hear && (() => { told.push(...opts.hear()); return told.slice(heard, heard = told.length); }),
@@ -582,7 +582,7 @@ async function goThrough(job, opts) {
       changes: changed.map(({ column, was, now }) => ({ ...row.values, changed: column, was, now, when: localTime(new Date()) })),
     });
     ran.push(row.n);
-    if (job.list) keepIn(job, row, filled, log);
+    if (job.list) keepIn(job, row, filled, result.filledFrom, log);
     job.save(log);
     const read = Object.entries(filled).map(([column, text]) => `${column}: ${oneLine(text) || '(empty)'}`).join(', ');
     log(`=== ${label(row)}: ${status}${read && ` · ${read}`}${status === 'done' ? '' : `: ${oneLine(result.summary)}`}`);

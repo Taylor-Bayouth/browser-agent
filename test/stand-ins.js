@@ -87,6 +87,11 @@ function siteBrowser(steps, shows = '') {
   };
 }
 
+// A page that lists these texts, a line for each, and a browser that is at it. (An email address that no page showed is
+// not saved, so a run that is to save one needs such a page.)
+const listed = (...texts) => texts.map((text, i) => `[@t${i + 1}] ${JSON.stringify(text)}`).join('\n');
+const showing = (...texts) => siteBrowser([], listed(...texts));
+
 let ids = 0;
 const call = (name, args) => ({ id: `c${++ids}`, type: 'function', function: { name, arguments: JSON.stringify(args) } });
 const done = (summary = 'finished', success = true) => call('done', { success, summary });
@@ -190,4 +195,4 @@ async function startPage({ dir = tmp(), ...options } = {}) {
   return { dir, runsDir: path.join(dir, 'runs'), base, token, told, revealed, printed, api, state, close: () => { close(); server.close(); server.closeAllConnections(); } };
 }
 
-module.exports = { test, finished, tmp, inHome, fakeChromes, fakeBrowser, siteBrowser, call, done, scripted, go, said, statusOf, STATUS, startPage };
+module.exports = { test, finished, tmp, inHome, fakeChromes, fakeBrowser, siteBrowser, listed, showing, call, done, scripted, go, said, statusOf, STATUS, startPage };

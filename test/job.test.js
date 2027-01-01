@@ -15,7 +15,7 @@ const { createListing } = require('../runner/listing');
 const { createLists } = require('../runner/lists');
 const { withMore } = require('../runner/files');
 const { readTable, tableText, readList, linesIn, withList } = require('../runner/table');
-const { test, finished, tmp, siteBrowser, call, done, startPage } = require('./stand-ins');
+const { test, finished, tmp, siteBrowser, showing, call, done, startPage } = require('./stand-ins');
 
 // A model that answers each row's run with the tool calls `reply(texts, n)`
 // gives, all in one reply: `texts` are the row's, as the model was shown them,
@@ -169,7 +169,7 @@ async function pageWith(complete) {
     // (Without a key to tell them apart they were one and the same.)
     add({ name: 'Ada', email: 'N/A' }, { name: 'Bob', email: 'N/A', company: 'Kaya' }, { name: 'Cy' });
     assert.deepEqual([names(), lists.get(id).lacks.size], [['1 Ada N/A', '2 Bob N/A', '3 Cy '], 3]);
-    assert.deepEqual(add({ name: 'Ada' }, { name: 'Cy', company: 'Hart' }), { added: [], updated: [{ n: 3, label: 'Cy', changed: [{ name: 'company', was: '', now: 'Hart' }] }], unchanged: 1, empty: 0 }, 'the same once more is no other record');
+    assert.deepEqual(add({ name: 'Ada' }, { name: 'Cy', company: 'Hart' }), { added: [], updated: [{ n: 3, label: 'Cy', changed: [{ name: 'company', was: '', now: 'Hart' }] }], unchanged: 1, empty: 0, numbers: [1, 3] }, 'the same once more is no other record');
     // With all that it has it is that one, and with another text it is somebody else.
     add({ name: 'Bob', company: 'Kaya', email: 'bob@b.test' }, { name: 'Cy', company: 'Other', email: 'cy@o.test' }, { n: 1, email: 'ada@b.test' });
     assert.deepEqual([names(), [...lists.get(id).lacks.keys()]], [['1 Ada ada@b.test', '2 Bob bob@b.test', '3 Cy ', '4 Cy cy@o.test'], [3]]);
@@ -204,13 +204,50 @@ async function pageWith(complete) {
     // (The second Ada is not taken for the first, of whom nothing was done.)
     const sent = await go('Write', { each: id, goal: 'Write to {{name}}', complete: model(() => [done()]).complete });
     assert.deepEqual([standing(sent), sent.rows[2].summary], [['1 skipped', '2 done', '3 skipped', '4 done'], 'it is incomplete: email is missing']);
-    const looked = await go('Look up', { each: id, goal: 'Find the email of {{name}}', fill: ['Email'], readOnly: true, complete });
+    const lookUp = { each: id, goal: 'Find the email of {{name}}', fill: ['Email'], readOnly: true, complete };
+    const looked = await go('Look up', { ...lookUp, browser: showing('Ada@found.test', 'Bob@found.test') });
     assert.deepEqual([looked.ran, seen.map(({ name }) => name), lists.get(id).lacks.size], [[1, 3], ['Ada', 'Bob'], 0]);
     assert.deepEqual([...lists.get(id).records.values()].map(({ values }) => values.email), ['Ada@found.test', 'ada@b.test', 'Bob@found.test', 'cy@b.test']);
     // What was done stays done when something is required afterwards.
     lists.change(id, { what: 'fields', rows: [{ name: 'phone', required: true }] });
     assert.deepEqual(standing(await go('Write', { complete: model(() => [done()]).complete })), ['1 skipped', '2 done', '3 skipped', '4 done']);
     assert.match(read('Write'), /it is incomplete: phone is missing/);
+  });
+
+  await test('an email address that a job finds for a record goes into the list only when a page showed it', async () => {
+    const { go, runsDir, read } = place();
+    fs.mkdirSync(runsDir, { recursive: true });
+    const lists = createLists(runsDir);
+    const { id } = lists.create({ name: 'People', fields: ['name'], required: ['email'], rows: ['Ada', 'Bob'].map(name => ({ values: { name } })) });
+    // (It types what it has worked out into a search, and hands that back, also when it is told.)
+    const complete = async ({ messages }) => {
+      const [, name] = /^- name: "(.*)"$/m.exec(messages[1].content);
+      const email = `${name.toLowerCase()}@hart.test`;
+      return { message: { role: 'assistant', content: null, tool_calls: [...(messages.length > 2 ? [] : [call('type', { memo: 'm', ref: '@e1', text: email })]), call('done', { success: true, changed: false, summary: 'Found it.', values: { email } })] } };
+    };
+    const find = { each: id, goal: 'Find the email of {{name}}', fill: ['email'], readOnly: true, complete, browser: showing('Ada@hart.test') };
+    await go('Look up', find);
+    assert.deepEqual([...lists.get(id).records.values()].map(({ values, page }) => [values.email, page]), [['ada@hart.test', 'https://shop.test/a'], ['', '']], 'with the page that showed it');
+    assert.deepEqual([...lists.get(id).lacks.keys()], [2]);
+    assert.match(read('Look up'), /Left out, because no page showed it: bob@hart\.test/);
+    // In a table of the user's own it can be one that the run has made for it.
+    fs.writeFileSync(path.join(runsDir, 'own.csv'), 'name\nBob\n');
+    await go('Sign up', { ...find, each: path.join(runsDir, 'own.csv') });
+    assert.match(read('Sign up'), /^Bob,bob@hart\.test,done/m);
+  });
+
+  await test('a field for email addresses holds addresses: any other text there is none, and a record goes by the address in it', () => {
+    const lists = createLists(tmp());
+    const { id, key } = lists.create({ name: 'Studios', fields: ['name', 'Email'], required: ['Email'], rows: [['Ada', 'See the contact form'], ['Bob', 'See the contact form'], ['Cy', 'Cy Hart <cy@hart.test>']].map(([name, Email]) => ({ values: { name, Email } })) });
+    const all = () => [...lists.get(id).records.values()].map(({ n, values }) => `${n} ${values.name} ${values.Email}`);
+    assert.deepEqual([key, [...lists.get(id).lacks.keys()]], ['Email', [1, 2]]);
+    // (Two with the same words there were one, and what one is written as made another of it.)
+    lists.add(id, [{ values: { name: 'Dee', Email: 'See the contact form' } }, { values: { name: 'Cyrus', Email: 'CY@hart.test' } }, { values: { name: 'Ada', Email: 'ada@hart.test' } }]);
+    lists.add(id, [{ values: { name: 'Cyrus', Email: 'by phone only' } }]);
+    assert.deepEqual(all(), ['1 Ada ada@hart.test', '2 Bob See the contact form', '3 Cyrus Cy Hart <cy@hart.test>', '4 Dee See the contact form']);
+    assert.deepEqual([...lists.get(id).lacks.keys()], [2, 4]);
+    lists.change(id, { what: 'set', n: 2, field: 'Email', text: 'ask Ada' });
+    assert.deepEqual([...lists.get(id).lacks.keys()], [4], 'what a person has typed is taken at their word');
   });
 
   await test('a job goes through a list, and what it finds goes into it; what a person changes there stops nothing', async () => {
