@@ -311,7 +311,7 @@ To have the same thing done for every record of a list, open that list and say i
 - **Settings** has what `.env` holds, so nothing has to be edited by hand: the
   model and where it runs (OpenAI, OpenRouter, Ollama or LM Studio on this Mac,
   or any other server's address), the API key, a button that checks the
-  connection and lists the server's models, the fine tuning, how it works beside you
+  connection and lists the server's models, the advanced model settings, how it works beside you
   (kept in `~/.browser-agent/page.json`, not in `.env`), where everything is kept,
   the page for a phone (with a QR code to scan), and where Chrome is if it is
   somewhere unusual. Saving writes those lines of `.env` in the folder
