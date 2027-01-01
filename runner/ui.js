@@ -33,7 +33,7 @@ const { DEFAULTS: ROW_LIMITS, isIncomplete, openTable, readJob, rowNumbers, runD
 const { createListing, NOTED } = require('./listing');
 const { columnName, linesIn, parseTable, readList, readTable, withList } = require('./table');
 const { fieldNames, fieldIn } = require('./lists');
-const { toEvent } = require('./log');
+const { toEvent, keepAppLog } = require('./log');
 const { OPTIONS, KEPT, STAYS, USUAL, FORM, forRun, formOf } = require('./options');
 const { createChromes } = require('./chromes');
 const { chromeFolder, listProfiles, makeProfile, nameOf } = require('./profiles');
@@ -778,6 +778,7 @@ async function takeOver(file) {
 // ones that name a model server count for this time, and the rest are what the
 // form starts from.
 async function openStartPage(flags = {}) {
+  keepAppLog();
   if (flags.model) process.env.OPENAI_MODEL = flags.model;
   if (flags.baseUrl) process.env.OPENAI_BASE_URL = flags.baseUrl;
   if (flags.api) process.env.OPENAI_API = flags.api;

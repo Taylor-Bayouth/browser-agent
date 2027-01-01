@@ -87,6 +87,8 @@ export interface RunOptions {
   onStart?: (prompt: { goal: string; instructions: string; opening: string }) => void;
   /** Each turn: the model's notes (its scratchpad), the canary hidden. */
   onStep?: (step: { turn: number; finishLine: string | null; said: string | null; steps: Array<{ tool: string; memo: string | null; what: string | null }> }) => void;
+  /** Keep all that the model was shown, and what it replied, in verbose.log in the folder. Default: on, unless BROWSER_AGENT_VERBOSE is 0. */
+  verbose?: boolean;
   /** Where passwords made with new_password are kept. Default: the macOS keychain. */
   keychain?: { save(site: string, account: string, password: string): Promise<void>; find(site: string): Promise<string | null> };
   /** Once, when the run has opened its browser: for a host that shows why input is being held (holdState()) or brings the window back to the front (toFront()). Not called for a browser passed in as `browser`. */
@@ -109,7 +111,7 @@ export interface RunResult {
   finishLines: Array<{ line: string; why: string | null }>;
   /** The run's folder, as an absolute path. */
   dir: string;
-  /** The files in it, without the runner's log. */
+  /** The files in it, without the runner's logs. */
   files: string[];
   turns: number;
   /** As the model's server counted them. `cached` is the part of `in` the server read from its cache; 0 when it does not say. */

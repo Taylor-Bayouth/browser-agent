@@ -8,10 +8,15 @@
 // everything else that goes into the log, which includes the model's summary and
 // text read from pages, a line that happens to start the same way gets a space in
 // front, so it cannot pass for one.
+//
+// Beside it are two that nothing reads back: all that went to and from the model (verbose.log, in
+// the run's folder), and what the start page said in its terminal (app.log, see keepAppLog).
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
-const { LOG_NAME, filesIn, partOf } = require('./files');
+const util = require('util');
+const { LOG_NAME, VERBOSE_NAME, filesIn, partOf } = require('./files');
 const { clean, plural, dollars } = require('./words');
 
 const GOAL = 'goal: ';                             // the goal of a run, under the line that says when it started
@@ -29,20 +34,41 @@ const READ_WHOLE = 4 * 1048576;   // a log up to this size is read whole by read
 const READ_HEAD = 65536;          // of a longer one: this much of its start,
 const READ_TAIL = 1048576;        // and this much of its end
 
+// What is running: the version, and the commit where there is one. As it is now, since an update can come in meanwhile.
+const VERSION = (() => {
+  const root = path.join(__dirname, '..');
+  const read = (name) => fs.readFileSync(path.join(root, '.git', name), 'utf8').trim();
+  let commit = '';
+  try {
+    const head = read('HEAD');
+    const ref = head.startsWith('ref: ') ? head.slice(5) : '';
+    try { commit = ref ? read(ref) : head; } catch { commit = read('packed-refs').split('\n').find(line => line.endsWith(` ${ref}`)) ?? ''; }
+  } catch { /* it was not cloned */ }
+  return `browser-agent ${require('../package.json').version}${commit && ` (${commit.slice(0, 7)})`}, node ${process.versions.node}, ${process.platform} ${os.release()}`;
+})();
+
 const cut = (text, max) => (text.length > max ? `${text.slice(0, max)}… (${text.length - max} more characters: the log has all of it)` : text);
 
 // What a run writes its log with. `say` shows a line to the person as well.
 //   log(line)         into the log and to the person
 //   record(line)      into the log only
 //   mark(mark, text)  into the log only, as a line that is read back
+//   took(what, ms)    into the log only: how long that was
+//   detail(what, text)   into verbose.log only, if it is `verbose`
 //   start(when, goal), end(result)   the first and the last lines of a run
-function openLog(dir, say = (line) => console.error(line)) {
+function openLog(dir, say = (line) => console.error(line), verbose = true) {
   const write = (text) => fs.appendFileSync(path.join(dir, LOG_NAME), `${text}\n`);
   const record = (line) => write(clean(line).split('\n').map(part => (MARKS.some(m => part.startsWith(m)) ? ` ${part}` : part)).join('\n'));
   const mark = (kind, text) => write(clean(`${kind}${text}`).replace(/\n/g, ' '));
   return {
     record,
     mark,
+    took: (what, ms) => record(`  ${what} took ${(ms / 1000).toFixed(1)} s`),
+    // (A page can have been private, so only this account can read it. And it is an extra: a full disk is told of by the log.)
+    detail(what, text) {
+      if (!verbose) return;
+      try { fs.appendFileSync(path.join(dir, VERBOSE_NAME), `=== ${new Date().toISOString()} ${what}\n${clean(typeof text === 'string' ? text : JSON.stringify(text, null, 2))}\n\n`, { mode: 0o600 }); } catch { /* see above */ }
+    },
     say: (line) => say(clean(line)),
     log: (line) => { record(line); say(clean(line)); },
     // The goal on a line only the runner writes, so that an earlier run's goal
@@ -60,6 +86,24 @@ function openLog(dir, say = (line) => console.error(line)) {
       mark(OUTCOME, `${how} · ${plural(turns, 'turn')} · ${tokens.in} in / ${tokens.out} out${cost !== null ? ` · ${dollars(cost)}` : ''}`);
     },
   };
+}
+
+// What the start page says in its terminal is gone when that is closed, and with it why it ended. So it is kept in a file as
+// well, with the time of each line: the errors, how it ended, the steps of its runs, and what they waited for. Its own
+// addresses are left out, since whoever has one can start a run. Past APP_LOG_MAX it begins anew, and the one before stays.
+const APP_LOG_MAX = 5 * 1048576;
+function keepAppLog(file = path.join(os.homedir(), '.browser-agent', 'app.log')) {
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    if (fs.statSync(file, { throwIfNoEntry: false })?.size > APP_LOG_MAX) fs.renameSync(file, `${file}.old`);
+  } catch { /* then it goes on as it is */ }
+  const keep = (text) => {
+    try { fs.appendFileSync(file, `${new Date().toISOString()} ${clean(text).trim().replace(/(https?:\/\/(?:\d+\.){3}\d+:\d+\/)\S+/g, '$1…')}\n`, { mode: 0o600 }); } catch { /* the terminal has it */ }
+  };
+  const say = console.error;
+  console.error = (...all) => { say.apply(console, all); keep(util.format(...all)); };
+  process.on('uncaughtExceptionMonitor', (err, origin) => keep(`${origin}: ${err?.stack || err}`));   // (it only looks on: the program ends as ever)
+  keep(`started: ${VERSION}`);
 }
 
 // What a run that continues a folder goes on from: every finish line it was
@@ -175,4 +219,4 @@ function toEvent(line) {
   return { type: 'note', text: cut(text.trim(), EVENT_TEXT) };
 }
 
-module.exports = { openLog, readBack, readRun, toEvent, FINISH, CHANGED, TOLD, FILLED, SAID, LISTED };
+module.exports = { VERSION, openLog, keepAppLog, readBack, readRun, toEvent, FINISH, CHANGED, TOLD, FILLED, SAID, LISTED };

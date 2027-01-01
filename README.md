@@ -533,6 +533,7 @@ was asleep does what was due when it wakes.
 | `OPENAI_CONTEXT_SHARE` | | Optional: the share of the context window a run may use, more than 0 and at most 1. Default `0.5`. |
 | `VIEW_PORT` | | Optional, for the start page (a switch under Settings): also serve a page on this port for watching a run from a phone on the same Wi-Fi (three tabs: Watch, with its face, pictures of the screen while a run is going and its latest steps; Prompt, with the goal, the opening message and the standing instructions the model was given, the canary hidden; Notes, with the finish line and the model's note on every step, newest first. Its one control is an emergency Stop, so it cannot start a run, answer a question or make the browser act). The address, with its key, is shown under Settings as a QR code to scan, and printed at start; the key is kept in `~/.browser-agent/view-key`. Plain HTTP, so for a home network only. The Mac's firewall asks once whether `node` may accept incoming connections, and the terminal it is started from needs Screen Recording permission (System Settings › Privacy & Security) or the Watch tab gets no pictures. |
 | `BROWSER_AGENT_RUNS_DIR` | `--runs-dir <folder>` | Where new run folders go. Default: `runs/` in the folder you run from. A leading `~` is your home folder. The start page uses it too. Each run's folder is named by the goal's first words, for example `Book a table at Nopa`; later runs of the same name get ` (1)`, ` (2)` and so on. The runs of a job are in the job's own folder, named by when they started. |
+| `BROWSER_AGENT_VERBOSE` | | `0` turns `verbose.log` off (see [When something goes wrong](#when-something-goes-wrong)). On by default. |
 | | `--out <folder>` | The run's folder. Default: a new one in the runs folder. Name the folder of an earlier run to continue it. |
 | | `--private` | Work in the Guest Browser: a private window with no sign-ins, cookies or history, removed when the run ends. If the run failed or was stopped, or `done` said `leave_open`, it stays open for you to look at, and is gone at the latest when the next one starts. By default the command uses the main profile, with what is signed in there. On success it closes only tabs Chrome and the input driver trace to this run’s clicks or keystrokes. Other tabs stay open. A failed or stopped run, or `done` with `leave_open`, keeps all tabs open. |
 | | `--profile <name>` | Work in this profile, with what you signed in to there. Profiles are made on the [start page](#the-start-page). |
@@ -587,8 +588,8 @@ What the runner adds to the browser's own tools is small on purpose:
   that is stopped keeps what it found, and long text is cut from the
   conversation once it is in a file. What is appended always starts on a line
   of its own; a file that `write_file` replaces is kept as a version the model
-  can read back; and the runner's own `run.log` cannot be written or read by
-  the model under any spelling of its name.
+  can read back; and the runner's own logs (`run.log`, `verbose.log`) cannot be written or
+  read by the model under any spelling of their names.
 - **A memo on every browser step.** Only the newest page listing is kept in
   full, so each browser tool takes a short note of the facts from that page the
   model will need later (not what it is about to do). Without it a model forgets the previous page and goes round in
@@ -657,6 +658,21 @@ Google) block or challenge it more.
 **Continuing a run.** The folder is the run's whole state. Start again with
 `--out <the same folder>` and the model is told which files are there and to
 carry on from them.
+
+### When something goes wrong
+
+There are three logs, all plain text:
+
+- **`run.log`** in the run's folder: each step, what came of it, how long the model and the step took, which model
+  and version it was, and how the run ended.
+- **`verbose.log`** beside it: all that the model was shown of each page, and its replies in full. It is for finding
+  out why a run did what it did. It gets large, and it holds whatever the pages held, so look through it before you
+  send it to anyone. `BROWSER_AGENT_VERBOSE=0` in `.env` turns it off.
+- **`~/.browser-agent/app.log`**: what the start page said in its terminal, with times, including errors and how it
+  ended. So it is still there when the terminal is closed. One that stops without a word about it was ended from
+  outside.
+
+Passwords that the browser made itself are in none of them. One that you put in a goal is.
 
 From code:
 

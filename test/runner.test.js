@@ -275,6 +275,44 @@ const { test, finished, tmp, inHome, fakeChromes, startPage, fakeBrowser, siteBr
     assert.match(seen[0].messages[1].content, /An email address counts only when the text of a page that you opened shows it/);
   });
 
+  await test('the logs say how long each thing took, what it ran with, and all that the model was shown and replied', async () => {
+    const replies = [[call('navigate', { memo: 'm', url: 'https://a.test/' })], [call('read_file', { name: 'verbose.log' })], [call('write_file', { name: 'verbose.log', text: 'x' })], [done()]];
+    const { result, seen } = await go(replies.slice(), { browser: siteBrowser([{ to: 'https://a.test/', shows: listed('Only on the page') }]) });
+    const [log, verbose] = ['run.log', 'verbose.log'].map(name => fs.readFileSync(path.join(result.dir, name), 'utf8'));
+    assert.match(log, /\nwith: browser-agent \d+\.\d+\.\d+.*, node \d+.* · a model of the caller's own\n/);
+    assert.match(log, /\nturn 1 · .*\n {2}the model took \d+\.\d s\n {2}→ navigate .*\n {2}ok: did navigate\n {2}navigate took \d+\.\d s\n/);
+    assert.match(log, /\noutcome: done, goal met · .*\n$/, 'how it ended is the last line');
+    assert.ok(!log.includes('Only on the page') && verbose.includes('navigate gave it\nok: did navigate\n\nURL: https://a.test/\n[@t1] "Only on the page"'));
+    assert.match(verbose, /=== \d{4}-.*Z the opening, and the page\n[^]*=== .* turn 1: the status it is given\n[^]*=== .* turn 1: the model's reply\n\{[^]*"prompt_tokens": 10/);
+    assert.equal(fs.statSync(path.join(result.dir, 'verbose.log')).mode & 0o777, 0o600);
+    // It is the runner's, and not one of the run's files.
+    assert.deepEqual([result.files, seen.at(-1).messages.filter(m => /^error: verbose\.log is the runner's own log/.test(m.content)).length], [[], 2]);
+    const [canary] = /sess_[0-9a-f]{24}/.exec(seen[0].messages[1].content);
+    assert.ok(!verbose.includes(canary));
+    const off = await go([[done()]], { verbose: false });
+    assert.ok(!fs.existsSync(path.join(off.result.dir, 'verbose.log')));
+    // What the client says is often only "Connection error.": what it comes from is there too.
+    const broken = await go([], { complete: async () => { throw new Error('Connection error.', { cause: new Error('fetch failed', { cause: new Error('getaddrinfo ENOTFOUND') }) }); } });
+    const ends = ['run.log', 'verbose.log'].map(name => fs.readFileSync(path.join(broken.result.dir, name), 'utf8'));
+    assert.match(ends[0], /\n {2}the model failed, and took \d+\.\d s\n\nfailed: Connection error\.\n/);
+    assert.match(ends[1], /it ended with\nError: Connection error\.[^]*caused by: Error: fetch failed[^]*caused by: Error: getaddrinfo ENOTFOUND/);
+    const { describeModel } = require('../runner/model');
+    assert.equal(describeModel({ model: 'm1', baseURL: 'https://u:key@ai.test/v1?key=abc', api: 'responses', effort: 'low', temperature: 0 }), 'm1 at ai.test, Responses API, effort low, temperature 0');
+  });
+
+  await test('what the start page says in its terminal is kept, with the error that ended it and without its addresses', () => {
+    const file = path.join(tmp(), 'sub', 'app.log');
+    const start = (then) => require('child_process').spawnSync(process.execPath, ['-e', `require(${JSON.stringify(path.join(__dirname, '..', 'runner', 'log.js'))}).keepAppLog(${JSON.stringify(file)}); ${then}`], { encoding: 'utf8' });
+    const ended = start(`console.error('ready at http://127.0.0.1:5000/?t=abc123, and http://192.168.1.4:5001/?k=def456'); Promise.reject(new Error('it broke'));`);
+    assert.ok(ended.status !== 0 && ended.stderr.includes('t=abc123') && ended.stderr.includes('it broke'), 'the terminal has it as ever');
+    const log = fs.readFileSync(file, 'utf8');
+    assert.match(log, /^\d{4}-\S+Z started: browser-agent .*\n\S+Z ready at http:\/\/127\.0\.0\.1:5000\/… and http:\/\/192\.168\.1\.4:5001\/…\n\S+Z unhandledRejection: Error: it broke\n {4}at /);
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    fs.writeFileSync(file, 'x'.repeat(5 * 1048576 + 1));
+    start('');
+    assert.deepEqual([fs.statSync(`${file}.old`).size, fs.readFileSync(file, 'utf8').split('\n').length], [5 * 1048576 + 1, 2]);
+  });
+
   await test('a file name cannot leave the folder, name a hidden file, or reach the log under any spelling', async () => {
     const outside = path.join(os.tmpdir(), `ba-outside-${process.pid}.txt`);
     // One step a reply: a failed step stops the rest of its reply, so steps

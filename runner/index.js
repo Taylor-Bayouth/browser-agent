@@ -46,7 +46,7 @@ const { StatusIcon, iconStatus } = require('../lib/status-icon');
 const { isNote } = require('../lib/faces');
 const { clean, oneLine, squash, plural, dollars } = require('./words');
 const { SHORTENED_MARK, runsFolder, isJob, newRunDir, filesIn, folderCount, fileTools, readNotes, addNote } = require('./files');
-const { openLog, readBack, readRun, FINISH, CHANGED, TOLD, FILLED, SAID, LISTED } = require('./log');
+const { VERSION, openLog, readBack, readRun, FINISH, CHANGED, TOLD, FILLED, SAID, LISTED } = require('./log');
 const { SYSTEM, toolsFor, keysFor, openingText, ruleOf } = require('./prompt');
 const { openCollecting } = require('./collecting');
 const { NO_GUESS, createSeen, onlyKnown } = require('./emails');
@@ -55,7 +55,7 @@ const { createStandIns } = require('./standins');
 const { createCanary } = require('./canary');
 const { takeTurn } = require('./turns');
 const { chromeFolder, clearGuest } = require('./profiles');
-const { openaiComplete, toResponsesItems, argsOf, completeBeforeDeadline, modelSettings } = require('./model');
+const { openaiComplete, describeModel, toResponsesItems, argsOf, completeBeforeDeadline, modelSettings } = require('./model');
 
 const DEFAULTS = { maxTurns: 1000, minutes: 120, contextShare: 0.5, proofSeconds: 5 };
 const FINISH_LIMIT = 600;          // characters of a finish line, and of the reason for changing one
@@ -157,6 +157,8 @@ function createTrail() {
 //   ask        async (question) → answer, for ask_user. Without it the model is
 //              told nobody is there, and to leave what needs approval undone
 //   images     also show the model the screenshots it takes
+//   verbose    keep all that the model was shown and what it replied in verbose.log in the folder
+//              (on, unless BROWSER_AGENT_VERBOSE is 0)
 //   statusIcon false to leave out the menu bar icon (on by default): it shows
 //              that the run is going and what it is doing, and its Stop ends
 //              the run like the signal does. Drawn by the input driver; a
@@ -256,7 +258,7 @@ async function run(goal, opts = {}) {
   const earlier = filesIn(dir);
   const before = readBack(dir);
   seen.add([goal, ...standIns.values.map(({ text }) => text), ...before.told].join('\n'));   // (one that the user gives it counts too)
-  const { log, say, mark, ...logbook } = openLog(dir, opts.log);
+  const { log, say, mark, ...logbook } = openLog(dir, opts.log, opts.verbose ?? process.env.BROWSER_AGENT_VERBOSE !== '0');
 
   const now = opts.now || Date.now;
   const started = now();
@@ -311,6 +313,7 @@ async function run(goal, opts = {}) {
   const hideCanary = canary ? canary.hide : String;
 
   logbook.start(started, goal);
+  logbook.record(`with: ${VERSION} · ${opts.complete ? 'a model of the caller\'s own' : describeModel(opts)}`);
   if (room) log(`context: stops at ${room} tokens (${Math.round(share * 100)}% of ${opts.contextLimit})`);
   if (opts.autoApprove) log('auto-approve: on (no asking before posting, sending or buying)');
   if (finishLine()) { mark(FINISH, finishLine()); say(`${FINISH}${finishLine()}`); }
@@ -577,6 +580,7 @@ async function run(goal, opts = {}) {
     trail.add(first, false);
     took(first);
     conversation.show({ role: 'user', content: `${opening}\n\nThe browser currently shows:\n\n${first.text}` }, opening, { kind: 'page' });
+    logbook.detail('the opening, and the page', hideCanary(`${opening}\n\n${first.text}`));
 
     let takeStatusOut = () => {};
     for (;;) {
@@ -601,9 +605,18 @@ async function run(goal, opts = {}) {
         seen.add(words);
         conversation.say(`From the user, while you work: ${words}`);
       }
-      takeStatusOut = conversation.say(statusText());
+      const status = statusText();
+      takeStatusOut = conversation.say(status);
 
-      const { message: reply, usage } = await completeBeforeDeadline(complete, { messages, tools, signal }, remainingMs, timeLimit);
+      const sent = Date.now();
+      let answered;
+      logbook.detail(`turn ${turn}: the status it is given`, hideCanary(status));
+      try { answered = await completeBeforeDeadline(complete, { messages, tools, signal }, remainingMs, timeLimit); } catch (err) {
+        logbook.took('the model failed, and', Date.now() - sent);
+        throw err;
+      }
+      const { message: reply, usage } = answered;
+      logbook.detail(`turn ${turn}: the model's reply`, hideCanary(JSON.stringify(answered, null, 2)));
       if (!reply) throw new Error('the model server returned no message');
       tokens.in += usage?.prompt_tokens || 0;
       if (usage?.prompt_tokens) used = usage.prompt_tokens + (usage.completion_tokens || 0);
@@ -615,6 +628,7 @@ async function run(goal, opts = {}) {
       tokens.cached += cached;
       if (spent !== null) cost = (cost ?? 0) + spent;
       log(`\nturn ${turn}${usage ? ` · ${usage.prompt_tokens} in${cached ? ` (${cached} cached)` : ''} / ${usage.completion_tokens} out${spent !== null ? ` · ${dollars(spent)}` : ''}` : ''}`);
+      logbook.took('the model', Date.now() - sent);
       checkStop();
 
       const calls = reply.tool_calls || [];
@@ -677,8 +691,16 @@ async function run(goal, opts = {}) {
           continue;
         }
         const use = name === 'done' ? endRun : name === 'ask_user' ? askUser : Object.hasOwn(own, name) ? (...step) => useOwn(step[0], name, step[1]) : null;
-        const did = !use ? await useBrowser(call, name, args)
-          : args ? await use(call, args) : answer(call, `error: arguments for "${name}" must be a JSON object`);
+        const began = Date.now();
+        let did;
+        try {
+          did = !use ? await useBrowser(call, name, args)
+            : args ? await use(call, args) : answer(call, `error: arguments for "${name}" must be a JSON object`);
+        } finally {
+          if (!did?.ended) logbook.took(name, Date.now() - began);
+          const given = messages.findLast(message => message.tool_call_id === call.id);
+          if (given) logbook.detail(`turn ${turn}: ${name} gave it`, hideCanary(given.content));
+        }
         if (did.ended) return did.ended;
         failing = did.ok ? 0 : failing + 1;
         if (!did.ok || did.stops) failed = { name, why: did.stops || 'failed' };
@@ -702,6 +724,9 @@ async function run(goal, opts = {}) {
       }
     }
   } catch (err) {
+    const causes = [];   // (what a client says is often only "Connection error.")
+    for (let at = err; at && causes.length < 5; at = at.cause) causes.push(String(at.stack || at));
+    logbook.detail('it ended with', causes.join('\ncaused by: '));
     if (signal.aborted) return finish('stopped', 'stopped by the user');
     if (err === timeLimit || remainingMs() <= 0) return finish('stopped', timeLimit.message);
     const said = err?.message || String(err);

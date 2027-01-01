@@ -10,7 +10,8 @@ const path = require('path');
 const { safeName } = require('../lib/output');
 const { clean, oneLine, plural } = require('./words');
 
-const LOG_NAME = 'run.log';        // the runner's own file in the folder; the model cannot touch it (see ./log.js)
+const LOG_NAME = 'run.log';        // the runner's own files in the folder; the model cannot touch them (see ./log.js)
+const VERBOSE_NAME = 'verbose.log';
 const LIST_LIMIT = 200;            // files named in one list_files answer
 const READ_LIMIT = 20000;          // characters of a file shown to the model at once
 // How the shortened copy of saved text ends (see KEEP_WRITTEN in ./index.js). A
@@ -72,10 +73,10 @@ const runsFolder = (env = process.env) => path.resolve(expandHome(env.BROWSER_AG
 const JOB_FILE = 'job.json';
 const isJob = (dir) => fs.existsSync(path.join(dir, JOB_FILE)) && !fs.existsSync(path.join(dir, LOG_NAME));
 
-// The files of a run, without the runner's log.
+// The files of a run, without the runner's logs.
 function filesIn(dir) {
   return fs.readdirSync(dir, { withFileTypes: true })
-    .filter(entry => entry.isFile() && entry.name !== LOG_NAME && !entry.name.startsWith('.'))
+    .filter(entry => entry.isFile() && entry.name !== LOG_NAME && entry.name !== VERBOSE_NAME && !entry.name.startsWith('.'))
     .map(entry => entry.name)
     .sort();
 }
@@ -138,14 +139,13 @@ function endsMidLine(file) {
 // hears of every file written, with its line count afterwards.
 function fileTools(dir, onWrite) {
   const { misfit } = require('./table');   // (here, because that writes tables with replaceFile)
-  const log = path.join(dir, LOG_NAME);
   const locate = (name) => {
     if (typeof name !== 'string' || !name || safeName(name, '') !== name) {
       throw new Error(`"${name}" is not a plain file name. Files live directly in the working folder: use a name such as kettles-under-100.csv`);
     }
     const file = path.join(dir, name);
-    // The log by any spelling (sameFile), and by its own name before it exists.
-    if (name === LOG_NAME || sameFile(file, log)) throw new Error(`${LOG_NAME} is the runner's own log; use another name`);
+    // The logs by any spelling (sameFile), and by their own names before they exist.
+    for (const log of [LOG_NAME, VERBOSE_NAME]) if (name === log || sameFile(file, path.join(dir, log))) throw new Error(`${log} is the runner's own log; use another name`);
     // Only plain files are the model's: not a folder (the pictures of a burst
     // are in one), and not a link, which could lead out of the working folder.
     const there = fs.lstatSync(file, { throwIfNoEntry: false });
@@ -274,4 +274,4 @@ function addNote(file, note) {
   return 'added to the notes';
 }
 
-module.exports = { LOG_NAME, JOB_FILE, LIST_LIMIT, SHORTENED_MARK, replaceFile, partOf, writerOf, unusedPath, expandHome, runsFolder, isJob, newRunDir, withMore, filesIn, folderCount, fileTools, readNotes, addNote };
+module.exports = { LOG_NAME, VERBOSE_NAME, JOB_FILE, LIST_LIMIT, SHORTENED_MARK, replaceFile, partOf, writerOf, unusedPath, expandHome, runsFolder, isJob, newRunDir, withMore, filesIn, folderCount, fileTools, readNotes, addNote };

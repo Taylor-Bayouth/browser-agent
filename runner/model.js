@@ -53,6 +53,13 @@ function openaiComplete({ model, apiKey, baseURL, api = 'chat', temperature, eff
   };
 }
 
+// The same in a few words, for the log. (Of the server only its name: an address can have a key in it.)
+function describeModel({ model, baseURL = process.env.OPENAI_BASE_URL, api, temperature, effort }) {
+  let host = '';
+  try { host = new URL(baseURL).host; } catch { /* the one that the client knows */ }
+  return [`${model}${host && ` at ${host}`}`, api === 'responses' && 'Responses API', effort && `effort ${effort}`, Number.isFinite(temperature) && `temperature ${temperature}`].filter(Boolean).join(', ');
+}
+
 // One Chat Completions message as the Responses API items that say the same.
 function toResponsesItems(message) {
   if (message.role === 'tool') return [{ type: 'function_call_output', call_id: message.tool_call_id, output: message.content }];
@@ -124,4 +131,4 @@ function modelSettings(env = process.env) {
   };
 }
 
-module.exports = { openaiComplete, toResponsesItems, argsOf, completeBeforeDeadline, modelSettings };
+module.exports = { openaiComplete, describeModel, toResponsesItems, argsOf, completeBeforeDeadline, modelSettings };
