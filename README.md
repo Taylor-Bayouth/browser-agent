@@ -274,7 +274,7 @@ To have the same thing done for every record of a list, open that list and say i
   The page goes on with the one you used last.
 - **Whether it asks** stands beside that. It **asks first** before it sends or buys, **only looks**, or **goes
   ahead** without asking. That is for this goal alone, going ahead above all.
-- **What is set once is under Settings**: the model and whether it can read images,
+- **What is set once is under Settings**: the model and whether it is shown its screenshots,
   what the agent does when you use the mouse, the icon in the menu bar. The
   options that few need are on the command line alone. When a job has one, it stands in the
   line under the goal, and its × takes it out.
