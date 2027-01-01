@@ -240,24 +240,28 @@ Started again, as after `git pull`, it takes the place of the one that is open a
 on with what that was watching. While a run is going there, it leaves that one alone and
 shows you its page.
 
-Most goals need no more than the box. Three things can be added to one, and four
-examples under the empty box show what comes of it:
+Most goals need no more than the box. Under it are two things that can be added, **Save to a list** and
+**Repeat**, and four examples show what comes of them until a first goal went well:
 
 | Example | What it is for | On the command line |
 |---|---|---|
 | **Look something up** | It looks, and saves what it finds. | `--read-only` |
 | **Get something done** | It does one thing for you, and asks before it sends or buys. | no options |
-| **Fill a list** | It saves what it finds as records, with the fields that you name. | `--into <list> --fields <names>` |
+| **Fill a list** | It saves what it finds as records in one of [your lists](#lists). | `--into <list> --fields <names>` |
 | **Keep an eye on something** | **Repeat**: it looks again [on a clock](#the-same-job-on-a-clock), and says what changed. | `--job <name> --every 6h --read-only` |
 
-The third thing is **Go through a list**: it does the same [for every record](#one-goal-for-every-row-of-a-table)
-of a list you have (`--job <name> --each <list>`).
+To have the same thing done for every record of a list, open that list and say it there, under
+**Do something for each** (`--job <name> --each <list>`, see [below](#one-goal-for-every-row-of-a-table)).
 
-- **What you type stays in the box**, also when the program is started again, until a run of it
-  went well. When one fails, or you stop it, the goal is back in the box with its options, and **Try again**
-  on the page of how it ended starts it as it was. Each [list](#lists) has a box of its own on its page, and
-  what fills that list stays there for good. (It is in `.boxes.json` in the runs folder. Going ahead without
-  asking is not kept: you choose that each time.)
+- **What you type is the goal, and it stays in the box**, also when the program is started again, until a run of
+  it went well. When one fails, or you stop it, the goal is back in the box with its options, and **Try again**
+  on the page of how it ended starts it as it was. **Recent** has the goals from before, to choose one again.
+  Each [list](#lists) has a box of its own on its page, and what fills that list stays there for good.
+  (It is in `.boxes.json` in the runs folder. Going ahead without asking is not kept: you choose that each time.)
+- **Save to a list** asks which one, or makes a new one, and your goal goes along to the page of that list.
+  What to save about each record belongs to the list, and not to the goal: see [its fields](#lists).
+- **Repeat** asks how often, and one more thing: what it is to tell you of when it changes. Left
+  empty, it tells you every time.
 - **Whose sign-ins it has** you choose beside those. **Guest Browser** is nobody:
   nothing is signed in there, and nothing of it is kept. For sites that need you to be
   signed in, choose **New profile…** and give it a name, such as `Socials`. A Chrome opens,
@@ -268,30 +272,15 @@ of a list you have (`--job <name> --each <list>`).
   `~/.browser-agent/profiles`, which the menu shows in the Finder: rename it there, or
   throw it away. (What you signed in to before there were profiles is in **Main profile**.)
   The page goes on with the one you used last.
-- **What it will do stands in a sentence** under the goal: "It asks you before it sends or
-  buys, and stops after 2 hours." Click the words you want to be different. That is for that
-  goal alone, going ahead without asking above all.
-- **Fill a list** asks which one, or makes a new one: what it is a list of, and what to know
-  about each, such as `name, email, phone`. **Also keep anything else useful it finds** is for what
-  only some have, like an extension: it stays with that record, and does not become a field
-  that all the others leave empty.
-- **Go through a list** shows the list's fields: a click puts one in the goal, where it is a
-  pill, and the record's own text goes in its place. Each run sees all of its record, so you
-  need a pill only where the exact text belongs. What it finds or writes is not saved until you say
-  in which field: one that the list has, or a new one, such as `text`. An empty list has nothing to go
-  through, and the page offers to fill it instead. It begins
-  with **Try 3 first**, so that you can read what comes of them before **Run the other
-  237**. Not right yet? Change the goal, and try the same three again. (Where something
-  was sent or changed on a site it is the next three: nothing is done twice.)
-- **Repeat** asks one thing: what it is to tell you of when it changes. Left
-  empty, it tells you every time.
+- **Whether it asks** stands beside that. It **asks first** before it sends or buys, **only looks**, or **goes
+  ahead** without asking. That is for this goal alone, going ahead above all.
 - **What is set once is under Settings**: the model and whether it can read images,
   what the agent does when you use the mouse, the icon in the menu bar. The
-  options that few need are on the command line alone. When a job has one, the page
-  names it under the sentence, and a click takes it out.
-- **The ⋯ menu** saves a goal for later, or copies it as a command for the
-  terminal. Options given when the page is opened (`browser-agent --private`) are
-  what it starts from.
+  options that few need are on the command line alone. When a job has one, it stands in the
+  line under the goal, and its × takes it out.
+- **The ⋯ menu** saves a goal for later, sets when it is to stop (after 2 hours, if you say nothing), or
+  copies it as a command for the terminal. Options given when the page is opened
+  (`browser-agent --private`) are what it starts from.
 - **While a run goes** the page shows each step as the model takes it, in
   plain words with the model's own note, plus the time, the steps, the tokens
   and the cost so far. Beside them the logo looks back at you, and its face is
@@ -308,8 +297,9 @@ of a list you have (`--job <name> --each <list>`).
   and the full prompt that the model was given at the start, are a tab away.
 - **When it ends**, or the model has a question, the page comes back to the
   front: how it ended, the summary, what the page said that shows it, the list it
-  filled, the reports and pictures it saved, and buttons to run it again as it was, to change the goal
-  first, or to continue in the same folder. When it was for the records of a list, the page goes to
+  filled, the reports and pictures it saved, and what comes next as a button: to look at that list, to try
+  it again, or to change the goal. What is wanted less often, such as to continue in the same folder, is in
+  the ⋯ menu beside them. When it was for the records of a list, the page goes to
   that goal, with the records just done, up to ten, on top. Its Chrome quits, unless something
   is left there to look at: where the goal was not met or you stopped it, or a page that it
   left for you. Then it stays beside the page, which has a button that closes it.
@@ -347,19 +337,33 @@ thing, and you never have to look for a file.
   Excel can export, or a text with a line for each), or by hand. You can drop a file on the page. What the
   browser is to find you say on the list's page, and it stays there with the list: press Start
   for more of the same, or change it first.
+- **Say what to save about each** under **Fields**: `name`, `email`, `phone`, a line for each. There you
+  add one, take one out or give one another name. (The goals that use it go on with the new name.)
+- **Tick Required** for what every record needs. One without it is not thrown away: it is kept under
+  **Incomplete**, and it does not count, is not exported, and no goal goes through it. So "find 20 shops" means 20
+  that have all of it. Complete one by hand, or press **Find what is missing** to have the browser look. A text
+  that only says that there is none, such as "N/A" or "not listed", counts as missing, unless you typed it.
+  The browser is told never to make one up. That is not a guarantee, so look at what it found.
 - **Look at it, search it, change it** on its page. Click a text to change it. What you typed yourself stays:
   no run and no import writes over it.
 - **One field tells records apart**, such as `email`: who is found again is updated, and not
-  added twice. It is picked for you, and a click changes it.
-- **More** is what a run found beside the fields. Click one to make it a field of the list.
-- **Do something for each**, beside **Find more**, is for a goal that is done for every record. What comes
-  of it is in the list as well.
-- **Give each a line of its own** (in the ⋯ menu) hands out codes or links. Drop the files with them
+  added twice. It is picked for you, and the ⋯ menu changes it.
+- **More** is what a run found beside the fields, such as an extension that only some have: it stays with
+  that record, and is no field that all the others leave empty. Click one to make it a field of the list.
+  (**Also keep anything else useful it finds**, under Fields, turns that on or off.)
+- **Do something for each**, beside **Find more**, is for a goal that is done for every record. A click on a field
+  puts it in the goal, where it is a pill, and the record's own text goes in its place. Each run sees all of its
+  record, so you need a pill only where the exact text belongs. **Save what it finds** puts what comes of it in
+  a field of the list, one that it has or a new one, such as `text`: without that, it is not saved. It begins with
+  **Try 3 first**, so that you can read what comes of them before **Run the other 237**. Not right yet? Change
+  the goal, and try the same three again. (Where something was sent or changed on a site it is the next three:
+  nothing is done twice.)
+- **Give each record a code or a link** (in the ⋯ menu) hands out lines of another list. Drop the files with them
   there, or paste them: one line goes to each record, and it says how far they go before anything is
   done. A code goes to one record only, and somebody who is in two lists, by name and e-mail address,
   has the same one in both, also when the first list was taken away since. Records that are left
   without are skipped when the goal names that field.
-- **Export** gives you a CSV file, with a column for each thing under More.
+- **Export** gives you a CSV file of the records that are complete, with a column for each thing under More.
 
 Tables that earlier runs saved are among your lists. Opening one makes a list of it, and the
 file stays as it is. Lines that do not add up are not guessed at: they are shown above the records.
@@ -369,7 +373,7 @@ what has happened to the list, a line at a time, and is only ever added to, so a
 last change. What you imported is beside it, as it came. On the command line a list goes by its name:
 
 ```bash
-browser-agent --into Contacts --fields "name, email, phone" --extras \
+browser-agent --into Contacts --fields "name, email, phone" --required email --extras \
   "Find the 20 wine shops nearest to Alfama, from their own sites"
 ```
 
@@ -533,7 +537,7 @@ was asleep does what was due when it wakes.
 | | `--read-only` | The model is told to look things up and change nothing on any site. It is not a lock. On the start page: "only looks". |
 | | `--fill <names>` | What to hand back, with commas between. Printed as JSON; for a job, columns of its table. |
 | | `--proof <text>` | When you know the words that show that it worked: count the goal as met only if they came up on a page after the model did something. Without it the model quotes what the page said, and the runner checks that it saw that come up. |
-| | `--into <list>`, `--fields <names>` | Save what it finds as records in this [list](#lists). With `--fields` the list is made when there is none of that name. |
+| | `--into <list>`, `--fields <names>`, `--required <names>` | Save what it finds as records in this [list](#lists). With `--fields` the list is made when there is none of that name. `--required` says which of them every record needs: one without is kept as incomplete, and does not count. |
 | | `--extras` | With `--into`: also keep what else is useful about a record and has no field. |
 | | `--job <name>`, `--each <list or table>` | Do the goal for [every row of a table](#one-goal-for-every-row-of-a-table), or every record of a list. For a job, `--max-turns` and `--minutes` are for one row, and default to 100 and 15. |
 | | `--every <time>`, `--again` | For a job: keep at it [on a clock](#the-same-job-on-a-clock) (`30m`, `6h`, `1d`; `0` takes it off); do all of it once more, now. |
@@ -656,7 +660,7 @@ const { run } = require('browser-agent/runner');
 
 const result = await run('Download ten pictures of cats from …', { model, apiKey });
 // → { status: 'done' | 'stopped' | 'failed', success, summary, tripwire, finishLine, finishLines, dir, files, turns,
-//     saved, tokens: { in, out, cached }, cost }   (saved: { list, name, added, updated } with `into`; cached and cost: as the model's server reported them; cost is null when it did not)
+//     saved, tokens: { in, out, cached }, cost }   (saved: { list, name, added, updated } with `into`, and how many it found are `incomplete`, if any are; cached and cost: as the model's server reported them; cost is null when it did not)
 ```
 
 `run` takes the model connection (`model`, `apiKey`, `baseURL`: the command's
@@ -667,7 +671,7 @@ does not read the `OPENAI_*` variables itself, and `modelSettings()` turns them
 into these. It also takes `finishedWhen` (a finish line you already know),
 `canary` (false to leave it out), `ask` (how to put a question to a person),
 `hear` (what the person has said to the run since it last asked, to pass on),
-`into`, `fields` and `extras` (a list to collect into, as on the command line),
+`into`, `fields`, `required` and `extras` (a list to collect into, as on the command line),
 `signal` (an AbortSignal that stops it), `log` (each line of progress),
 `onStart` and `onStep` (what the model was given, and its notes each turn, for
 a watcher; the canary is hidden from both), `browser` (a controller you opened

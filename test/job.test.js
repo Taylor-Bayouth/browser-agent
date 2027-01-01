@@ -61,19 +61,18 @@ async function pageWith(complete) {
     assert.equal(key, 'Email');
     assert.deepEqual(lists.get(id).fields, ['Name', 'Email', 'phone']);
     const did = lists.add(id, [{ values: { name: 'Sam', email: 'S@a.test ', Phone: '1' }, more: { ext: '12' }, page: 'https://a.test/' }, { values: { Name: 'Kim', Email: 'k@a.test' } }, { values: { name: 'Kim', email: 'k@a.test' } }, { values: { nothing: 'x' } }]);
-    assert.deepEqual([did.added, did.updated.map(({ n, changed }) => [n, ...changed.map(({ name }) => name)]), did.unchanged, did.empty, did.count], [[2], [[1, 'phone', 'ext']], 1, 1, 2]);
+    assert.deepEqual([did.added, did.updated.map(({ n, changed }) => [n, ...changed.map(({ name }) => name)]), did.unchanged, did.empty], [[2], [[1, 'phone', 'ext']], 1, 1]);
     lists.change(id, { what: 'set', n: 1, field: 'Name', text: 'Samuel' });
     lists.add('contacts', [{ values: { Name: 'Sam B', Email: 's@a.test', phone: '2' } }]);
     lists.fill(id, [[1, { Name: 'S.', City: 'Oslo' }]]);
     assert.deepEqual(lists.get(id).records.get(1).values, { Name: 'Samuel', Email: 's@a.test', phone: '2', City: 'Oslo' });
     // What some have beside the fields becomes a field when a person says so.
     lists.change(id, { what: 'promote', more: 'ext' });
-    lists.change(id, { what: 'renameField', field: 'Email', to: 'Mail' });
-    lists.change(id, { what: 'dropField', field: 'City' });
-    lists.change(id, { what: 'dropField', field: 'Mail' });
+    lists.change(id, { what: 'fields', rows: [{ was: 'Email', name: 'Mail' }], drop: ['City'] });
+    lists.change(id, { what: 'fields', drop: ['Mail'] });
     lists.change(id, { what: 'restoreField', field: 'Mail' });
     assert.deepEqual([lists.get(id).fields, lists.get(id).key, lists.get(id).records.get(1).more], [['Name', 'Mail', 'phone', 'ext'], 'Mail', {}]);
-    assert.throws(() => lists.change(id, { what: 'addField', field: 'PHONE' }), /a field named PHONE already/);
+    assert.throws(() => lists.change(id, { what: 'fields', rows: [{ name: 'PHONE' }] }), /two fields are named PHONE/);
     assert.throws(() => lists.change(id, { what: 'constructor' }), /cannot be done/);
     // A number is not given again, and what was taken out can be had back.
     lists.change(id, { what: 'out', records: [2] });
@@ -91,6 +90,127 @@ async function pageWith(complete) {
     lists.change(id, { what: 'restore' });
     assert.equal(lists.find('Contacts').id, id);
     assert.equal(lists.create({ name: 'contacts', fields: ['a'] }).name, 'contacts 2');
+  });
+
+  await test('a list\'s fields are changed all at once, and its records keep what they have', () => {
+    const lists = createLists(tmp());
+    const { id } = lists.create({ name: 'Contacts', fields: ['name', 'email', 'phone'], required: ['email'], rows: [{ values: { name: 'Sam', email: 's@a.test', phone: '1' } }] });
+    const now = () => { const { fields, required, key, records } = lists.get(id); return [fields, required, key, records.get(1).values]; };
+    const fields = (rows, drop) => lists.change(id, { what: 'fields', rows, drop });
+    assert.deepEqual(now().slice(0, 3), [['name', 'email', 'phone'], ['email'], 'email']);
+    // Two of them change names with each other, one is new, and what is not spoken of stays.
+    fields([{ was: 'name', name: 'email', required: false }, { was: 'email', name: 'name', required: true }, { was: null, name: ' City ', required: true }]);
+    assert.deepEqual(now(), [['email', 'name', 'phone', 'City'], ['name', 'City'], 'name', { email: 'Sam', name: 's@a.test', phone: '1' }]);
+    fields([{ was: 'name', name: 'Name', required: false }, { was: 'City', name: 'City', required: true }], ['phone']);
+    assert.deepEqual(now(), [['email', 'Name', 'City'], ['City'], 'Name', { email: 'Sam', Name: 's@a.test' }]);
+    lists.change(id, { what: 'restoreField', field: 'phone' });
+    fields([], ['City']);
+    lists.change(id, { what: 'restoreField', field: 'City' });
+    assert.deepEqual(now(), [['email', 'Name', 'phone', 'City'], ['City'], 'Name', { email: 'Sam', Name: 's@a.test', phone: '1' }], 'one that comes back is required again');
+    for (const [rows, drop, why] of [[[{ was: 'email', name: ' ' }], [], /give each field a name/], [[{ name: 'x' }, { name: 'X' }], [], /two fields are named x/], [[], ['email', 'Name', 'phone', 'City'], /a list needs a field/]]) assert.throws(() => fields(rows, drop), why);
+    const { size } = fs.statSync(path.join(lists.get(id).dir, 'list.jsonl'));
+    fields(['email', 'Name', 'phone', 'City'].map(name => ({ was: name, name, required: name === 'City' })));
+    assert.equal(fs.statSync(path.join(lists.get(id).dir, 'list.jsonl')).size, size, 'and nothing is written when nothing is new');
+  });
+
+  await test('a field answers to the names that it had, until another field has one of them', () => {
+    const lists = createLists(tmp());
+    const { id } = lists.create({ name: 'Goods', fields: ['Product', 'Price'], rows: [{ values: { Product: 'Kettle', Price: '$80' } }] });
+    const name = (...rows) => lists.change(id, { what: 'fields', rows: rows.map(([was, name]) => ({ was, name })) });
+    const now = () => { const { fields, records } = lists.get(id); return [fields.join(), ...[...records.values()].map(({ values }) => fields.map(field => values[field] ?? '').join())]; };
+    // Found, or filled in, by someone who was told of it by its first name, and that after it got a third one.
+    name(['Price', 'Cost']);
+    name(['Cost', 'Costs']);
+    lists.add(id, [{ values: { Product: 'Mug', price: '$9' } }]);
+    lists.fill(id, [[1, { Price: '$75', cost: '$75' }]]);
+    assert.deepEqual(now(), ['Product,Costs', 'Kettle,$75', 'Mug,$9']);
+    // Or changed on a page that was open before the others.
+    lists.change(id, { what: 'fields', rows: [{ was: 'Cost', name: 'Costs', required: true }] });
+    assert.deepEqual([now()[0], lists.get(id).required], ['Product,Costs', ['Costs']]);
+    lists.change(id, { what: 'fields', rows: [{ was: 'Costs', name: 'Costs' }] });
+    // Where another field has that name now, it is that one that is meant.
+    name([undefined, 'Price']);
+    lists.fill(id, [[2, { price: 'on request' }]]);
+    assert.deepEqual(now(), ['Product,Costs,Price', 'Kettle,$75,', 'Mug,$9,on request']);
+    lists.change(id, { what: 'fields', drop: ['Price'] });
+    lists.fill(id, [[2, { Price: '$8' }]]);
+    assert.deepEqual(now(), ['Product,Costs,Price', 'Kettle,$75,', 'Mug,$9,$8']);
+    name(['Product', 'Costs'], ['Costs', 'Product']);
+    lists.fill(id, [[2, { product: '$7' }]]);
+    assert.deepEqual(now(), ['Costs,Product,Price', 'Kettle,$75,', 'Mug,$7,$8'], 'two that changed names');
+  });
+
+  await test('a record that lacks what its list requires stays there, and does not count until it has it', () => {
+    const lists = createLists(tmp());
+    const { id } = lists.create({ name: 'Contacts', fields: ['name', 'company'], required: ['email', 'in stock'], rows: [
+      { values: { name: 'Ada', email: 'ada@b.test', 'in stock': 'not available' } }, { values: { name: 'Bob', email: 'N/A', 'in stock': 'no' } }, { values: { name: 'Cy', email: ' (Not publicly listed on the site). ', 'in stock': 'yes' } },
+      { values: { name: 'Di', email: 'none', 'in stock': '5' } }, { values: { name: 'Ed', email: 'ed@none.test' } },
+    ] });
+    const lacks = () => Object.fromEntries(lists.get(id).lacks);
+    assert.deepEqual([lists.get(id).fields, lists.get(id).key], [['name', 'company', 'email', 'in stock'], 'email']);
+    assert.deepEqual(lacks(), { 2: ['email'], 3: ['email'], 4: ['email'], 5: ['in stock'] }, 'nor is it a text that there is none; but of what is in stock it is the answer');
+    lists.change(id, { what: 'set', n: 4, field: 'email', text: 'none' });
+    assert.deepEqual(Object.keys(lacks()), ['2', '3', '5'], 'what a person types is taken at its word');
+    // Only the complete ones are taken along, and nothing is lost when a field is not required any more.
+    const { text, left } = lists.exported(id);
+    assert.deepEqual([text.split('\n').slice(1, -1).map(line => line.split(',')[0]), left], [['Ada', 'Di'], 3]);
+    const need = (...names) => lists.change(id, { what: 'fields', rows: ['email', 'in stock'].map(name => ({ was: name, name, required: names.includes(name) })) });
+    need('email');
+    assert.deepEqual(Object.keys(lacks()), ['2', '3']);
+    need();
+    assert.deepEqual([lacks(), lists.exported(id).left, lists.get(id).records.size], [{}, 0, 5]);
+  });
+
+  await test('an incomplete record is completed by its number or by what it has, and two that only say that there is none stay two', () => {
+    const lists = createLists(tmp());
+    const { id } = lists.create({ name: 'Contacts', fields: ['name', 'company', 'email'], required: ['email'] });
+    const names = () => [...lists.get(id).records.values()].map(({ n, values: { name, email = '' } }) => `${n} ${name} ${email}`);
+    const add = (...found) => lists.add(id, found.map(({ n, ...values }) => ({ n, values })));
+    // (Without a key to tell them apart they were one and the same.)
+    add({ name: 'Ada', email: 'N/A' }, { name: 'Bob', email: 'N/A', company: 'Kaya' }, { name: 'Cy' });
+    assert.deepEqual([names(), lists.get(id).lacks.size], [['1 Ada N/A', '2 Bob N/A', '3 Cy '], 3]);
+    assert.deepEqual(add({ name: 'Ada' }, { name: 'Cy', company: 'Hart' }), { added: [], updated: [{ n: 3, label: 'Cy', changed: [{ name: 'company', was: '', now: 'Hart' }] }], unchanged: 1, empty: 0 }, 'the same once more is no other record');
+    // With all that it has it is that one, and with another text it is somebody else.
+    add({ name: 'Bob', company: 'Kaya', email: 'bob@b.test' }, { name: 'Cy', company: 'Other', email: 'cy@o.test' }, { n: 1, email: 'ada@b.test' });
+    assert.deepEqual([names(), [...lists.get(id).lacks.keys()]], [['1 Ada ada@b.test', '2 Bob bob@b.test', '3 Cy ', '4 Cy cy@o.test'], [3]]);
+    // One that turns out to be there already is no second one, and leaves what it had.
+    lists.add(id, [{ n: 3, values: { email: 'CY@o.test' }, more: {} }]);
+    add({ name: 'Di', company: 'Moss' }, { name: 'Di', company: 'Moss', email: 'bob@b.test' });
+    assert.deepEqual(names(), ['1 Ada ada@b.test', '2 Di bob@b.test', '4 Cy cy@o.test']);
+    assert.equal(lists.get(id).records.get(4).values.company, 'Other');
+    // A number beside the key of somebody else is a mistake, and that there is none takes no text away.
+    add({ n: 1, name: 'Eve', email: 'eve@b.test' }, { name: 'Ada', company: 'unknown', email: 'ada@b.test' }, { company: 'Lund', email: 'ada@b.test' }, { company: 'N/A', email: 'ada@b.test' });
+    assert.deepEqual([names().slice(0, 1), names().at(-1), lists.get(id).records.get(1).values.company], [['1 Ada ada@b.test'], '6 Eve eve@b.test', 'Lund']);
+    // What a person has put there stays, also when it is found somewhere else.
+    const { n } = lists.change(id, { what: 'addRecord' });
+    lists.change(id, { what: 'set', n, field: 'name', text: 'Flo' });
+    add({ name: 'Flo', email: 'eve@b.test' });
+    assert.ok(names().includes(`${n} Flo `));
+    // Somebody who is there with all of it, and is found once more with less, is no second one. With something else they are.
+    const again = add({ name: 'Ada' }, { company: 'Lund', name: 'Ada', email: 'not listed' }, { name: 'Gus', email: 'gus@b.test' }, { name: 'Gus' });
+    assert.deepEqual([again.added.length, again.updated, again.unchanged], [1, [], 3]);
+    assert.equal(add({ name: 'Ada', company: 'Hart' }).added.length, 1);
+    lists.change(id, { what: 'fields', rows: [{ was: 'email', name: 'email' }] });
+    assert.equal(add({ name: 'Gus' }).added.length, 1, 'where nothing is required, nothing is lacking either');
+  });
+
+  await test('a job passes over an incomplete record, unless it is there to fill in what that lacks', async () => {
+    const { go, runsDir, read } = place();
+    fs.mkdirSync(runsDir, { recursive: true });
+    const lists = createLists(runsDir);
+    const rows = [['Ada', ''], ['Ada', 'ada@b.test'], ['Bob', 'n/a'], ['Cy', 'cy@b.test']].map(([name, email]) => ({ values: { name, email } }));
+    const { id } = lists.create({ name: 'People', fields: ['name'], required: ['email'], rows });
+    const { complete, seen } = model(({ name }) => [found({ email: `${name}@found.test` }, { changed: false })]);
+    // (The second Ada is not taken for the first, of whom nothing was done.)
+    const sent = await go('Write', { each: id, goal: 'Write to {{name}}', complete: model(() => [done()]).complete });
+    assert.deepEqual([standing(sent), sent.rows[2].summary], [['1 skipped', '2 done', '3 skipped', '4 done'], 'it is incomplete: email is missing']);
+    const looked = await go('Look up', { each: id, goal: 'Find the email of {{name}}', fill: ['Email'], readOnly: true, complete });
+    assert.deepEqual([looked.ran, seen.map(({ name }) => name), lists.get(id).lacks.size], [[1, 3], ['Ada', 'Bob'], 0]);
+    assert.deepEqual([...lists.get(id).records.values()].map(({ values }) => values.email), ['Ada@found.test', 'ada@b.test', 'Bob@found.test', 'cy@b.test']);
+    // What was done stays done when something is required afterwards.
+    lists.change(id, { what: 'fields', rows: [{ name: 'phone', required: true }] });
+    assert.deepEqual(standing(await go('Write', { complete: model(() => [done()]).complete })), ['1 skipped', '2 done', '3 skipped', '4 done']);
+    assert.match(read('Write'), /it is incomplete: phone is missing/);
   });
 
   await test('a job goes through a list, and what it finds goes into it; what a person changes there stops nothing', async () => {
@@ -116,6 +236,38 @@ async function pageWith(complete) {
     lists.change(id, { what: 'set', n: 4, field: 'price', text: 'ask' });
     await go('Prices', { complete, again: true });
     assert.equal(lists.get(id).records.get(4).values.price, 'ask');
+  });
+
+  await test('a saved goal goes on when the fields of its list get other names, and brings no old one back', async () => {
+    const { runsDir, go, file, read } = place();
+    const lists = createLists(runsDir);
+    const { id } = lists.create({ name: 'Goods', fields: ['product', 'price'], rows: [{ values: { product: 'Kettle' } }, { values: { product: 'Mug' } }] });
+    const names = (...rows) => lists.change(id, { what: 'fields', rows: rows.map(([was, name]) => ({ was, name })) });
+    const inList = () => { const { fields, records } = lists.get(id); return [fields.join(), ...[...records.values()].map(({ values }) => fields.map(field => values[field] ?? '').join())]; };
+    let price = 10;
+    const reads = model((texts) => [found(Object.fromEntries(['price', 'cost'].map(name => [name, `$${price++}`])))]);
+    // One that reads, over and over; one that sends; and one that takes its rows from that.
+    await go('watch', { each: 'Goods', goal: 'Read the price of {{product}}', fill: ['price'], readOnly: true, every: '6h', complete: reads.complete });
+    const sends = model(() => [click(), done('sent')]);
+    await go('tell', { each: 'Goods', goal: 'Tell people about {{product}}, which costs {{price}}', limit: 1, complete: sends.complete });
+    await go('thank', { each: 'tell', goal: 'Thank those who were told about {{product}}', limit: 0 });
+    names(['product', 'item'], ['price', 'cost']);
+
+    const stands = readJob(path.join(runsDir, 'watch'));
+    assert.deepEqual([stands.error, stands.settings.goal, stands.settings.fill, stands.due, standing(stands)], [null, 'Read the price of {{item}}', ['cost'], 0, ['1 done', '2 done']]);
+    const again = await go('watch', { again: true, complete: reads.complete });
+    assert.deepEqual(again.changes, [{ row: 1, column: 'cost', was: '$10', now: '$15' }, { row: 2, column: 'cost', was: '$12', now: '$17' }], 'what it found is held against what it found before');
+    assert.deepEqual(inList(), ['item,cost', 'Kettle,$15', 'Mug,$17']);
+    // What was sent stays sent, and is not sent for another goal since.
+    const told = await go('tell', { complete: sends.complete });
+    assert.deepEqual([told.ran, standing(told), told.rows[0].before], [[2], ['1 done', '2 done'], true], 'it costs something else since');
+    assert.deepEqual(sends.seen.at(-1), { item: 'Mug', cost: '$17' });
+    assert.equal(JSON.parse(read('tell', 'job.json')).goal, 'Tell people about {{item}}, which costs {{cost}}');
+    // The same call as before the names changed is the same goal: that is what a terminal keeps.
+    const same = await go('tell', { each: 'Goods', goal: 'Tell people about {{product}}, which costs {{price}}' });
+    assert.deepEqual([same.ran, fs.readFileSync(file('tell', 'rows.jsonl'), 'utf8').includes('"goal"')], [[], false]);
+    const thanks = model(() => [click(), done('thanked')]);
+    assert.deepEqual([standing(await go('thank', { complete: thanks.complete })), thanks.seen[0].item], [['1 done', '2 done'], 'Kettle']);
   });
 
   await test('nothing is sent twice for a record that was put right in its list', async () => {
@@ -1147,13 +1299,13 @@ async function pageWith(complete) {
     const list = async (id, more = '') => (await api('GET', `/list?id=${encodeURIComponent(id)}${more}`)).body;
     try {
       assert.match((await api('POST', '/lists/new', { name: ' ', fields: 'name' })).body.error, /give the list a name/);
-      assert.match((await api('POST', '/lists/new', { name: 'Contacts', fields: ' , ' })).body.error, /say which fields/);
-      const { id } = (await api('POST', '/lists/new', { name: 'Contacts', fields: 'name, email, Name' })).body;
+      assert.match((await api('POST', '/lists/new', { name: 'Contacts', fields: ' , ' })).body.error, /say what to know about each/);
+      const { id } = (await api('POST', '/lists/new', { name: 'Contacts', fields: ['name', 'email', 'Name'] })).body;
       const change = async (what, how = {}) => (await api('POST', '/lists/change', { id, what, ...how })).body;
       const [{ at, ...about }] = (await state()).lists;
       assert.deepStrictEqual(about, { id, name: 'Contacts', fields: ['name', 'email'], count: 0 });
       createLists(page.runsDir).add(id, [{ values: { name: 'Ada', email: 'ada@b.test' }, more: { ext: '12' }, page: 'https://b.test/' }, { values: { name: 'Bob', email: 'bob@b.test' } }]);
-      assert.deepStrictEqual(await list(id), { id, name: 'Contacts', fields: ['name', 'email'], key: 'email', left: [], count: 2, found: 2, empty: { name: 0, email: 0 },
+      assert.deepStrictEqual(await list(id), { id, name: 'Contacts', fields: ['name', 'email'], required: [], key: 'email', left: [], count: 2, incomplete: 0, found: 2, lacking: [],
         records: [{ n: 1, values: { name: 'Ada', email: 'ada@b.test' }, more: { ext: '12' }, page: 'https://b.test/' }, { n: 2, values: { name: 'Bob', email: 'bob@b.test' }, more: {}, page: '' }] });
       // It is found by what is beside the fields too, each word by itself, and in any case.
       const found = async (words) => (await list(id, `&find=${encodeURIComponent(words)}`)).records.map(({ n }) => n);
@@ -1162,10 +1314,10 @@ async function pageWith(complete) {
       // What is beside the fields becomes one of them; a field that is taken out can be had back, with what was in it.
       await change('promote', { more: 'ext' });
       await change('set', { n: 2, field: 'ext', text: ' 14 ' });
-      await change('dropField', { field: 'ext' });
+      await change('fields', { drop: ['ext'] });
       assert.deepStrictEqual((await list(id)).fields, ['name', 'email']);
       await change('restoreField', { field: 'ext' });
-      await change('renameField', { field: 'ext', to: 'extension' });
+      await change('fields', { rows: [{ was: 'ext', name: 'extension' }] });
       assert.deepStrictEqual((await list(id)).records.map(({ values, more }) => [values.extension, more]), [['12', {}], ['14', {}]]);
       createLists(page.runsDir).add(id, [{ values: { email: 'bob@b.test', extension: '99', name: 'Bobby' } }]);
       assert.deepStrictEqual((await list(id)).records[1].values, { name: 'Bobby', email: 'bob@b.test', extension: '14' }, 'what a run finds later does not take the place of what was typed');
@@ -1177,11 +1329,40 @@ async function pageWith(complete) {
       assert.deepStrictEqual((await list(id)).records.map(({ n }) => n), [1, 2, 3]);
       const { name, text } = (await api('GET', `/lists/export?id=${id}`)).body;
       assert.deepStrictEqual([name, text.split('\n').slice(0, 3)], ['Contacts', ['name,email,extension', 'Ada,ada@b.test,12', 'Bobby,bob@b.test,14']]);
-      for (const [what, how, why] of [['addField', { field: 'EMAIL' }, /a field named EMAIL already/], ['set', { n: 9, field: 'name', text: 'x' }, /no longer there/], ['set', { n: 1, field: 'shoe', text: 'x' }, /no field named shoe/], ['toString', {}, /cannot be done/]]) assert.match((await change(what, how)).error, why);
+      for (const [what, how, why] of [['fields', { rows: [{ name: 'EMAIL' }] }, /two fields are named EMAIL/], ['set', { n: 9, field: 'name', text: 'x' }, /no longer there/], ['set', { n: 1, field: 'shoe', text: 'x' }, /no field named shoe/], ['toString', {}, /cannot be done/]]) assert.match((await change(what, how)).error, why);
       await change('remove');
       assert.deepStrictEqual([(await state()).lists, (await list(id)).error], [[], 'that list is no longer there']);
       await change('restore');
       assert.strictEqual((await list(id)).count, 3, 'and it is there again, as it was');
+    } finally { page.close(); }
+  });
+
+  await test('on the start page the incomplete records of a list stand apart, and one that is being typed in stays where it is', async () => {
+    const page = await startPage();
+    const { api, state } = page;
+    try {
+      const { id } = (await api('POST', '/lists/new', { name: 'Contacts', fields: 'name', required: ['email'] })).body;
+      const list = async (more = '') => (await api('GET', `/list?id=${id}${more}`)).body;
+      const numbers = async (more) => (await list(more)).records.map(({ n }) => n);
+      const change = async (what, how = {}) => (await api('POST', '/lists/change', { id, what, ...how })).body;
+      const brought = (await api('POST', '/lists/import', { name: 'people.csv', text: 'name,email\nAda,ada@b.test\nBob,\nCy,n/a\n', into: id })).body;
+      assert.deepStrictEqual(brought, { id, added: 3, updated: 0, unchanged: 0, left: 0, incomplete: 2 });
+      const [{ at, ...about }] = (await state()).lists;
+      assert.deepStrictEqual(about, { id, name: 'Contacts', fields: ['name', 'email'], count: 1, required: ['email'], incomplete: 2 });
+      const { required, lacking, count, incomplete, records } = await list('&incomplete=1');
+      assert.deepStrictEqual([required, lacking, count, incomplete, records.map(({ n, lacks }) => [n, lacks]), await numbers(), await numbers('&incomplete=1&find=cy'), await numbers('&find=cy')], [['email'], ['email'], 1, 2, [[2, ['email']], [3, ['email']]], [1], [3], []]);
+      await change('set', { n: 2, field: 'email', text: 'bob@b.test' });
+      assert.deepStrictEqual([await numbers('&incomplete=1'), await numbers('&incomplete=1&also=2,9'), await numbers()], [[3], [2, 3], [1, 2]]);
+      // How many there are to do goes by what is filled in, and nobody who is incomplete is given a code.
+      const todo = async (fill) => (({ rows, of, empty }) => [rows, of, empty])((await api('GET', `/table?each=${id}&fill=${fill}`)).body);
+      assert.deepStrictEqual([await todo(''), await todo('EMAIL'), await todo('phone'), await todo('email, phone')], [[2, 3, { email: 1 }], [1, 3, { email: 1 }], [2, 3, { email: 1 }], [3, 3, { email: 1 }]]);
+      const given = (await api('POST', '/lists/hand-out', { id, lists: [{ name: '', text: 'Code\nK-1\nK-2\nK-3' }], column: 'code' })).body;
+      assert.deepStrictEqual([given.rows, (await list('&also=3')).records.map(({ values }) => values.code ?? '')], [2, ['K-1', 'K-2', '']]);
+      assert.deepStrictEqual((await api('GET', `/lists/export?id=${id}`)).body, { name: 'Contacts', text: 'name,email,code\nAda,ada@b.test,K-1\nBob,bob@b.test,K-2\n', left: 1 });
+      // What most of them lack comes first.
+      await change('fields', { rows: [{ was: 'name', name: 'name', required: true }, { was: 'email', name: 'email', required: true }] });
+      await api('POST', '/lists/import', { name: 'more.csv', text: 'name,email\nDi,\n,eve@b.test\n', into: id });
+      assert.deepStrictEqual([(await list()).required, (await list()).lacking], [['name', 'email'], ['email', 'name']]);
     } finally { page.close(); }
   });
 
@@ -1200,6 +1381,10 @@ async function pageWith(complete) {
       assert.deepStrictEqual([now.fields, now.records.map(({ values }) => [values.name, values.City ?? '']), now.left.length], [['name', 'email', 'City'], [['Ada', 'Oslo'], ['Bob', ''], ['Di', 'Rome']], 2]);
       await api('POST', '/lists/change', { id, what: 'settle' });
       assert.deepStrictEqual((await list(id)).left, []);
+      // The same file again, after a field got another name here.
+      await api('POST', '/lists/change', { id, what: 'fields', rows: [{ was: 'email', name: 'mail' }] });
+      const { id: still, ...again } = await bring({ name: 'more.csv', text: 'EMAIL,City,name\nada@b.test,Bergen,\ndi@b.test,Rome,Di\n', into: id });
+      assert.deepStrictEqual([again, (await list(id)).fields, (await list(id)).records[0].values], [{ added: 0, updated: 1, unchanged: 1, left: 0 }, ['name', 'mail', 'City'], { name: 'Ada', City: 'Bergen', mail: 'ada@b.test' }]);
       const codes = await bring({ name: 'codes.txt', text: 'Code:\nK-1\nK-2\n' });
       assert.deepStrictEqual((await list(codes.id)).records.map(({ values }) => Object.values(values)[0]).slice(-2), ['K-1', 'K-2']);
       for (const [name, text, why] of [['run.log', 'x', /cannot be imported/], ['deck.pdf', 'x', /cannot be imported/], ['empty.csv', '', /empty|no /]]) assert.match((await bring({ name, text })).error, why, name);

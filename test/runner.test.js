@@ -139,6 +139,44 @@ const { test, finished, tmp, inHome, fakeChromes, startPage, fakeBrowser, siteBr
     await assert.rejects(go([], { into: 'Nobody', runsDir }), /there is no list named Nobody/);
   });
 
+  await test('what a list requires is asked for and never forced: a record without it is saved, named, and not counted', async () => {
+    const { createLists } = require('../runner/lists');
+    const runsDir = tmp();
+    const lists = createLists(runsDir);
+    const into = { into: 'Contacts', fields: ['Name', 'more', 'record'], required: ['E-mail', 'Name'], runsDir };
+    const old = lists.create({ name: into.into, fields: into.fields, required: into.required, rows: [{ values: { Name: 'Old' } }, { values: { Name: 'Zoe', 'E-mail': 'zoe@a.test' } }] });
+    const { result, seen, dir } = await go([
+      [call('save_records', { records: [{ Name: 'Ada', 'E-mail': 'ada@a.test' }, { Name: 'Bob', value_2: 'x' }, { Name: 'Cy', 'E-mail': 'Not listed' }] })],
+      [call('save_records', { records: [{ record: 4, 'E-mail': 'bob@a.test' }, { Name: 'Old', 'E-mail': 'old@a.test' }] })],
+      [call('save_records', { records: [{ record: 44, 'E-mail': 'x@a.test' }, { Name: 'Nobody' }] })],
+      [call('read_records', { from: 3 })],
+      [done()],
+    ], into);
+    assert.deepEqual(result.saved, { list: old.id, name: 'Contacts', added: 3, updated: 0, incomplete: 1 }, 'one that was there and was incomplete counts from when it is not');
+    const answers = seen.at(-1).messages.filter(m => m.role === 'tool').map(m => m.content);
+    assert.match(answers[0], /^ok: 3 records added to Contacts\. It holds 2 records, and 3 incomplete now\.\nIncomplete, and not counted: 4 \(Bob\) lacks E-mail; 5 \(Cy\) lacks E-mail\. .*: \{"record":4,"E-mail":"…"\}\. What no page shows stays out\.$/);
+    assert.match(answers[1], /^ok: 0 records added to Contacts, 2 there already and updated\. It holds 4 records, and 1 incomplete now\./);
+    assert.match(answers[2], /^error: there is no record 44 in Contacts, so nothing was saved/);
+    assert.match(answers[3], /4 records, and 1 incomplete in Contacts; these are 3 to 5\. .*\n3\. Name: "Ada"; E-mail: "ada@a\.test"\n4\. .*\n5\. Name: "Cy"; E-mail: "Not listed" \(incomplete: lacks E-mail\)$/s);
+    assert.match(statusOf(seen[1]), /List "Contacts": 2 records, 1 added and 0 updated by this run\. 2 more that it found are incomplete, and do not count: 4 \(Bob\) lacks E-mail; 5 \(Cy\) lacks E-mail\./);
+    assert.match(statusOf(seen.at(-1)), /List "Contacts": 4 records, 3 added and 0 updated by this run\. 1 more that it found is incomplete, and does not count: 5 \(Cy\) lacks E-mail\./);
+    const [{ messages, tools }] = seen;
+    assert.match(messages[1].content, /It holds 1 record, and 1 incomplete already: .*The user needs the Name and the E-mail of every record: .*Never make one up, .*means complete records that are added\./s);
+    // None is an argument that has to be there, and a field that is called as something else here is under another key.
+    const { required, properties } = tools.find(({ function: { name } }) => name === 'save_records').function.parameters.properties.records.items;
+    assert.deepEqual([required, Object.entries(properties).map(([key, { description }]) => `${key}: ${description}`)], [undefined, ['Name: Name: every record needs it', 'value_2: more', 'value_3: record', 'E-mail: E-mail: every record needs it', 'record: Only for a record that is there already, to add what it lacks: its number.']]);
+    assert.deepEqual(require('../runner').readRun(dir).saved, result.saved);
+    // A field can get another name while the run is at it, which knows it by the one before.
+    const { id } = lists.create({ name: 'More', fields: ['Name', 'E-mail'], required: ['E-mail'] });
+    const rename = (line) => { if (/^ok: 1 record added/.test(line.trim()) && lists.get(id).fields.includes('E-mail')) lists.change(id, { what: 'fields', rows: [{ was: 'E-mail', name: 'Address', required: true }] }); };
+    const { result: on } = await go([[call('save_records', { records: [{ Name: 'Ada', 'E-mail': 'a@a.test' }] })], [call('save_records', { records: [{ Name: 'Bob', 'E-mail': 'b@a.test' }, { Name: 'Cy', Address: 'c@a.test' }] })], [done()]], { ...into, into: 'More', log: rename });
+    assert.deepEqual([on.saved.added, on.saved.incomplete, [...lists.get(id).records.values()].map(({ values }) => values.Address)], [3, undefined, ['a@a.test', 'b@a.test', 'c@a.test']]);
+    // The list can go while the run is at it. What came of it until then is known.
+    const takeAway = (line) => { if (/1 record added/.test(line)) lists.change(lists.find('Others').id, { what: 'remove' }); };
+    const { result: cut } = await go([[call('save_records', { records: [{ Name: 'Ada', 'E-mail': 'a@a.test' }] })], [done()]], { ...into, into: 'Others', log: takeAway });
+    assert.deepEqual([cut.status, cut.summary, cut.saved.added], ['failed', 'that list is no longer there', 1]);
+  });
+
   await test('a file name cannot leave the folder, name a hidden file, or reach the log under any spelling', async () => {
     const outside = path.join(os.tmpdir(), `ba-outside-${process.pid}.txt`);
     // One step a reply: a failed step stops the rest of its reply, so steps
@@ -1468,6 +1506,92 @@ const { test, finished, tmp, inHome, fakeChromes, startPage, fakeBrowser, siteBr
 
     // Nobody's sign-ins stay nobody's, and going ahead without asking is chosen each time.
     assert.deepStrictEqual([box('x', { profile: 'Socials' }).form.profile, box('x', { profile: 'Socials', signedIn: true }).form.profile, 'autoApprove' in box('x').form], ['', 'Socials', false]);
+  });
+
+  await test('on the start page a goal goes along to the list it is to fill, and the ones from before can be had again', () => {
+    const html = fs.readFileSync(path.join(__dirname, '..', 'runner', 'ui.html'), 'utf8');
+    const line = (name) => new RegExp(`\\n {2}const ${name} = .*`).exec(html)[0];
+    const part = (from) => new RegExp(`\\n {2}${from}[^]*?\\n {2}\\}`).exec(html)[0];
+    const code = [/(\n {2}let boxes = \{\};[^]*?)\n {2}async function keep\(how\)/.exec(html)[1], ...['STAND_IN', 'plainly', 'partsOf', 'namesOf', 'REPLACED', 'RECENT'].map(line), ...['function again\\(', 'function toFind\\(', 'function saveIn\\(', 'function recents\\(', 'function takeNames\\('].map(part)].join('\n');
+    const factory = { signedIn: false, profile: '', into: '', each: '', fill: '', every: '', folder: '', extras: true };
+    const lists = [{ id: 'k1', name: 'Kettles', count: 3 }, { id: 'p1', name: 'Shops', count: 9 }];
+    const jobs = [
+      { name: 'Prices', goal: 'Read the price of {{product}}', stands: '2 done', form: { each: 'p1', fill: 'price' } },
+      { name: 'Ratings', goal: 'Rate {{product}}', stands: '', form: { each: 'p1', fill: '' } },
+      { name: 'Mails', goal: 'Write to {{email}}', stands: '', form: { each: 'k1', fill: '' } },
+      { name: 'News', goal: 'Read the news', stands: '', form: { each: '', every: '6h' } },
+    ];
+    const files = [{ id: 'Prices/table.csv', at: 1 }, { id: 'Ratings/table.csv', at: 2 }];
+    const S = { running: false, goal: '', runs: [], jobs, files, factory, defaults: { ...factory } };
+    const said = [];
+    const control = Object.fromEntries(Object.keys(factory).map(name => [name, { value: factory[name] }]));
+    const world = {
+      S, form: control, uses: {}, table: { columns: ['Product', 'price'] }, location: { hash: '' }, $: () => world.goalField, goalField: { value: '', focus: () => {} },
+      readForm: () => Object.fromEntries(Object.entries(control).map(([name, { value }]) => [name, value])), toast: (text, undo) => { said.push(text); world.undo = undo; return null; },
+      placeBox: () => {}, route: () => {}, keep: () => {}, setTimeout: () => 0, clearTimeout: () => {}, addressOfFile: (id) => `#file/${id}`, idOf: (name) => name, openList: (id) => { world.location.hash = `#list/${id}`; }, choose: () => {},
+      listOf: (id) => lists.find(list => list.id === id), nameOf: (id) => lists.find(list => list.id === id)?.name ?? id, jobNamed: (name) => jobs.find(job => job.name === name),
+      outcome: ({ success }) => ({ title: success ? 'Done' : 'Failed' }), when: () => 'today', lots: (n) => `${n} records`,
+    };
+    const page = require('vm').runInNewContext(`${code}\n({ left, leave, whole, again, saveIn, recents, takeNames, toFind, stand: (place) => { boxAt = place; } })`, world);
+    const at = (place) => page.left(place).goal;
+    const type = (goal, form = {}) => { world.goalField.value = goal; for (const name of Object.keys(factory)) control[name].value = form[name] ?? factory[name]; page.leave('home', page.whole({ goal, form: { ...factory, ...form } })); };
+
+    // Where a goal is saved is where it goes, with how it is to be done. Both boxes are as they were with one Undo.
+    page.stand('home');
+    type('Ten kettles', { every: '6h' });
+    page.saveIn('k1');
+    assert.deepStrictEqual([world.location.hash, at('home'), at('into:k1'), page.left('into:k1').form.every, page.left('into:k1').form.into, world.uses.k1], ['#list/k1', '', 'Ten kettles', '6h', 'k1', 'into']);
+    assert.strictEqual(said.at(-1), 'Your goal is with Kettles now.');
+    world.undo();
+    assert.deepStrictEqual([world.location.hash, at('home'), page.left('home').form.every, at('into:k1')], ['', 'Ten kettles', '6h', '']);
+    // What stood there can be had back as well, and that is what is said then.
+    page.leave('into:k1', page.whole({ goal: 'Six cups', form: { into: 'k1' } }));
+    page.saveIn('k1');
+    assert.deepStrictEqual([at('into:k1'), said.at(-1)], ['Ten kettles', 'It took the place of what was in the box.']);
+    world.undo();
+    assert.deepStrictEqual([at('home'), at('into:k1')], ['Ten kettles', 'Six cups']);
+    // With nothing typed it is the way to the list, whose own goal stays.
+    type('');
+    const before = said.length;
+    page.saveIn('k1');
+    assert.deepStrictEqual([world.location.hash, at('into:k1'), said.length], ['#list/k1', 'Six cups', before]);
+
+    // Whether a list keeps what has no field is the list's, whatever goal comes to it.
+    page.leave('into:p1', page.whole({ form: { into: 'p1', extras: false } }));
+    type('Nine shops');
+    page.saveIn('p1');
+    assert.deepStrictEqual([at('into:p1'), page.left('into:p1').form.extras], ['Nine shops', false]);
+    page.again('Ten shops', { ...factory, into: 'p1' });
+    page.again('Look up {{product}}', { ...factory, each: 'p1' });
+    assert.deepStrictEqual([at('into:p1'), page.left('into:p1').form.extras, page.left('each:p1').form.extras], ['Ten shops', false, true]);
+
+    // The ones from before: each of them once, the newest first, and with the list that it filled.
+    S.runs = [
+      { name: 'b', goal: 'Find  ten cups', success: false, started: 2 },
+      { name: 'a', goal: 'find ten cups', success: true, started: 1, collected: { list: 'k1', name: 'Kettles', added: 4 } },
+      { name: 'c', goal: 'Find a pan', success: true, started: 0, collected: { list: 'gone', name: 'Pans', added: 1 } },
+      { name: 'd', success: true }, ...Array.from({ length: 20 }, (_, i) => ({ name: `e${i}`, goal: `Goal ${i}`, success: true })),
+    ];
+    const recent = () => page.recents().map(({ goal, into, fill, hint }) => [goal, into ?? fill, hint.filter(Boolean).join(' · ')]);
+    assert.deepStrictEqual([recent().length, ...recent().slice(0, 2)], [8, ['Find  ten cups', undefined, 'Failed · today'], ['Find a pan', undefined, 'Done · today · 1 records added to Pans']]);
+    S.runs.shift();
+    assert.deepStrictEqual(recent()[0], ['find ten cups', 'k1', 'Done · today · 4 records added to Kettles']);
+    // For each record of a list: the saved goals that name no field that it does not have, with what they fill in.
+    control.each.value = 'p1';
+    assert.deepStrictEqual(recent(), [['Rate {{product}}', '', 'For each of Shops'], ['Read the price of {{product}}', 'price', 'For each of Shops · 2 done']]);
+
+    // What incomplete records lack is looked for by what they have: a run is not given what it is to find.
+    const fields = ['name', 'email', 'phone'];
+    const toFind = (lacking, key = 'email') => { const { by, these } = page.toFind({ fields, key, lacking }); return [by, these.join()]; };
+    assert.deepStrictEqual([toFind(['phone']), toFind(['email']), toFind(['email', 'name']), toFind(['email', 'phone', 'name']), toFind(['name', 'email', 'phone']), toFind(['phone'], '')], [['email', 'phone'], ['name', 'email'], ['phone', 'email,name'], ['name', 'email,phone'], ['phone', 'name,email'], ['name', 'phone']]);
+    assert.strictEqual(page.toFind({ fields: ['name'], key: 'name', lacking: ['name'] }).these.length, 0, 'there is nothing to go by');
+
+    // What is typed and not started yet takes the new names of the fields, in the box of the list and in that of a saved goal.
+    page.leave('each:p1', page.whole({ goal: 'Look up {{ Product }} for {{price}}', form: { each: 'p1', fill: 'stock, price' } }));
+    page.leave('job:Prices', page.whole({ goal: 'Read {{product}} twice', form: jobs[0].form }));
+    page.leave('job:Mails', page.whole({ goal: 'Write {{product}}', form: jobs[1].form }));
+    page.takeNames('p1', [{ was: 'product', name: 'item' }, { was: 'price', name: 'price' }, { was: 'stock', name: 'left' }, { was: null, name: 'colour' }]);
+    assert.deepStrictEqual([at('each:p1'), page.left('each:p1').form.fill, at('job:Prices'), at('job:Mails')], ['Look up {{item}} for {{price}}', 'left, price', 'Read {{item}} twice', 'Write {{product}}']);
   });
 
   await test('the start page is one file: nothing is loaded into it, and nothing a run says can run in it', async () => {

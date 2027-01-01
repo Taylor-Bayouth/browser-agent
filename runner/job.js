@@ -49,11 +49,11 @@ const path = require('path');
 const { setTimeout: sleep } = require('timers/promises');
 const { run } = require('./index');
 const { JOB_FILE, replaceFile, writerOf, unusedPath, expandHome, runsFolder, isJob } = require('./files');
-const { FOLDER: LISTS, createLists } = require('./lists');
+const { FOLDER: LISTS, createLists, fieldIn } = require('./lists');
 const { notify } = require('./notify');
 const { OPTIONS, KEPT, spanOf } = require('./options');
 const { chromeFolder } = require('./profiles');
-const { standInsIn, hasWords } = require('./standins');
+const { standInsIn, withNames, hasWords } = require('./standins');
 const { readTable, writeTable, rowRanges, rowNumbers } = require('./table');
 const { localTime, oneLine, sameText, squash } = require('./words');
 
@@ -88,8 +88,10 @@ function takeJob(dir) {
 
 // The record: a line for each thing that happened to a row, the newest counting,
 // and one for each pass that began. Every line begins with its line break, so that
-// one cut off by a crash does not run into the next.
-function openRecord(file) {
+// one cut off by a crash does not run into the next. `called` says what a column that it
+// names is called now.
+function openRecord(file, called = (name) => name) {
+  const inNames = (texts) => texts && Object.fromEntries(Object.entries(texts).map(([name, text]) => [CHANGE.includes(name) ? name : called(name), text]));
   const record = {
     began: null,           // when the pass that is going began
     rows: new Map(),       // number → what the record says of the row in this pass (or before, if it is to be checked)
@@ -109,11 +111,11 @@ function openRecord(file) {
     if (!line.row) return;
     // Without a status it is of a run that had begun to change something, and
     // that has not come back to say how it ended.
-    const entry = { status: 'check', summary: 'the program was cut off while it worked on this row', ...line };
+    const entry = { status: 'check', summary: 'the program was cut off while it worked on this row', ...line, given: inNames(line.given), filled: inNames(line.filled) };
     record.rows.set(line.row, entry);
     record.tried.set(line.row, Date.parse(line.at));
     if (entry.status === 'done') record.filled.set(line.row, { ...record.filled.get(line.row), ...Object.fromEntries(Object.keys(entry.filled || {}).map(column => [column, entry])) });
-    record.changes.push(...(line.changes || []).map(values => ({ row: line.row, values })));
+    record.changes.push(...(line.changes || []).map(values => ({ row: line.row, values: { ...inNames(values), changed: called(values.changed) } })));
   };
   let text = '';
   try { text = fs.readFileSync(file, 'utf8'); } catch (err) { if (err.code !== 'ENOENT') throw err; }
@@ -142,9 +144,11 @@ const passing = (options) => Object.fromEntries(Object.entries(options).filter((
 //
 // Or it is a list (`list` is its id), by its id, its folder or its name. Its records keep their numbers
 // whatever is done to the others, so nothing in it can have moved, and one whose text was put right is the
-// same one still. `typed` are the fields of a record that a person has typed.
+// same one still. `typed` are the fields of a record that a person has typed, and `lacks` those that it is to have
+// and has nothing for, when it is incomplete. `columnOf` is the column that goes by a name: in a list, and in what a job
+// has made of one, a field that got another name is the same one still.
 function openTable(each, runsDir) {
-  if (!each) return { columns: [], separator: ',', rows: [{ n: 2, values: {}, ready: true }], news: [] };   // no table: one row, with nothing in it
+  if (!each) return { columns: [], separator: ',', rows: [{ n: 2, values: {}, ready: true }], news: [], columnOf: () => undefined };   // no table: one row, with nothing in it
   const places = [path.resolve(expandHome(each)), path.resolve(runsDir, each)];
   const job = places.map(place => (path.basename(place) === 'table.csv' ? path.dirname(place) : place)).find(isJob);
   const named = createLists(runsDir).find(each);
@@ -152,15 +156,16 @@ function openTable(each, runsDir) {
   const file = job ? path.join(job, 'table.csv') : byId ? null : places.find(place => fs.statSync(place, { throwIfNoEntry: false })?.isFile());
   const list = !file && named;
   if (list) {
-    const { dir, id, name, fields, records } = list;
-    const values = (record) => Object.fromEntries(fields.map(field => [field, record.values[field] ?? '']));
-    return { file: null, each: dir, list: id, name, separator: ',', mended: [], columns: fields, rows: [...records.values()].map(record => ({ n: record.n, values: values(record), ready: true, typed: record.hand })), news: fields };
+    const { dir, id, name, fields, records, lacks } = list;
+    const values = ({ n, values }) => Object.fromEntries(fields.map(field => [field, lacks.get(n)?.includes(field) ? '' : values[field] ?? '']));   // (one can say that there is none)
+    return { file: null, each: dir, list: id, name, separator: ',', mended: [], columns: fields, rows: [...records.values()].map(record => ({ n: record.n, values: values(record), ready: true, typed: record.hand, lacks: lacks.get(record.n) })), news: fields, columnOf: (name) => fieldIn(list, name) };
   }
   if (!file && createLists(runsDir).isGone(each)) throw new Error('the list it goes through was taken away');
   if (!file || !fs.existsSync(file)) throw new Error(job ? `the job ${path.basename(job)} has no table yet: run it first` : `there is no list, table or job named ${each}`);
   const { columns, separator, rows, mended } = readTable(file);
   const written = ADDED.every(column => columns.includes(column));
   const { fill: news = [], each: before = '' } = settingsOf(path.dirname(file));
+  const origin = path.basename(path.dirname(before)) === LISTS && createLists(runsDir).find(before);
   const first = path.basename(path.dirname(before)) === LISTS ? 1 : 0;   // (records are counted from 1, and the rows of a file from 2)
   // (One that had every text the job fills in already was skipped, and is as good as done.)
   const isReady = ({ values }) => !written || values[STATUS] === 'done' || (values[STATUS] === 'skipped' && news.length > 0 && news.every(name => values[columns.find(column => squash(column) === squash(name))]?.trim()));
@@ -173,8 +178,12 @@ function openTable(each, runsDir) {
     })),
     news,
     ofChanges: CHANGE.every(column => columns.includes(column)),
+    columnOf: (name) => columns.find(column => squash(column) === squash(name)) ?? (origin ? fieldIn(origin, name) : undefined),
   };
 }
+
+// Whether a record is incomplete, and nothing that it lacks is filled in: then there is nothing to do for it yet.
+const isIncomplete = ({ lacks }, fill) => Boolean(lacks) && !lacks.some(field => fill.some(name => squash(name) === squash(field)));
 
 // The columns a job names, as its table spells them, or as they were when they were filled in
 // `before`: those in its goal, whose texts a row needs, and those a row's run fills in.
@@ -209,15 +218,18 @@ function writeOwn(dir, name, table, log) {
 // A job as it stands: its settings, with what this call gives in place of what
 // was kept, its table, and how each row is. Opening it only reads.
 function openJob(dir, opts = {}) {
-  const had = settingsOf(dir);
-  const settings = kept({ ...had, ...kept(opts) });
-  for (const name of Object.keys(settings)) if (!String(settings[name])) delete settings[name];   // given as nothing, to take it out
-  if (!settings.goal?.trim()) throw new Error(`the job ${path.basename(dir)} needs a goal`);
-  if (spanOf(settings.every) === undefined) throw new Error(`every must ${OPTIONS.every.must}`);
-  const { file, each, list, name: called = path.basename(each ?? ''), columns, separator, rows, news, ofChanges } = openTable(settings.each, path.dirname(dir));
+  const before = settingsOf(dir);
+  const given = kept({ ...before, ...kept(opts) });
+  for (const name of Object.keys(given)) if (!String(given[name])) delete given[name];   // given as nothing, to take it out
+  if (!given.goal?.trim()) throw new Error(`the job ${path.basename(dir)} needs a goal`);
+  if (spanOf(given.every) === undefined) throw new Error(`every must ${OPTIONS.every.must}`);
+  const { file, each, list, name: called = path.basename(each ?? ''), columns, separator, rows, news, ofChanges, columnOf } = openTable(given.each, path.dirname(dir));
   if (file && path.dirname(file) === dir) throw new Error('a job cannot take its rows from itself');
+  // (What was asked, and what is on record, can have names in it that fields had until they got others.)
+  const inNames = ({ goal, proof, fill, ...others }) => kept({ ...others, goal: goal && withNames(goal, columnOf), proof: proof && withNames(proof, columnOf), fill: fill?.map(name => columnOf(name) ?? name) });
+  const [had, settings] = [inNames(before), inNames(given)];
   settings.each = each;
-  const record = openRecord(path.join(dir, 'rows.jsonl'));
+  const record = openRecord(path.join(dir, 'rows.jsonl'), (name) => columnOf(name) ?? name);
   const { needed, fill } = columnsNamed(settings, columns, [...record.filled.values()].flatMap(Object.keys));
   // What this job has filled in stands in the list, and is no text that was there already.
   if (list) for (const row of rows) for (const [column, last] of Object.entries(record.filled.get(row.n) || {})) {
@@ -250,7 +262,7 @@ function openJob(dir, opts = {}) {
     const isAll = !other || told.every(column => sameText(row.values[column], other.values[column]));
     return isAll ? `the same as ${noun} ${n}` : `the same ${needed.join(' and ')} as ${noun} ${n}`;
   };
-  const firstWith = new Map([...rows].reverse().map(row => [keyOf(row), row.n]));
+  const firstWith = new Map(rows.filter(row => !isIncomplete(row, fill)).reverse().map(row => [keyOf(row), row.n]));
   // (One that was done comes before the others, also when it is not there any more: a row above it may have been taken out.)
   if (!opts.again) for (const [n, { status, given }] of record.rows) if (['done', 'check'].includes(status)) firstWith.set(JSON.stringify([given, ofChanges && n]), n);
   const passedOver = (row) => {
@@ -258,6 +270,7 @@ function openJob(dir, opts = {}) {
     const same = firstWith.get(keyOf(row));
     if (!row.ready && row.went.status === 'skipped') return { status: 'skipped', summary: `it was skipped in ${path.basename(each)}` };
     if (!row.ready) return { status: 'waiting', summary: `row ${row.n} is not done yet in ${path.basename(each)}` };
+    if (isIncomplete(row, fill)) return { status: 'skipped', summary: `it is incomplete: ${row.lacks.join(' and ')} ${row.lacks.length > 1 ? 'are' : 'is'} missing` };
     if (empty) return { status: 'skipped', summary: `${empty} is empty` };
     if (fill.length && fill.every(column => row.values[column]?.trim())) return { status: 'skipped', summary: `${fill.join(', ')} ${fill.length > 1 ? 'are' : 'is'} there already` };
     if (same !== row.n && !settings.readOnly && !named?.has(row.n)) return { status: 'skipped', summary: sameAs(row, same) };
@@ -639,4 +652,4 @@ async function runDue(name, opts, last) {
   }
 }
 
-module.exports = { runJob, watchJob, runDue, readJob, openTable, tally, rowRanges, rowNumbers, DEFAULTS };
+module.exports = { runJob, watchJob, runDue, readJob, openTable, isIncomplete, tally, rowRanges, rowNumbers, DEFAULTS };

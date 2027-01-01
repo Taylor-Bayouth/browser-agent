@@ -51,6 +51,8 @@ export interface RunOptions {
   into?: string;
   /** The fields of that list. Needed only when there is no list of that name yet: then it is made. */
   fields?: string[];
+  /** Of these a record of that list has to have a text, or it is incomplete and does not count. For when the list is made, as `fields`. */
+  required?: string[];
   /** Also keep what else is useful about a record and has no field. It stays with that record. Default off. */
   extras?: boolean;
   /** A text that a page shows only once the goal is met, such as "Message sent" (it may hold {{name}}). The run counts as a success only if the runner saw it come up after the run did something. Without it a model that changed something quotes the words that show it, and the runner checks that it saw those. */
@@ -116,8 +118,8 @@ export interface RunResult {
   cost: number | null;
   /** What `fill` asked for, by name; null when nothing was asked for or the model never got to done. */
   filled: Record<string, string> | null;
-  /** What it did to the list that `into` named: how many records it added, and how many it updated; null without one. */
-  saved: { list: string; name: string; added: number; updated: number } | null;
+  /** What it did to the list that `into` named: how many records it added, and how many it updated; null without one. Those of its own that lack something the list requires do not count, and are `incomplete`. */
+  saved: { list: string; name: string; added: number; updated: number; incomplete?: number } | null;
   /** The words that came up on a page and show that it worked, as the runner saw them: '' when it changed something and none did, null when there was nothing to show. */
   proof: string | null;
   /** The user stopped it, in the menu bar or through `signal`: a host with more runs to do does not go on to the next. */

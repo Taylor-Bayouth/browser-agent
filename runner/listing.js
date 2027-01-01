@@ -178,11 +178,12 @@ function createListing(runsDir) {
     return { jobs: jobs.map(without), runs: runs.map(without), files: shown, lists: allLists(shown) };
   }
 
-  // The lists, and the tables that could be one: { id or file, name, count, fields, at, … }.
+  // The lists, and the tables that could be one: { id or file, name, count, fields, at, … }. The count is of complete
+  // records. When something is required, that is said as well, and how many are incomplete.
   function allLists(files) {
     const were = lists.sources();
     return [
-      ...lists.all().map(({ id, name, fields, records, at, source }) => ({ id, name, fields, count: records.size, at, ...(source && { from: source }) })),
+      ...lists.all().map(({ id, name, fields, required, records, lacks, at, source }) => ({ id, name, fields, count: records.size - lacks.size, at, ...(required.length && { required, incomplete: lacks.size }), ...(source && { from: source }) })),
       ...files.filter(({ id, job, columns, wrong, big }) => !job && !were.has(id) && (columns || wrong || big)).map(({ id, run, columns = [], rows, good, at }) => ({ file: id, name: path.parse(id).name, fields: columns, count: rows ?? good ?? null, run, at })),
     ].sort((a, b) => b.at - a.at);
   }

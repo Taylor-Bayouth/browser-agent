@@ -29,10 +29,10 @@ const { execFile } = require('child_process');
 const { setTimeout: sleep } = require('timers/promises');
 const runner = require('./index');
 const { isJob, replaceFile, unusedPath, withMore } = require('./files');
-const { DEFAULTS: ROW_LIMITS, openTable, readJob, rowNumbers, runDue, runJob, tally } = require('./job');
+const { DEFAULTS: ROW_LIMITS, isIncomplete, openTable, readJob, rowNumbers, runDue, runJob, tally } = require('./job');
 const { createListing, NOTED } = require('./listing');
 const { columnName, linesIn, parseTable, readList, readTable, withList } = require('./table');
-const { fieldNames } = require('./lists');
+const { fieldNames, fieldIn } = require('./lists');
 const { toEvent } = require('./log');
 const { OPTIONS, KEPT, STAYS, USUAL, FORM, forRun, formOf } = require('./options');
 const { createChromes } = require('./chromes');
@@ -374,10 +374,12 @@ function createStartServer({
       const { id, records } = lists.create({ name, fields: table.columns, rows, source, from: from != null && !isJob(path.dirname(listing.place(from))) ? from : undefined, left });
       return { id, added: records.size, updated: 0, left: left.length };
     }
-    const { id, fields } = lists.get(into);
-    for (const field of fieldNames([...fields, ...table.columns]).slice(fields.length)) lists.change(id, { what: 'addField', field });
+    const list = lists.get(into);
+    const { id } = list;
+    lists.change(id, { what: 'fields', rows: fieldNames(table.columns).filter(name => !fieldIn(list, name)).map(name => ({ name })) });
     const { added, updated, unchanged } = lists.add(id, rows, { left });
-    return { id, added: added.length, updated: updated.length, unchanged, left: left.length };
+    const incomplete = added.filter(n => lists.get(id).lacks.has(n)).length;
+    return { id, added: added.length, updated: updated.length, unchanged, left: left.length, ...(incomplete && { incomplete }) };
   }
   // Who has which of these lines already: { given, lost }, the first as linesIn() gives it. They
   // are written down when they are given out, for a list may be taken away later; and the lists they were
@@ -568,13 +570,15 @@ function createStartServer({
       reveal(file, true);
       return {};
     },
-    // What a table that is named in the form has, for the goal to be written with, and in
-    // how many rows a column is empty.
+    // What a table that is named in the form has, for the goal to be written with: how many of its rows there are to do
+    // when what `fill` names is filled in, and in how many a column is empty.
     'GET /table': (body, url) => {
-      const { columns, rows: all } = openTable(at(url.searchParams.get('each')), runsDir);
-      const rows = all.filter(row => row.ready);
-      const empty = columns.map(column => [column, rows.filter(row => !row.values[column]?.trim()).length]);
-      return { columns, rows: rows.length, of: all.length, empty: Object.fromEntries(empty.filter(([, n]) => n)) };
+      const { columns, rows: all, columnOf } = openTable(at(url.searchParams.get('each')), runsDir);
+      const fill = OPTIONS.fill.read(url.searchParams.get('fill') ?? '').map(name => columnOf(name) ?? name);
+      const ready = all.filter(row => row.ready);
+      const due = ready.filter(row => !isIncomplete(row, fill) && !(fill.length && fill.every(column => row.values[column]?.trim())));
+      const empty = columns.map(column => [column, ready.filter(row => !row.values[column]?.trim()).length]);
+      return { columns, rows: due.length, of: all.length, empty: Object.fromEntries(empty.filter(([, n]) => n)) };
     },
     // What is in a file, for its page: of a table `most` rows, and those that were run last.
     'GET /file': (body, url) => {
@@ -582,34 +586,35 @@ function createStartServer({
       const { job, ran } = state.result || {};
       return listing.inside(id, Number(url.searchParams.get('most')) || undefined, job && id === `${job}/table.csv` ? ran.which : []);
     },
-    // A list, for its page: its fields, and `most` of its records, of those that have each word of `find` in
-    // them. (`empty` is of all.)
+    // A list, for its page: its fields, and `most` of its complete records, or with `incomplete` of the others, of those
+    // that have each word of `find` in them. And whatever they are by now, those that a person is at work on (`also`).
     'GET /list': (body, url) => {
-      const asked = (name) => url.searchParams.get(name);
-      const { id, name, fields, key, records, left } = listing.lists.get(asked('id'));
-      const all = [...records.values()];
-      const words = (asked('find') ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+      const asked = (name) => url.searchParams.get(name) ?? '';
+      const { id, name, fields, required, key, records, lacks, left } = listing.lists.get(asked('id'));
+      const words = asked('find').toLowerCase().split(/\s+/).filter(Boolean);
       const has = ({ values, more }) => { const text = [...Object.values(values), ...Object.entries(more).flat()].join('\n').toLowerCase(); return words.every(word => text.includes(word)); };
-      const found = words.length ? all.filter(has) : all;
+      const also = asked('also').split(',').map(Number);
+      const found = [...records.values()].filter(record => also.includes(record.n) || (lacks.has(record.n) === Boolean(asked('incomplete')) && has(record)));
       return {
-        id, name, fields, key, left, count: all.length, found: found.length,
-        empty: Object.fromEntries(fields.map(field => [field, all.filter(({ values }) => !values[field]).length])),
-        records: found.slice(0, Number(asked('most')) || RECORDS_SHOWN).map(({ n, values, more, page }) => ({ n, values, more, page })),
+        id, name, fields, required, key, left, count: records.size - lacks.size, incomplete: lacks.size, found: found.length,
+        lacking: required.map(field => [field, [...lacks.values()].filter(those => those.includes(field)).length]).filter(([, n]) => n).sort(([, a], [, b]) => b - a).map(([field]) => field),   // (what most of them lack first)
+        records: found.slice(0, Number(asked('most')) || RECORDS_SHOWN).map(({ n, values, more, page }) => ({ n, values, more, page, ...(lacks.has(n) && { lacks: lacks.get(n) }) })),
       };
     },
-    'POST /lists/new': ({ name, fields }) => {
+    'POST /lists/new': ({ name, fields = '', required = '' }) => {
       if (!String(name ?? '').trim()) throw new Error('give the list a name');
-      const { read } = OPTIONS.fields;
-      if (!read(fields ?? '').length) throw new Error('say which fields a record has, such as name, email');
-      return { id: listing.lists.create({ name, fields: read(fields) }).id };
+      const [all, needed] = [fields, required].map(OPTIONS.fields.read);
+      if (!all.length && !needed.length) throw new Error('say what to know about each, such as a name and an email');
+      return { id: listing.lists.create({ name, fields: all, required: needed }).id };
     },
     'POST /lists/import': (body) => importList(body),
     'POST /lists/change': ({ id, ...change }) => listing.lists.change(id, change),
     'GET /lists/export': (body, url) => listing.lists.exported(url.searchParams.get('id')),
-    // The records of a list each get a line of another list to themselves, such as a code. With `look`
+    // The complete records of a list each get a line of another list to themselves, such as a code. With `look`
     // nothing is done yet, and it only says how far the lines go.
     'POST /lists/hand-out': ({ id, lists: texts, column, look, anew }) => {
       const table = openTable(listing.lists.get(id).dir, runsDir);
+      table.rows = table.rows.filter(({ lacks }) => !lacks);
       const list = readList(texts);
       list.name = columnName(column) || list.name;
       const { given, lost } = givenOut(list.lines, anew);

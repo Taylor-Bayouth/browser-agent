@@ -23,8 +23,8 @@ const USAGE = `Usage: browser-agent [options] [goal]
 Gives the browser a goal. A model works toward it in a real Chrome, and what it
 produces (data, notes, downloads) is saved in a folder for the run.
 
-With no goal it opens the start page in a window of its own: a box for the goal, the
-settings, your files and your earlier runs. Options given with it are what the page
+With no goal it opens the start page in a window of its own: a box for the goal, your
+lists, your saved goals and your earlier runs. Options given with it are what the page
 starts from.
 With a goal it runs here in the terminal.
 
@@ -64,6 +64,8 @@ What the goal is held to:
                       are on the start page. One that is there already is updated
   --fields <names>    the fields of that list, to make it with when there is none
                       of that name: --into Contacts --fields "name, email, phone"
+  --required <names>  those of them that every record needs: one without is kept
+                      apart as incomplete, and does not count
   --extras            also keep what else is useful about a record and has no field
   --proof <text>      count the goal as met only if this text came up on a page
                       after the model did something, such as "Message sent".
@@ -281,7 +283,7 @@ async function main() {
   if (result.filled) console.error(result.summary);
   console.log(result.filled ? JSON.stringify(result.filled, null, 2) : result.summary);
   if (result.success && result.proof === '') console.error('\nNothing on the page confirmed it: have a look yourself.');
-  if (result.saved) console.error(`\nlist ${result.saved.name}: ${result.saved.added} added, ${result.saved.updated} updated`);
+  if (result.saved) console.error(`\nlist ${result.saved.name}: ${result.saved.added} added, ${result.saved.updated} updated${result.saved.incomplete ? `, ${result.saved.incomplete} incomplete` : ''}`);
   if (result.finishLine) console.error(`\nfinish line: ${result.finishLine}`);
   if (result.finishLines?.length > 1) console.error(`it was first: ${result.finishLines[0].line}\nchanged because: ${result.finishLines.at(-1).why || 'no reason was given'}`);
   // A folder of hundreds is counted, not spelled out.

@@ -178,8 +178,9 @@ function createTrail() {
 //   into       the list that what it finds goes into, by its name or its id (see
 //              ./lists.js). The model then saves records by their fields, and the
 //              result says in `saved` how many. `fields` are those to make the list
-//              with when there is none of that name, and with `extras` a record can
-//              also hold what the fields have no place for
+//              with when there is none of that name, `required` those of them that a
+//              record has to have a text for, or it does not count, and with `extras` a
+//              record can also hold what the fields have no place for
 //   proof      a text that a page shows only once the goal is met, such as
 //              "Message sent" (it may hold {{name}}). The run counts as a success
 //              only if the runner saw it come up after the run did something.
@@ -219,7 +220,7 @@ function createTrail() {
 // saved, proof, stopChosen, leftOpen }. `cached` and `cost` (dollars, or null) are what the
 // model's server reported, if it did. `filled` has the texts asked for with
 // fill, or null when nothing was. `saved` is { list, name, added, updated } of a run that
-// collected into a list, or null. `proof` has the words that came up on a page and show
+// collected into a list, with how many of its records are `incomplete`, if any are, or null. `proof` has the words that came up on a page and show
 // that it worked, as the runner saw them: '' when it changed something and none did,
 // null when there was nothing to show. `stopChosen` says that the user stopped the run,
 // and `leftOpen` that a page was left open for the user.

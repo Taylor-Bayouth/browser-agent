@@ -59,6 +59,7 @@ const OPTIONS = {
   into: { flag: '--into', ...TEXT, page: '', kept: true },
   extras: { flag: '--extras', sets: true, ...SWITCH, page: true, unsaid: false, kept: true },
   fields: { flag: '--fields', ...NAMES },
+  required: { flag: '--required', ...NAMES },
   proof: { flag: '--proof', ...TEXT, page: '', kept: true },
   each: { flag: '--each', ...TEXT, page: '', job: true, kept: true },
   every: { flag: '--every', ...SPAN, page: '', job: true, kept: true },

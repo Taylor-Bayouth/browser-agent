@@ -72,15 +72,17 @@ const tool = (name, description, properties, optional = []) => ({
 });
 const NAME = { type: 'string', description: 'A plain file name in the working folder that says what is in it, such as kettles-under-100.csv or standing-desks.md.' };
 
-// Those of a run that collects into a list (see ./collecting.js): its fields are the arguments.
-const listTools = ({ keys, extras }) => [
+// Those of a run that collects into a list (see ./collecting.js): its fields are the arguments. Those that every record
+// needs are named as such, and not made arguments that have to be there: a model that must fill one in makes one up.
+const listTools = ({ keys, extras, needed }) => [
   tool('save_records', 'Save records in the user\'s list: what a page shows of each, under its fields. Leave a field out when it is not shown.', {
     records: {
       type: 'array',
       items: {
         type: 'object',
         properties: {
-          ...Object.fromEntries([...keys].map(([key, name]) => [key, { type: 'string', description: name }])),
+          ...Object.fromEntries([...keys].map(([key, name]) => [key, { type: 'string', description: needed.includes(name) ? `${name}: every record needs it` : name }])),
+          record: { type: 'number', description: 'Only for a record that is there already, to add what it lacks: its number.' },
           ...(extras && { more: { type: 'object', description: 'What else is useful about it and has no field: name → text.', additionalProperties: { type: 'string' } } }),
         },
         additionalProperties: false,
@@ -135,12 +137,12 @@ const hostTools = (keys, notes, proof, list) => [
 ];
 
 // The names a run was asked to hand back (opts.fill), each under a key that
-// every model server takes: some refuse a space or an é.
-function keysFor(names = []) {
+// every model server takes: some refuse a space or an é. (`taken` are keys that mean something else.)
+function keysFor(names = [], taken = []) {
   const keys = new Map();
   for (const name of names) {
     const key = name.replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 60);
-    keys.set(/[A-Za-z0-9]/.test(key) && !keys.has(key) ? key : `value_${keys.size + 1}`, name);
+    keys.set(/[A-Za-z0-9]/.test(key) && !keys.has(key) && !taken.includes(key) ? key : `value_${keys.size + 1}`, name);
   }
   return keys;
 }

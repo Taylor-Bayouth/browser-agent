@@ -17,7 +17,7 @@
     color-scheme: light dark;
     --bg: #f1f6f6; --surface: #ffffff; --sunken: #e8f0f1; --raised: #ffffff;
     --ink: #08262c; --ink-2: #3f5a60; --ink-3: #56707a;
-    --line: #d8e3e5; --line-2: #bccdd0;
+    --line: #d8e3e5; --line-2: #bccdd0; --edge: #7d969c;
     /* The logo's two colours (lib/faces.js), the same by day and by night. */
     --face-ground: #ffe600; --face-body: #00505c;
     --brand: #00707f; --on-brand: #ffffff;
@@ -34,7 +34,7 @@
     :root {
       --bg: #061a1e; --surface: #0b252b; --sunken: #082025; --raised: #143239;
       --ink: #e9f4f5; --ink-2: #a9c3c7; --ink-3: #86a2a7;
-      --line: #17383f; --line-2: #2a525a;
+      --line: #17383f; --line-2: #2a525a; --edge: #5f838a;
       --brand: #ffe600; --on-brand: #00242a;
       --accent: #ffe600; --accent-hover: #fff15c; --on-accent: #00242a; --accent-ink: #ffe84a; --accent-soft: #123b43;
       --ok: #58d6a0; --ok-soft: #0e3a2b;
@@ -151,13 +151,13 @@
   .banner { display: flex; gap: 12px; align-items: center; padding: 12px 14px 12px 16px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); margin-bottom: 14px; }
   .banner p { flex: 1; min-width: 0; }
   .banner b { font-weight: 600; }
-  .banner .sub { color: var(--ink-2); font-size: 13.5px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .banner .sub { color: var(--ink-2); font-size: 13.5px; display: block; }
+  #goingGoal { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .banner.setup { border-color: color-mix(in srgb, var(--brand) 45%, var(--line)); background: var(--accent-soft); }
   .banner.setup > svg.i { color: var(--accent-ink); }
   /* The Chromes that are open beside this page: the one to sign in with, and those that stayed open. */
   .notices { max-width: 868px; margin: 0 auto; padding: 0 24px; }
   .notices .banner { margin: 12px 0 0; }
-  .notices .banner .sub { white-space: normal; }
   .notices svg.i { color: var(--accent-ink); }
   #signing { border-color: color-mix(in srgb, var(--brand) 45%, var(--line)); background: var(--accent-soft); }
   .banner.lost { position: sticky; top: 68px; z-index: 4; max-width: 820px; margin: 8px auto 0; background: var(--bad-soft); border-color: transparent; color: var(--bad); font-weight: 500; }
@@ -168,44 +168,46 @@
   /* A column that is named in a goal: the row's own text goes there. */
   .column { padding: 1px .5em 2px; border: 0; border-radius: 7px; background: var(--accent-soft); color: var(--accent-ink); }
   .column.lost { background: var(--bad-soft); color: var(--bad); }
-  /* What the box is for, and what it asks. (On the first page that is the headline.) */
   .uses { padding: 14px 14px 0; }
-  .asks-for { display: block; padding: 16px 18px 0; font-size: 16px; font-weight: 600; }
-  .uses + .asks-for { padding-top: 14px; }
+  /* What is typed there is the goal. Beside that are the ones from before, and in its corner it says for a moment that it is kept. */
+  .goal-head { display: flex; align-items: center; gap: 14px; padding: 14px 18px 0; }
+  .goal-head label { flex: 1; min-width: 0; font-size: 15.5px; font-weight: 650; }
+  .goal-in { position: relative; }
+  #kept { position: absolute; right: 27px; bottom: 7px; color: var(--ink-2); font-size: 12.5px; line-height: 1.4; opacity: 0; transition: opacity .3s; pointer-events: none; }
+  #kept.on { opacity: 1; }
+  #kept.err { position: static; display: block; padding: 7px 18px 0; color: var(--bad); font-size: 13.5px; }
+  #kept svg.i { width: 13px; height: 13px; margin: 0 5px -2px 0; stroke-width: 2.4; color: var(--ok); }
+  #recent { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; white-space: nowrap; }
+  #recent svg.i { width: 11px; height: 11px; margin: 0; }
   /* The goal box: a field, and under it what one reads in it, set the same way and so in the same
      places. The field itself shows the caret, what is selected and the wavy lines. */
-  .goalbox { display: grid; max-height: 46vh; overflow-y: auto; margin: 14px 14px 0; border: 1px solid var(--line-2); border-radius: 12px; background: var(--raised); transition: border-color .15s, box-shadow .15s; }
-  .asks-for:not(.sr) + .goalbox { margin-top: 9px; }
+  .goalbox { display: grid; max-height: 46vh; overflow-y: auto; margin: 9px 14px 0; border: 1px solid var(--edge); border-radius: 12px; background: var(--raised); transition: border-color .15s, box-shadow .15s; }
   .goalbox:focus-within { border-color: var(--brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 22%, transparent); }
-  .goalbox > * { grid-area: 1 / 1; min-width: 0; min-height: 88px; margin: 0; padding: 14px 16px 12px; border: 0; font: 400 17px/1.5 var(--sans); white-space: pre-wrap; overflow-wrap: break-word; }
-  /* Under it: what makes a good answer, and that it is kept. */
-  .under { display: flex; gap: 14px; justify-content: space-between; min-height: 20px; padding: 7px 18px 11px; color: var(--ink-3); font-size: 13px; line-height: 1.5; }
-  #kept { margin-left: auto; flex: none; transition: opacity .2s; }
-  #kept.soon { opacity: 0; }
-  #kept svg.i { width: 13px; height: 13px; margin: 0 5px -2px 0; stroke-width: 2.4; color: var(--ok); }
+  .goalbox > * { grid-area: 1 / 1; min-width: 0; min-height: 104px; margin: 0; padding: 14px 16px 26px; border: 0; font: 400 18px/1.5 var(--sans); white-space: pre-wrap; overflow-wrap: break-word; }
   .goalbox textarea { width: 100%; height: 100%; outline: 0; resize: none; overflow: hidden; background: none; caret-color: var(--ink); -webkit-text-fill-color: transparent; }
   #goalText { -webkit-user-select: none; user-select: none; }
-  #goalText.unsaid { color: var(--ink-3); }
+  #goalText.unsaid { color: var(--ink-2); }
   /* A pill there takes the room of {{name}}: a brace at each end is the gap beside it, the next one is
      inside it, and a _ reads as a space. (No room of its own, or the field and the text would part.) */
   #goalText .column { padding: 0; box-shadow: -4px 0 var(--accent-soft), 4px 0 var(--accent-soft); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
   #goalText .column.lost { box-shadow: -4px 0 var(--bad-soft), 4px 0 var(--bad-soft); }
   #goalText.unsaid .column { opacity: .7; }
   #goalText i { font-style: normal; color: transparent; }
-  /* What a table has, and what is written down: lines of words with fields in them. */
-  .say { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 0 18px 10px; color: var(--ink-2); font-size: 14px; }
+  /* What can be put in it of each record, and what is watched: lines of words with fields in them. */
+  .say { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 11px 18px 0; color: var(--ink-2); font-size: 14px; }
   .say .column { padding: 3px 10px 4px 8px; font-weight: 500; }
   .say .column::before { content: '+'; margin-right: 5px; opacity: .65; }
   .say .column:hover { background: color-mix(in srgb, var(--brand) 22%, var(--accent-soft)); }
-  .say .column small { color: var(--warn); font-size: 11.5px; }
-  .say > p { flex-basis: 100%; color: var(--ink-3); font-size: 13px; }
-  .say > p.nothing { color: var(--ink-2); font-size: 14px; }
+  .say > p { flex-basis: 100%; }
   .say .input { width: auto; max-width: 100%; height: 30px; padding: 0 10px; border-radius: 8px; }
-  .c-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 14px 14px; }
+  .c-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px 14px; }
+  .c-row > .icon-btn { width: 36px; height: 36px; border-radius: 99px; }
   .c-row .go { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; max-width: 100%; margin-left: auto; }
-  /* What can be added to a goal: lists, a clock. And whose sign-ins it works with, which is always one of them. */
+  /* How it is to be done. What can be added has a dashed edge until it is (a list, a clock); whose sign-ins it works
+     with, and whether it asks, is always one of a few. */
   .addon { display: inline-flex; max-width: 100%; height: 36px; border-radius: 99px; border: 1px dashed var(--line-2); color: var(--ink-2); font-size: 14px; font-weight: 500; }
-  .addon button { display: inline-flex; align-items: center; gap: 7px; min-width: 0; padding: 0 14px; border: 0; border-radius: 99px; background: none; }
+  .addon button, button.addon { display: inline-flex; align-items: center; gap: 7px; min-width: 0; padding: 0 14px; border-radius: 99px; background: none; }
+  .addon button { border: 0; }
   .addon button:hover { color: var(--ink); }
   .addon button + button { padding: 0 11px 0 3px; opacity: .7; }
   .addon span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 300px; }
@@ -216,19 +218,19 @@
   .addon.who { border-style: solid; }
   .addon.who button { padding: 0 11px 0 13px; }
   .addon.who svg.i:last-child { width: 12px; height: 12px; opacity: .7; }
+  .addon.caution { border-color: transparent; background: var(--warn-soft); color: var(--warn); }
+  .addon.caution button:hover { color: inherit; }
+  #others { display: contents; }
+  button.addon.on { padding: 0 11px 0 14px; }
 
-  /* What the run will do, in a sentence: the words that can be changed open a menu. */
-  .c-foot { display: flex; gap: 12px; align-items: center; padding: 9px 12px 9px 18px; background: var(--sunken); border-top: 1px solid var(--line); font-size: 13.5px; line-height: 1.7; color: var(--ink-2); }
-  .c-foot p { flex: 1; min-width: 0; }
-  .pick { padding: 0; border: 0; border-radius: 3px; background: none; font-weight: 550; color: var(--ink); text-align: left; text-decoration: underline; text-decoration-style: dotted; text-decoration-color: var(--ink-3); text-underline-offset: 4px; }
-  .pick:hover { color: var(--accent-ink); }
-  .pick.caution { color: var(--warn); }
-  .c-foot .tag { margin-right: 6px; line-height: 1.3; }
   .menu { position: fixed; inset: auto; margin: 0; width: 344px; max-width: calc(100vw - 16px); max-height: 60vh; overflow: auto; padding: 6px; border-radius: 13px; border: 1px solid var(--line-2); background: var(--raised); color: var(--ink); box-shadow: var(--shadow); }
   .menu button { display: block; width: 100%; padding: 8px 11px 9px; border: 0; border-radius: 8px; background: none; text-align: left; font-size: 14px; line-height: 1.35; }
   .menu button:hover, .menu button:focus-visible { background: var(--sunken); outline: 0; }
   .menu button[aria-checked="true"] { background: var(--accent-soft); color: var(--accent-ink); }
   .menu b { display: block; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* (A goal takes two lines to be told from another.) */
+  .menu.goals { width: 480px; }
+  .menu.goals b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
   .menu span { display: block; margin-top: 1px; color: var(--ink-3); font-size: 12.5px; overflow-wrap: anywhere; }
   .menu .input { margin: 6px 5px 5px; width: calc(100% - 10px); }
   .menu hr { margin: 6px 11px; border: 0; border-top: 1px solid var(--line); }
@@ -378,26 +380,38 @@
   .beside .chips { width: max-content; max-width: 420px; }
   .beside .tag { cursor: pointer; }
   .beside .tag:hover { border-color: var(--line-2); color: var(--ink); }
+  /* What a record lacks that every record needs. */
+  .list-rows .needs { color: var(--accent-ink); }
+  .list-rows td.missing > div { color: var(--warn); }
+  .list-rows td.none { padding: 30px 16px 34px; cursor: default; color: var(--ink-2); font-size: 14.5px; }
+  .list-rows td.none p { position: sticky; left: 16px; width: max-content; max-width: min(620px, calc(100vw - 54px)); }
   .list-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 22px 0 10px; }
-  .list-bar .input { width: 240px; height: 34px; }
+  .list-bar .input { width: 220px; height: 34px; }
   .menu > p { padding: 8px 11px 4px; color: var(--ink-2); overflow-wrap: anywhere; }
-  .switch-line { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
-  .switch-line input { accent-color: var(--brand); width: 15px; height: 15px; margin: 0; }
-  #list { max-width: 1320px; }
-  #listHead, #listForm, #listInside > .empty { max-width: 820px; margin: 0 auto 14px; }
-  #list:not(.filled) > .crumbs { max-width: 820px; margin: 0 auto; }
-  #listHead { padding: 16px 16px 16px 20px; }
-  #listHead .outcome { flex-wrap: wrap; gap: 8px 16px; }
-  #listHead .outcome .grow { min-width: 200px; }
-  .tools { display: flex; flex-wrap: wrap; gap: 2px; }
-  /* Where there is room its records are beside it: what is to be done with them at the left, and what there is at the right. */
+  .list-bar .stats:empty { display: none; }
+  input[type="checkbox"] { flex: none; accent-color: var(--brand); width: 17px; height: 17px; margin: 0; }
+  .switch-line { display: inline-flex; align-items: center; gap: 9px; margin-top: 16px; font-size: 14px; cursor: pointer; }
+  /* The fields of a list: a name each, whether a record needs it, and a way to take it out. The last one is for another. */
+  .field-rows { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
+  .field-row, .field-rows li { display: grid; grid-template-columns: minmax(0, 1fr) 64px 30px; gap: 8px; align-items: center; }
+  .field-row .label:last-child, .field-rows input[type="checkbox"] { justify-self: center; }
+  .field-rows .icon-btn { width: 30px; height: 30px; }
+  .field-rows .icon-btn svg.i { width: 14px; height: 14px; }
+  .field-rows li:last-child:has(.input:placeholder-shown) > :not(.input) { visibility: hidden; }
+  #list { max-width: 1680px; }
+  .list-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 2px 16px; }
+  .list-head h2 { font: 500 30px/1.15 var(--serif); letter-spacing: -.018em; overflow-wrap: anywhere; }
+  .list-head .stats { margin-left: 6px; font-size: 14px; color: var(--ink-2); }
+  .notes > * { margin: 0 2px 14px; }
+  #listGoals { display: grid; margin-top: 12px; }
+  #listGoals .file { max-width: none; height: 36px; padding: 0 12px; border-radius: 10px; font: 500 14px/1 var(--sans); }
+  #listGoals .file span { flex: 1; }
+  /* Where there is room its records are beside the goal: what is to be done at the left, and what there is at the right. */
   @media (min-width: 1100px) {
-    #list.filled { display: grid; grid-template-columns: 400px minmax(0, 1fr); gap: 0 22px; max-width: 1680px; align-items: start; }
-    #list.filled > .crumbs { grid-column: 1 / -1; }
-    #list.filled .list-bar { margin: 2px 0 12px; }
-    #list.filled .rows { max-height: calc(100vh - 190px); }
-    #list.filled .tools { margin-left: -13px; }
-    #list.filled #listHead .kv { grid-template-columns: 1fr; gap: 8px; margin-top: 12px; padding-top: 13px; }
+    #list { display: grid; grid-template-columns: 400px minmax(0, 1fr); gap: 0 22px; align-items: start; align-content: start; }
+    #list > :not(div) { grid-column: 1 / -1; }
+    #list .list-bar { margin: 0 0 12px; min-height: 36px; }
+    #list .rows { max-height: calc(100vh - 220px); }
   }
   /* What a run made, under it: its texts and its pictures. */
   .made { margin-top: 14px; }
@@ -468,6 +482,7 @@
   .step.told .ico, .step.flagged .ico { background: var(--accent-soft); color: var(--accent-ink); }
   .step.finished .ico { background: var(--ok-soft); color: var(--ok); }
   .empty { padding: 28px 4px; color: var(--ink-3); }
+  .run-list .empty { padding: 24px 18px; color: var(--ink-2); }
   details.more { margin-top: 7px; }
   details.more summary { color: var(--accent-ink); font-size: 13px; font-weight: 550; cursor: pointer; width: fit-content; border-radius: 4px; }
   pre.block { margin: 8px 0 0; padding: 12px 14px; border-radius: 10px; background: var(--sunken); border: 1px solid var(--line); font: 12.5px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto; }
@@ -579,21 +594,26 @@
     .uses { padding: 10px 10px 0; }
     .uses .seg { display: flex; }
     .uses .seg button { flex: 1 1 auto; padding: 0 6px; }
-    .asks-for, .uses + .asks-for { padding: 12px 12px 0; font-size: 15px; }
-    .goalbox { margin: 10px 10px 0; }
-    .goalbox > * { padding: 11px 12px 10px; font-size: 16px; }
-    .under { flex-wrap: wrap; padding: 6px 12px 9px; gap: 2px 12px; }
-    .say { padding: 0 12px 10px; }
-    .c-row { padding: 6px 10px 12px; }
-    .c-foot { padding: 9px 8px 9px 14px; }
+    .goal-head { gap: 10px; padding: 12px 12px 0; }
+    .goal-head label { font-size: 15px; }
+    .goalbox { margin: 8px 10px 0; }
+    .goalbox > * { padding: 11px 12px 24px; font-size: 16.5px; }
+    #kept { right: 20px; }
+    .say { padding: 10px 12px 0; }
+    .c-row { padding: 10px 10px 12px; gap: 7px; }
+    .addon button, button.addon { padding: 0 12px; }
     .continuing { flex-wrap: wrap; }
     .examples { justify-content: flex-start; }
     .section { margin-top: 36px; }
-    .list-bar .input { width: 100%; }
+    .list-bar .seg, .list-bar .input { width: 100%; }
+    .list-bar .seg button { flex: 1; }
     .list-bar .grow { display: none; }
-    #listHead { padding: 12px 10px 10px 14px; }
-    #listHead .btn { padding: 0 9px; gap: 6px; font-size: 13px; max-width: 100%; }
-    #listHead .tools { margin-left: -9px; }
+    .list-bar .btn { flex: 1 1 auto; }
+    .list-head { margin-bottom: 12px; }
+    .list-head h2 { font-size: 23px; flex: 1 1 120px; }
+    .list-head .stats { order: 1; margin-left: 0; font-size: 13px; flex: 1 0 100%; }
+    .field-row, .field-rows li { grid-template-columns: minmax(0, 1fr) 58px 26px; gap: 4px; }
+    .list-head > .grow { display: none; }
     .section-head { flex-wrap: wrap; }
     #liveFolder { width: 30px; padding: 0; gap: 0; font-size: 0; }   /* the icon alone */
     .run-row { padding: 10px; gap: 10px; }
@@ -628,7 +648,6 @@
     .dock { padding-bottom: 10px; }
     .tell { padding: 5px 5px 5px 13px; }
     .tell-note { margin: 6px 13px 0; font-size: 12.5px; }
-    #runChips .usual { display: none; }
     .tabs { margin-top: 16px; }
     .tab { padding: 9px 6px 11px; font-size: 13px; flex: none; }
     #tabPrompt { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -732,28 +751,29 @@
       <button class="btn ghost sm" id="continuingCancel" type="button">Start a new one instead</button>
     </div>
     <div class="uses" id="uses" hidden><div class="seg" role="radiogroup" aria-label="What to do with the list" id="use"><button type="button" role="radio" data-value="into">Find more</button><button type="button" role="radio" data-value="each">Do something for each</button></div></div>
-    <label class="asks-for" for="goal" id="goalLabel"></label>
-    <div class="goalbox">
-      <div id="goalText" aria-hidden="true"></div>
-      <textarea id="goal" rows="2" aria-describedby="goalHint"></textarea>
+    <div class="goal-head">
+      <label for="goal" id="goalLabel"></label>
+      <button type="button" class="link" id="recent" aria-haspopup="menu" title="A goal from before, to run again or to change">Recent<svg class="i"><use href="#i-down"/></svg></button>
     </div>
-    <div class="under"><p id="goalHint"></p><span id="kept" role="status"></span></div>
+    <div class="goal-in">
+      <div class="goalbox">
+        <div id="goalText" aria-hidden="true"></div>
+        <textarea id="goal" rows="2"></textarea>
+      </div>
+      <span id="kept" role="status"></span>
+    </div>
     <div class="say" id="columns" hidden></div>
-    <div class="say" id="into" hidden></div>
-    <div class="say" id="keeps" hidden></div>
-    <div class="say" id="writes" hidden><span id="fillBefore"></span><input class="input" id="fill" aria-label="What it writes down" autocomplete="off" autocapitalize="off" placeholder="price, in stock"><span id="fillAfter"></span></div>
+    <div class="say" id="writes" hidden><span id="fillBefore"></span><input class="input" id="fill" aria-label="What it writes down" autocomplete="off" autocapitalize="off" placeholder="price"><span id="fillAfter"></span></div>
     <div class="c-row">
       <span class="addon"><button type="button" id="table" aria-haspopup="menu"><svg class="i"><use href="#i-order"/></svg><span></span></button><button type="button" id="tableOff" aria-label="Without a list" title="Without a list"><svg class="i"><use href="#i-x"/></svg></button></span>
-      <span class="addon"><button type="button" id="collect" aria-haspopup="menu"><svg class="i"><use href="#i-table"/></svg><span></span></button><button type="button" id="collectOff" aria-label="Into no list" title="Into no list"><svg class="i"><use href="#i-x"/></svg></button></span>
-      <span class="addon"><button type="button" id="repeat" aria-haspopup="menu" title="Do it again and again, for as long as browser-agent runs"><svg class="i"><use href="#i-clock"/></svg><span></span></button><button type="button" id="repeatOff" aria-label="Only once" title="Only once"><svg class="i"><use href="#i-x"/></svg></button></span>
+      <span class="addon"><button type="button" id="collect" aria-haspopup="menu"><svg class="i"><use href="#i-table"/></svg><span></span></button><button type="button" id="collectOff" aria-label="Do not save it" title="Do not save it"><svg class="i"><use href="#i-x"/></svg></button></span>
+      <span class="addon"><button type="button" id="repeat" aria-haspopup="menu"><svg class="i"><use href="#i-clock"/></svg><span></span></button><button type="button" id="repeatOff" aria-label="Only once" title="Only once"><svg class="i"><use href="#i-x"/></svg></button></span>
       <span class="addon who"><button type="button" id="profile" aria-haspopup="menu"><svg class="i"><use href="#i-person"/></svg><span></span><svg class="i"><use href="#i-down"/></svg></button></span>
+      <span class="addon who"><button type="button" id="may" aria-haspopup="menu"><svg class="i"><use href="#i-shield"/></svg><span></span><svg class="i"><use href="#i-down"/></svg></button></span>
+      <span id="others"></span>
+      <button type="button" class="icon-btn" id="more" aria-label="More" title="More" aria-haspopup="menu"><svg class="i"><use href="#i-more"/></svg></button>
       <span class="go"><button type="button" class="btn ghost lg" id="other"></button>
       <button type="button" class="btn primary lg" id="start"><svg class="i"><use href="#i-play"/></svg><span id="startText">Start</span> <kbd>⌘↵</kbd></button></span>
-    </div>
-    <div class="c-foot">
-      <p>It <button type="button" class="pick" id="may" aria-haspopup="menu"></button><span id="mayWhat"></span>, and stops after <button type="button" class="pick" id="until" aria-haspopup="menu"></button><span id="untilWhat"></span>. <span id="extras"></span></p>
-      <button type="button" class="link" id="clear" hidden>Clear</button>
-      <button type="button" class="icon-btn" id="more" aria-label="More" title="Save it, or copy it" aria-haspopup="menu"><svg class="i"><use href="#i-more"/></svg></button>
     </div>
   </section>
   <p class="err form-error" id="formError" role="alert" hidden></p>
@@ -764,7 +784,7 @@
   </div>
 
   <section class="section" id="listsSection">
-    <div class="section-head"><h2>Your lists</h2><span class="count" id="listsCount"></span><span class="grow"></span><button type="button" class="btn ghost sm" id="importNew"><svg class="i"><use href="#i-download"/></svg>Import data</button><button type="button" class="btn sm" id="makeList">New list</button></div>
+    <div class="section-head"><h2>Your lists</h2><span class="count" id="listsCount"></span><span class="grow"></span><button type="button" class="btn sm" id="makeList">New list</button></div>
     <ol class="run-list card" id="lists"></ol>
     <div class="more-row"><button type="button" class="btn ghost sm" id="moreLists" hidden></button></div>
     <input type="file" class="sr" id="importFile" tabindex="-1" aria-hidden="true" accept=".csv,.tsv,.txt">
@@ -846,13 +866,20 @@
 <!-- One list: its records, to read, search and change -->
 <main class="wrap" id="list" hidden>
   <nav class="crumbs"><a class="back" href="#lists"><svg class="i"><use href="#i-back"/></svg>Your lists</a></nav>
+  <section class="list-head" id="listHead"></section>
+  <section class="notes" id="listNotes"></section>
   <div>
-    <section class="card head-card" id="listHead"></section>
     <div id="listForm"></div>
+    <section class="files" id="listGoals" aria-label="Saved goals that work with this list"></section>
   </div>
   <div>
-  <div class="list-bar" id="listBar" hidden><input class="input" id="listFind" aria-label="Search this list" placeholder="Search" spellcheck="false" autocomplete="off" autocapitalize="off"><span class="stats" id="listFound"></span><span class="grow"></span><button type="button" class="btn sm" id="addField">Add a field</button><button type="button" class="btn sm" id="addRecord">Add a record</button></div>
-  <section id="listInside"></section>
+    <div class="list-bar" id="listBar" hidden>
+      <div class="seg" role="radiogroup" aria-label="Which records" id="listTabs" hidden><button type="button" role="radio" data-value="complete"></button><button type="button" role="radio" data-value="incomplete"></button></div>
+      <input class="input" id="listFind" aria-label="Search this list" placeholder="Search" spellcheck="false" autocomplete="off" autocapitalize="off"><span class="stats" id="listFound"></span>
+      <span class="grow"></span>
+      <button type="button" class="btn sm" id="findMissing" title="Have the browser look up what these records lack">Find what is missing</button><button type="button" class="btn sm" id="editFields">Fields</button><button type="button" class="btn sm" id="addRecord">Add a record</button>
+    </div>
+    <section id="listInside"></section>
   </div>
 </main>
 
@@ -1002,14 +1029,20 @@
   <div class="dlg-foot"><span class="grow"></span><button type="button" class="btn ghost" id="profileCancel">Cancel</button><button type="button" class="btn primary" id="profileOpen">Open Chrome</button></div>
 </dialog>
 
-<dialog id="newList" class="small" aria-labelledby="newListTitle">
-  <div class="dlg-head"><h2 id="newListTitle">New list</h2></div>
+<!-- A new list, or the fields of one that is there -->
+<dialog id="fields" class="small" aria-labelledby="fieldsTitle">
+  <div class="dlg-head"><h2 id="fieldsTitle"></h2></div>
   <div class="dlg-body">
-    <div class="field"><label for="newListName">What it is a list of</label><input class="input" id="newListName" autocomplete="off" placeholder="Contacts"></div>
-    <div class="field"><label for="newListFields">What to know about each</label><input class="input" id="newListFields" autocomplete="off" autocapitalize="off" placeholder="name, email, phone, company"><span class="hint">Fields, with commas between. You can add more at any time.</span></div>
-    <p class="err form-error" id="newListError" role="alert" hidden></p>
+    <div class="field" id="newNameField"><label for="newName">Name of the list</label><input class="input" id="newName" autocomplete="off" placeholder="Contacts"></div>
+    <div class="field">
+      <div class="field-row"><span class="label" id="lblFields">What to save about each</span><span class="label" id="lblRequired">Required</span></div>
+      <ul class="field-rows" id="fieldRows" aria-labelledby="lblFields"></ul>
+      <span class="hint">A record that lacks something required is kept apart as incomplete, and does not count.</span>
+    </div>
+    <label class="switch-line" title="Such as an extension, or opening hours. It stays with its record under More, and one click makes a field of it."><input type="checkbox" id="extras">Also keep anything else useful it finds</label>
+    <p class="err form-error" id="fieldsError" role="alert" hidden></p>
   </div>
-  <div class="dlg-foot"><span class="grow"></span><button type="button" class="btn ghost" id="newListCancel">Cancel</button><button type="button" class="btn primary" id="newListMake">Make the list</button></div>
+  <div class="dlg-foot"><button type="button" class="link" id="fieldsImport">Import a file instead…</button><span class="grow"></span><button type="button" class="btn ghost" id="fieldsCancel">Cancel</button><button type="button" class="btn primary" id="fieldsSave"></button></div>
 </dialog>
 
 <dialog id="askName" class="small" aria-labelledby="askNameTitle">
@@ -1498,15 +1531,16 @@
   let openFor = null;      // what it is open under, or was last
   let pressed = null;      // what it was open under when the mouse went down
   document.addEventListener('pointerdown', () => { pressed = menuOpen() ? openFor : null; }, true);
-  function openMenu(at, items) {
+  function openMenu(at, items, kind = '') {
     // A click on what it is open under is to close it. (Most browsers have done so by now.)
     const close = pressed === at;
     pressed = null;
     if (close) { if (menuOpen()) menu.hidePopover(); return; }
     openFor = at;
+    menu.className = `menu ${kind}`.trim();
     menu.replaceChildren(...items.map(item => (item instanceof Node ? item : h('button', {
       type: 'button', role: item.on === undefined ? 'menuitem' : 'menuitemradio', 'aria-checked': item.on === undefined ? null : String(item.on),
-      onclick: () => { menu.hidePopover(); item.pick(); },
+      onclick: () => { menu.hidePopover(); pressed = null; item.pick(); },   // (which may open another one there)
     }, h('b', { text: item.text }), item.hint && h('span', { text: item.hint })))));
     menu.style.maxHeight = '';
     menu.showPopover();
@@ -1516,7 +1550,9 @@
     const [above, below] = [box.top - 14, innerHeight - box.bottom - 14];
     const under = menu.offsetHeight <= below || below >= above;
     menu.style.maxHeight = `${Math.max(under ? below : above, 160)}px`;
-    menu.style.left = `${Math.max(8, Math.min(box.left, innerWidth - menu.offsetWidth - 8))}px`;
+    // (And from the other end of it, where it would go over the edge.)
+    const from = box.left + menu.offsetWidth > innerWidth - 24 ? box.right - menu.offsetWidth : box.left;
+    menu.style.left = `${Math.max(8, Math.min(from, innerWidth - menu.offsetWidth - 8))}px`;
     menu.style.top = `${under ? box.bottom + 6 : box.top - 6 - menu.offsetHeight}px`;
     (menu.querySelector('[aria-checked="true"]') || menu.querySelector('button, input')).focus();
   }
@@ -1541,13 +1577,15 @@
   });
 
   // ——— The goal box ————————————————————————————————————————————————
-  // A goal, and what can be added to it: a list to go through, one to collect into, and a clock. How it is to run stands in a
-  // sentence, and each choice is in the words of the sentence that it changes.
+  // What is typed there is the goal, and nothing else is. Under it, in one line, is how it is to be done: where what it finds
+  // is saved, a clock, whose sign-ins it works with, and whether it asks. What there is to know about each record belongs to
+  // its list, and is on the page of that (see editFields).
   //
-  // The form has a value for every option, by the name the server has for it. Those that have
-  // no place here (they were given with the command, or are those of a run or a job that was
-  // put back in the form) are named after the sentence, and can be taken out there. Those
-  // that stay the same from one goal to the next are under Settings, and not in the form.
+  // The form has a value for every option, by the name the server has for it. Those that are seldom
+  // set have no place of their own here: they are in the menu at the end of the line, or come with
+  // the command, or with a run or a job that was put back in the form. Then they stand in the line,
+  // and can be taken out there. Those that stay the same from one goal to the next are under
+  // Settings, and not in the form.
   const held = (value = '') => ({ value });
   const one = (group, value, other) => ({   // an option that is on while this is the one chosen
     get value() { return group.value === value; },
@@ -1562,7 +1600,7 @@
   // There is one box, and it stands where its goal belongs: on the page of a list, which it fills or goes
   // through, on that of a saved goal that it changes, and otherwise on the first page. What is in it belongs
   // to that place, and nobody has to type it twice: it stays until it is done, and for a list it stays for good, as
-  // what that is filled by. A place is
+  // what that is filled by. (So a goal that gets a list on the first page goes along to the page of that.) A place is
   //   home · into:<list> · each:<list> · job:<name>
   // and the server has what was left in each (see createBoxes in ./ui.js), for after a restart. The box shows what is
   // in `boxes`, and whatever is typed or chosen goes there at once: nothing else holds it.
@@ -1585,11 +1623,12 @@
   // What was started on the first page is out of the way while it is going, and is back unless it went well.
   const isOver = ({ goal, sent }) => sent && ((S.running && plainly(S.goal) === plainly(goal)) || S.runs.find(run => plainly(run.goal) === plainly(goal))?.success);
   const left = (place) => (boxes[place] && !isOver(boxes[place]) ? whole(boxes[place]) : startOf(place));
-  // What was in a box until now can be had back for a while. (Only that: an older one would take the place of a newer.)
+  // What was in a box until now can be had back for a while: `was` has it by its place, and `page` is where one was with
+  // it. (Only the last of it: an older one would take the place of a newer.)
   let offers = null;
-  function offerBack(text, place, was) {
+  function offerBack(text, was, page) {
     offers?.remove();
-    offers = toast(text, () => { leave(place, was); placeBox(); });
+    offers = toast(text, () => { for (const [place, box] of Object.entries(was)) leave(place, box); if (page != null) location.hash = page; route(); });
   }
   let unkept = new Set();  // the places of which the server does not have the newest yet
   let keeping = null;
@@ -1610,13 +1649,13 @@
       const box = boxes[place];
       try { await call('POST', '/boxes', { place, box: box && !isSame(box, startOf(place)) ? box : null }, how); notKept = ''; } catch (err) { unkept.add(place); notKept = err.message; }
     }
-    drawKept();
+    sayKept(places.includes(boxAt));
   }
   window.addEventListener('pagehide', () => { if (unkept.size) keep({ keepalive: true }); });
   // Of a list there are two: what it is filled by, and what is done for each of its records. With nothing in
   // it there is nothing to go through.
   const uses = {};         // which of them it is, by the list's id: as it was when that was opened, or as it was chosen since
-  const useOf = ({ id, count: n }) => (!n ? 'into' : uses[id] ??= left(`into:${id}`).goal ? 'into' : 'each');
+  const useOf = ({ id, count: n, incomplete }) => (!n && !incomplete ? 'into' : uses[id] ??= left(`into:${id}`).goal ? 'into' : 'each');
   const use = choice($('use'), () => { uses[listOf(where().name).id] = use.value; placeBox(); $('goal').focus(); });
   // Put the box where it belongs, with what was left there.
   function placeBox() {
@@ -1660,12 +1699,16 @@
     if (!isSame(box, left(boxAt))) leave(boxAt, box);
     drawForm();
   }
-  // Whether what is in the box would be there the next time.
-  function drawKept() {
-    const has = Boolean($('goal').value.trim());
-    $('kept').className = notKept ? 'err' : unkept.has(boxAt) ? 'soon' : '';
-    redraw($('kept'), [has, notKept, boxAt.slice(0, 4)], () => (notKept ? [`Not saved: ${notKept}`] : has && boxAt !== 'home' && !boxAt.startsWith('job:') ? [icon('check'), 'Saved with the list'] : has && [icon('check'), 'Saved']));
-    $('kept').title = has && !notKept ? 'It is here when you come back, also after a restart' : '';
+  // That what is in the box would be there the next time is said for a moment whenever it was kept, and that it
+  // would not for as long as it is so.
+  let fades = null;
+  function sayKept(now) {
+    const kept = $('kept');
+    clearTimeout(fades);
+    if (notKept) kept.textContent = `Not saved: ${notKept}`;
+    else if (now && $('goal').value.trim() && kept.textContent !== 'Saved') kept.replaceChildren(icon('check'), 'Saved');
+    kept.className = notKept ? 'err on' : now && $('goal').value.trim() ? 'on' : '';
+    if (!notKept) fades = setTimeout(() => { kept.className = ''; }, 2000);
   }
   const theJob = (f) => S.jobs.find(job => job.name === f.folder);
   // Whether the goal of a job is being changed: then the box says what comes next, and nothing else does.
@@ -1704,8 +1747,9 @@
   }
   let offered = [{}];      // what the buttons say, which is what a click does
 
-  // The options that have no place of their own on the form.
+  // The options that are seldom set, and how they are said when they are.
   const EXTRAS = {
+    minutes: v => `stops after ${minutesIn(Number(v))}`,
     model: v => `the model ${v}`,
     maxTurns: v => `at most ${count(Number(v), 'step')}`,
     proof: v => `done once a page says ${quoted(v)}`,
@@ -1716,100 +1760,70 @@
   function drawForm() {
     if (!S) return;
     const f = readForm();
-    if (f.each !== (table.each ?? '') || (f.each && listOf(f.each)?.at !== table.at)) lookAtTable(f.each);
-    const addon = (button, on, text, title) => {
-      button.lastChild.textContent = text;
-      button.parentNode.classList.toggle('on', Boolean(on));
-      button.nextSibling.hidden = !on;
-      button.title = title;
-    };
-    addon($('table'), f.each, f.each ? `For each of ${nameOf(f.each)}` : 'Go through a list', 'Do it for every record of a list: each is a run of its own');
-    addon($('collect'), f.into, f.into ? `Fills ${nameOf(f.into)}` : 'Fill a list', 'What it finds becomes records in a list of yours');
-    addon($('repeat'), f.every, f.every ? sentence(everyWords(f.every)) : 'Repeat', 'Do it again and again, for as long as browser-agent runs');
-    $('profile').querySelector('span').textContent = whose(f);
-    $('profile').title = f.signedIn ? 'It acts as you on the sites that are signed in there' : 'Nothing is signed in there, and nothing of it is kept';
-    $('profile').parentNode.classList.toggle('on', f.signedIn);
-
-    // What the table has, and what is written down: a column to fill in, or what to watch.
-    // (The clock does no row twice that may have changed something: it looks for new ones.)
-    const onlyNew = Boolean(f.each && f.every && !f.readOnly);
+    if (f.each !== (table.each ?? '') || (f.each && (listOf(f.each)?.at !== table.at || f.fill !== table.fill))) lookAtTable(f.each, f.fill);
+    const job = theJob(f);
     const ofList = /^(into|each):/.test(boxAt);   // it is on the page of its list
-    const here = ofList || boxAt.startsWith('job:');
-    const isEmpty = isEmptyList(f);
-    const elsewhere = !here && Boolean(listOf(f.each) || jobNamed(f.each));   // it can be looked at, on its page
-    redraw($('columns'), [table, elsewhere, isEmpty], () => !table.each ? [] : table.error ? [h('span', { class: 'err', text: sentence(table.error) }), elsewhere && h('a', { class: 'link', href: addressOfFile(table.each), text: 'Look at it' })] : isEmpty ? [
-      h('p', { class: 'nothing' }, h('b', { text: `${nameOf(f.each)} is empty` }), ', so there is nothing to go through yet.'),
-      h('button', { type: 'button', class: 'btn sm', title: 'What it finds becomes records in this list', onclick: () => fillInstead(f.each) }, icon('table'), 'Fill it with the browser'),
-      h('button', { type: 'button', class: 'btn sm', title: 'A CSV file, from Numbers, Excel or anywhere else', onclick: () => chooseImport({ into: f.each }) }, icon('download'), 'Import data'),
-    ] : table.columns && [
-      table.columns.map(column => h('button', { type: 'button', class: 'column', title: `Put the ${column} of each in the goal, where its exact text belongs. The run knows the rest of the record anyway. A record without one is skipped, and so is one that has the same as another.`, onclick: () => putColumn(column) },
-        asWords(column), table.empty[column] && h('small', { text: ` ${lots(table.empty[column])} empty` }))),
-      h('p', {}, elsewhere ? h('a', { class: 'link', href: addressOfFile(table.each), title: 'Look at them' }, count(table.rows, 'record')) : count(table.rows, 'record'), table.of > table.rows && `, the ones that are done of ${lots(table.of)}`,
-        '. Click a field to put it in the goal.'),
-    ]);
-    $('columns').hidden = !f.each;
-    const into = f.into && S.lists.find(list => list.id === f.into || plainly(list.name) === plainly(f.into));
-    $('into').hidden = !f.into;
-    redraw($('into'), [f.into, into, f.extras], () => !f.into ? [] : !into ? [h('span', { class: 'err', text: `There is no list named ${f.into} any more.` })] : [
-      h('span', { text: 'For each it saves' }), into.fields.map(field => h('span', { class: 'tag', text: asWords(field) })),
-      h('button', { type: 'button', class: 'link', onclick: () => addFieldTo(into.id) }, 'Add a field'),
-      h('p', {}, h('label', { class: 'switch-line', title: 'Such as an extension, or opening hours. It stays with its record under More, and one click makes a field of it.' }, h('input', { type: 'checkbox', ...(f.extras && { checked: true }), onchange: (e) => choose('extras', e.target.checked) }), 'Also keep anything else useful it finds')),
-    ]);
-    // Of a list it is said where what is found goes, and chosen from the fields that are there. What is
-    // to be watched is typed.
-    const keeps = Boolean(f.each) && (!f.every || onlyNew);
-    $('keeps').hidden = !keeps || isEmpty;
-    const chosen = namesOf(f.fill);
-    redraw($('keeps'), [keeps, onlyNew, chosen, table.columns], () => !keeps ? [] : [
-      onlyNew && h('span', { text: 'Each time it does the ones that are new.' }),
-      h('span', { text: chosen.length ? 'What it finds is saved in' : 'What it finds is not saved.' }),
-      chosen.map(name => h('button', { type: 'button', class: 'tag', title: 'Do not save it', onclick: () => choose('fill', namesOf(form.fill.value).filter(other => other !== name).join(', ')) }, `${asWords(name)} ×`)),
-      h('button', { type: 'button', class: 'link', 'aria-haspopup': 'menu', onclick: (e) => chooseKept(e.currentTarget) }, chosen.length ? 'Add another' : 'Save it in the list'),
-    ]);
-    $('writes').hidden = keeps || !(f.fill || (f.every && !f.into));
-    $('fillBefore').textContent = f.every ? 'Tell me when the' : 'It writes down';
-    $('fillAfter').textContent = f.every ? `changes${f.fill ? '' : '. Left empty, it tells you every time.'}` : '';
-    $('fill').placeholder = 'price';
-    $('fill').size = Math.max($('fill').placeholder.length, $('fill').value.length) + 1;
 
-    // What the box asks, with an example of an answer.
-    const fields = table.columns || (!f.each && into?.fields) || [];
+    // What it asks, with an example of an answer.
+    const fields = table.columns || listOf(f.into)?.fields || [];
     const ofPeople = fields.some(field => /mail|phone|mobile|linkedin|first name|last name|surname/i.test(field));
-    $('asksFor').textContent = f.each && f.into ? `What should it find for each of ${nameOf(f.each)}?` : f.each ? `What should it do for each of ${nameOf(f.each)}?` : f.into ? `What should it find for ${nameOf(f.into)}?` : f.every ? 'What should it keep an eye on?' : 'What should the browser do?';
-    $('goalLabel').textContent = !here ? $('asksFor').textContent : f.each ? 'What should it do for each record?' : f.into ? 'What should it find?' : f.every ? 'What should it keep an eye on?' : 'What should it do?';
-    $('goalLabel').classList.toggle('sr', !here);
+    $('asksFor').textContent = f.every ? 'What should it keep an eye on?' : 'What should the browser do?';
+    $('goalLabel').textContent = !ofList ? 'Goal' : f.each ? 'Goal: what should it do for each?' : 'Goal: what should it find?';
     $('goal').placeholder = `For example: ${f.each ? (ofPeople ? `look up {{${fields[0] ?? 'name'}}}, and note where they work now.` : `look up {{${fields[0] ?? 'name'}}}, and note what it costs now.`)
       : f.into ? (ofPeople ? '20 music producers in Los Angeles who work for film, from their own sites. No agents.' : '20 pour-over kettles under $100, from at least three shops. No bundles.')
       : f.every ? 'read the title of the first story on news.ycombinator.com.' : 'find the best-reviewed pour-over kettle under $100, and say why.'}`;
-    $('goalHint').textContent = f.into && !f.each ? 'It helps to say how many, where to look, and what to leave out.' : '';
-    $('uses').hidden = !ofList || !listOf(where().name)?.count;
+    $('uses').hidden = !ofList || !(listOf(where().name)?.count || listOf(where().name)?.incomplete);
     use.value = boxAt.slice(0, 4);
+    $('recent').hidden = !recents().length;
     drawGoal();
-    drawKept();
 
-    // The sentence.
-    $('may').textContent = f.readOnly ? 'only looks' : f.autoApprove ? 'goes ahead' : 'asks you';
-    $('may').classList.toggle('caution', f.autoApprove);
-    $('mayWhat').textContent = f.readOnly ? '' : f.autoApprove ? ' without asking' : ' before it sends or buys';
-    $('until').textContent = minutesIn(Number(f.minutes) || usualMinutes(f));
-    $('untilWhat').textContent = f.each ? ' on each' : '';
-    const extras = Object.keys(EXTRAS).filter(name => f[name] !== '' && f[name] != null).map(name => [name, f[name]]);
-    redraw($('extras'), extras, () => extras.length && ['Also: ', ...extras.map(([name, value]) => h('button', { type: 'button', class: 'tag', title: 'Take it out', onclick: () => choose(name, '') }, `${EXTRAS[name](value)} ×`))]);
+    // What there is of each record, to put in the goal where its own text belongs.
+    const isEmpty = isEmptyList(f);
+    redraw($('columns'), [table, isEmpty, f.every, f.readOnly], () => !table.each ? [] : table.error ? [h('span', { class: 'err', text: sentence(table.error) }), h('a', { class: 'link', href: addressOfFile(table.each), text: 'Look at it' })]
+      : isEmpty ? `${nameOf(f.each)} is empty: there is nothing to go through yet.` : table.columns && [
+        'Add to the goal:', table.columns.map(column => h('button', { type: 'button', class: 'column', title: `The ${asWords(column)} of each goes there. The run knows the rest of the record anyway. A record that has none is passed over, and so is one that has the same as another.`, onclick: () => putColumn(column) }, asWords(column))),
+        // (The clock does no record twice for which something may have been sent or changed.)
+        f.every && h('p', { text: f.readOnly ? 'Each time it looks them all up again, and tells you what has changed.' : 'Each time it does the ones that are new.' }),
+      ]);
+    $('columns').hidden = !f.each;
+    // Of something that it looks at again and again: what is to be watched.
+    $('writes').hidden = Boolean(f.each) || !(f.fill || (f.every && !f.into));
+    $('fillBefore').textContent = f.every ? 'Tell me when the' : 'It writes down';
+    $('fillAfter').textContent = f.every ? `changes${f.fill ? '' : '. Left empty, it tells you every time.'}` : '';
+    $('fill').size = Math.max($('fill').placeholder.length, $('fill').value.length) + 1;
+
+    // How it is to be done.
+    const addon = (button, on, text, title) => {
+      button.querySelector('span').textContent = text;
+      button.parentNode.classList.toggle('on', Boolean(on));
+      if (button.nextSibling) button.nextSibling.hidden = !on;
+      button.title = title;
+    };
+    const saves = f.each ? [namesOf(f.fill).map(asWords).join(', '), f.into && `to ${nameOf(f.into)}`].filter(Boolean).join(', and ') : f.into && `to ${nameOf(f.into)}`;
+    addon($('collect'), saves, saves ? `Saves ${saves}` : f.each ? 'Save what it finds' : 'Save to a list', f.each ? 'In fields of the same record, or as records of another list' : 'What it finds becomes records in a list of yours');
+    addon($('table'), f.each, f.each ? `For each of ${nameOf(f.each)}` : 'For each record of a list', 'Each is a run of its own');
+    addon($('repeat'), f.every, f.every ? sentence(everyWords(f.every)) : 'Repeat', 'Do it again and again, for as long as browser-agent runs');
+    addon($('profile'), f.signedIn, whose(f), f.signedIn ? 'It acts as you on the sites that are signed in there' : 'Nothing is signed in there, and nothing of it is kept');
+    addon($('may'), false, f.readOnly ? 'Only looks' : f.autoApprove ? 'Goes ahead' : 'Asks first', f.readOnly ? 'It is told to change nothing on any site' : f.autoApprove ? 'It sends and buys without asking you' : 'It asks you before it sends or buys');
+    $('may').querySelector('use').setAttribute('href', f.readOnly ? '#i-eye' : '#i-shield');
+    $('may').parentNode.classList.toggle('caution', f.autoApprove && !f.readOnly);
+    const others = Object.keys(EXTRAS).filter(name => f[name] !== '' && f[name] != null).map(name => [name, f[name]]);
+    redraw($('others'), others, () => others.map(([name, value]) => h('button', { type: 'button', class: 'addon on', title: 'Take it out', onclick: () => choose(name, '') }, h('span', { text: sentence(EXTRAS[name](value)) }), icon('x'))));
 
     const [main, other] = offered = ways(f);
     $('startText').textContent = main.text;
     $('other').hidden = !other;
     $('other').textContent = other?.text ?? '';
-    $('examples').hidden = Boolean($('goal').value.trim() || f.each || f.into || f.every);
-    $('clear').hidden = Boolean(f.folder) || !($('goal').value || (!here && (f.each || f.into)) || f.every || f.fill);
+    // (Whoever has seen it do something knows what it is for.)
+    $('examples').hidden = Boolean($('goal').value.trim() || f.each || f.into || f.every) || S.runs.some(run => run.success);
     // A folder that is there already is a job's, which this changes, or an earlier run's, which this carries on with.
-    const job = theJob(f);
     const run = S.runs.some(run => run.name === f.folder);
     $('continuing').hidden = !job && !run;
     $('continuingText').textContent = job ? `Changing the goal of ${f.folder}` : `Continuing in ${f.folder}`;
     $('continuingText').title = job ? 'From when you start it or save it, it is what the form says.' : run ? 'The run carries on in that folder, from the files it holds.' : '';
     $('continuingCancel').textContent = run ? 'Start a new one instead' : 'Never mind';
-    $('table').parentNode.hidden = here && !table.error && !isStuck(job);
+    // (On the page of a list it is clear which list that is. Of a job it can be another one once that is gone.)
+    $('table').parentNode.hidden = !f.each || (boxAt !== 'home' && !table.error && !isStuck(job));
     $('collect').parentNode.hidden = boxAt.startsWith('into:');
     if (job?.form.each) $('tableOff').hidden = true;   // (what it has done goes by its records: it can have another list, but not none)
   }
@@ -1902,71 +1916,96 @@
   $('goal').addEventListener('pointerdown', () => { dragging = true; byArrow = false; });
   for (const over of ['pointerup', 'pointercancel']) window.addEventListener(over, () => { if (dragging) { dragging = false; settle(); } });
 
-  // The table: one that an earlier run or a job has saved, or a file on this Mac.
-  let table = {};          // what is known of the one in the form: { each, columns, rows, error }
-  async function lookAtTable(each) {
-    const looked = table = { ...(each === table.each && table), each, at: listOf(each)?.at, error: undefined };
-    if (each) try { Object.assign(looked, await call('GET', `/table?each=${encodeURIComponent(each)}`)); } catch (err) { looked.error = err.message; }
+  // The table: a list, or one that an earlier run or a job has saved, or a file on this Mac.
+  let table = {};          // what is known of the one in the form: { each, fill, columns, rows, error }
+  async function lookAtTable(each, fill = '') {
+    const looked = table = { ...(each === table.each && table), each, fill, at: listOf(each)?.at, error: undefined };
+    if (each) try { Object.assign(looked, await call('GET', `/table?each=${encodeURIComponent(each)}&fill=${encodeURIComponent(fill)}`)); } catch (err) { looked.error = err.message; }
     if (table === looked) drawForm();
   }
+  // (It may have been changed in another program meanwhile.)
+  window.addEventListener('focus', () => { if (table.each) lookAtTable(table.each, table.fill); });
   // A list with nothing in it. (With a clock it is waited for what comes into it.)
   const isEmptyList = (f) => Boolean(f.each) && !f.every && !f.folder && table.of === 0 && Boolean(listOf(f.each)?.id);
-  function fillInstead(id) {
-    withoutList();
-    collectInto(id);
-    $('goal').focus();
-  }
-  // Which fields it saves what it finds in: some that the list has, or new ones. One that the goal names
-  // is given to the run, and one that every record has already has no room.
-  const namesOf = (text) => text.split(',').map(name => name.trim()).filter(Boolean);
-  function chooseKept(at) {
-    const now = namesOf(form.fill.value);
-    const used = [...now, ...partsOf($('goal').value).map(({ name }) => name).filter(Boolean)].map(plainly);
-    const add = (name) => choose('fill', [...now, ...namesOf(name)].join(', '));
-    const free = (table.columns || []).filter(column => !column.includes(',') && table.empty[column] && !used.includes(plainly(column)));
-    openMenu(at, [
-      ...free.map(column => ({ text: asWords(column), hint: `${lots(table.empty[column])} of ${lots(table.rows)} have none yet`, pick: () => add(column) })),
-      free.length > 0 && h('hr'),
-      menuField('A new field, such as price', add),
-    ].filter(Boolean));
-  }
-  // (It may have been changed in another program meanwhile.)
-  window.addEventListener('focus', () => { if (table.each) lookAtTable(table.each); });
   // Lists are chosen in a menu, where one can be made too. (What a run has saved as a table is made into a
   // list by choosing it.)
   const asList = async (list) => (list.id ? list.id : (await importInto({ file: list.file })).id);
   const listMenu = (at, now, take, more = []) => openMenu(at, [
     ...more,
-    { text: 'New list…', hint: 'Say what it is of, and what to know about each', pick: () => newList(take) },
-    { text: 'Import data…', hint: 'A CSV file, from Numbers, Excel or anywhere else', pick: () => chooseImport({ then: take }) },
+    { text: 'New list…', hint: 'Say what it is of, and what to save about each', pick: () => newList(take) },
     S.lists.length > 0 && h('hr'),
     ...S.lists.map(list => ({ text: list.name, hint: [list.count != null && count(list.count, 'record'), short(list.fields.map(asWords).join(', '), 60)].filter(Boolean).join(' · '), on: list.id === now, pick: () => asList(list).then(take, sorry) })),
   ].filter(Boolean));
   $('table').addEventListener('click', () => listMenu($('table'), idOf(form.each.value), (id) => choose('each', id),
     S.jobs.filter(job => job.form.each && !listOf(job.form.each)?.id).map(job => ({ text: job.name, hint: 'What this saved goal has done', on: form.each.value === job.name, pick: () => choose('each', job.name) }))));
-  // (A list brings along what it is filled by, where nothing is typed yet.)
-  function collectInto(id) {
-    if (!$('goal').value.trim() && !form.each.value) $('goal').value = left(`into:${id}`).goal;
-    choose('into', id);
-  }
-  $('collect').addEventListener('click', () => listMenu($('collect'), form.into.value, collectInto));
-  $('collectOff').addEventListener('click', () => { choose('into', ''); $('collect').focus(); });
   // Without its list a goal has nothing to put where a field stands: the field is a word like any other then,
   // and nothing is left of what was to be filled in.
-  function withoutList() {
+  $('tableOff').addEventListener('click', () => {
     $('goal').value = partsOf($('goal').value).map(({ text, name }) => (name === null ? text : asWords(name))).join('');
     if (!form.every.value) form.fill.value = '';
     choose('each', '');
-  }
-  $('tableOff').addEventListener('click', () => { withoutList(); $('table').focus(); });
-  // (Whose sign-ins it works with stays as it is. The rest was for the goal.)
-  $('clear').addEventListener('click', () => {
-    const [place, box, [kind, list]] = [boxAt, written(), boxAt.split(':')];
-    leave(place, whole({ form: { ...S.defaults, ...asWhom(), ...(list && { [kind]: list }) } }));
-    placeBox();
-    offerBack('The box is empty.', place, box);
-    $('goal').focus();
   });
+  // Where what it finds is saved. A goal of the first page goes along to the page of the list: what it has so far, and what
+  // there is to know about each, are there. With nothing typed it is the one that the list has already.
+  function saveIn(id) {
+    if (boxAt !== 'home') { form.extras.value = left(`into:${id}`).form.extras; choose('into', id); return; }
+    const [place, box] = [`into:${id}`, written()];
+    const was = left(place);
+    uses[id] = 'into';
+    if (!box.goal.trim()) { openList(id); return; }
+    leave('home', null);
+    again(box.goal, { ...box.form, into: id });
+    offerBack(was.goal.trim() && plainly(was.goal) !== plainly(box.goal) ? REPLACED : `Your goal is with ${nameOf(id)} now.`, { home: box, [place]: was }, '');
+  }
+  // For each record of a list that is in some of its own fields: some that there are, or new ones. (One that the goal
+  // names is given to the run, and one that every record has already has no room.)
+  const namesOf = (text) => text.split(',').map(name => name.trim()).filter(Boolean);
+  function chooseSaved() {
+    const now = namesOf(form.fill.value);
+    const isOn = (name) => now.some(other => plainly(other) === plainly(name));
+    const named = partsOf($('goal').value).map(({ name }) => name).filter(Boolean).map(plainly);
+    // (The menu comes again after each, for the next one.)
+    const turn = (name) => { choose('fill', (isOn(name) ? now.filter(other => plainly(other) !== plainly(name)) : [...now, name]).join(', ')); chooseSaved(); };
+    const all = (table.columns || []).filter(column => !column.includes(',') && (isOn(column) || (table.empty[column] && !named.includes(plainly(column)))));
+    const item = (name, hint) => ({ text: asWords(name), hint, on: isOn(name), pick: () => turn(name) });
+    openMenu($('collect'), [
+      h('p', { text: 'Save for each record:' }),
+      ...all.map(column => item(column, table.empty[column] ? `${lots(table.empty[column])} of ${lots(table.of)} have none yet` : 'Every record has one')),
+      ...now.filter(name => !all.some(column => plainly(column) === plainly(name))).map(name => item(name, 'A new field')),
+      menuField('A new field, such as price', (name) => choose('fill', [...now, ...namesOf(name).filter(other => !isOn(other))].join(', '))),
+      h('hr'),
+      { text: 'As records in another list…', hint: 'Such as the people who work at each', pick: () => listMenu($('collect'), form.into.value, saveIn) },
+    ]);
+  }
+  $('collect').addEventListener('click', () => (form.each.value ? chooseSaved() : listMenu($('collect'), form.into.value, saveIn)));
+  $('collectOff').addEventListener('click', () => { if (form.each.value) form.fill.value = ''; choose('into', ''); $('collect').focus(); });
+
+  // The goals from before, each of them once and the newest first. Of a list that is gone through those of other lists
+  // will do as well, when it has the fields that they name.
+  const RECENT = 8;
+  function recents() {
+    const has = (name) => name === null || table.columns?.some(column => plainly(column) === plainly(name));
+    const at = ({ name }) => S.files.find(({ id }) => id === `${name}/table.csv`)?.at ?? 0;
+    const all = form.each.value
+      ? S.jobs.toSorted((a, b) => at(b) - at(a)).filter(({ goal, form }) => form.each && partsOf(goal).every(({ name }) => has(name))).map(({ goal, form, stands }) => ({ goal, fill: form.fill, hint: [`For each of ${nameOf(form.each)}`, stands] }))
+      : S.runs.map(({ goal, started, ended, collected, ...run }) => ({ goal, into: listOf(collected?.list)?.id, hint: [S.running && run.name === S.folder ? 'Going now' : outcome(run).title, when(started || ended), collected && `${lots(collected.added)} added to ${listOf(collected.list)?.name ?? collected.name}`] }));
+    const seen = new Set();
+    return all.filter(({ goal }) => { const key = plainly(goal ?? ''); return key && !seen.has(key) && seen.add(key); }).slice(0, RECENT);
+  }
+  // One that is chosen takes the place of what was typed. On the first page one that filled a list is that of the list.
+  $('recent').addEventListener('click', () => openMenu($('recent'), recents().map(({ goal, into, fill, hint }) => ({
+    text: partsOf(goal).map(({ text, name }) => (name === null ? text : asWords(name))).join(''), hint: hint.filter(Boolean).join(' · '), on: plainly(goal) === plainly($('goal').value),
+    pick: () => {
+      if (into && boxAt === 'home') { again(goal, { ...S.defaults, ...asWhom(), into }); return; }
+      const [place, was] = [boxAt, written()];
+      if (fill) form.fill.value = fill;
+      $('goal').value = goal;
+      formChanged();
+      $('goal').focus();
+      if (was.goal.trim() && plainly(was.goal) !== plainly(goal)) offerBack(REPLACED, { [place]: was });
+    },
+  })), 'goals'));
+  const REPLACED = 'It took the place of what was in the box.';
 
   // The clock. What is done again and again only looks, unless that is chosen otherwise.
   let mayOnce = null;      // what it was before the clock
@@ -2023,21 +2062,22 @@
   $('profileName').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); makeProfile(); } });
   $('profileCancel').addEventListener('click', () => $('profileDialog').close());
 
-  // The words of the sentence.
+  // Whether it asks, and what is seldom set.
   $('may').addEventListener('click', () => openMenu($('may'), [
     ['ask', 'Asks you before it sends or buys', 'Or does anything else that cannot be undone. The model is told so: it is not a lock.'],
     ['read', 'Only looks', 'It is told to change nothing on any site.'],
     ['auto', 'Goes ahead without asking', 'It lists what it did at the end. This is chosen each time.'],
   ].map(([value, text, hint]) => ({ text, hint, on: may.value === value, pick: () => { may.value = value; formChanged(); } }))));
   const usualMinutes = (f) => S.limits[f.each ? 'row' : 'run'].minutes;
-  $('until').addEventListener('click', () => {
-    const usual = usualMinutes(readForm());
-    const now = Number(form.minutes.value) || usual;
+  const minutesNow = () => Number(form.minutes.value) || usualMinutes(readForm());
+  function chooseMinutes() {
+    const [usual, now] = [usualMinutes(readForm()), minutesNow()];
     const all = [...new Set([5, 15, 30, 60, 120, 240, 480, now])].sort((a, b) => a - b);
-    openMenu($('until'), all.map(n => ({ text: sentence(minutesIn(n)), hint: n === usual && 'As usual', on: n === now, pick: () => choose('minutes', n === usual ? '' : n) })));
-  });
+    openMenu($('more'), [h('p', { text: 'Stop after' }), ...all.map(n => ({ text: sentence(minutesIn(n)), hint: n === usual && 'As usual', on: n === now, pick: () => choose('minutes', n === usual ? '' : n) }))]);
+  }
   $('more').addEventListener('click', () => openMenu($('more'), [
-    { text: 'Save it for later', hint: 'It goes to your saved goals, to start with one click', pick: openSaveJob },
+    { text: 'Save it for later…', hint: 'It goes to your saved goals, to start with one click', pick: openSaveJob },
+    { text: 'Stop after…', hint: `${sentence(minutesIn(minutesNow()))}${form.each.value ? ' for each record' : ''}, as it is now`, pick: chooseMinutes },
     { text: 'Copy as a command', hint: 'The same run, for the terminal', pick: async () => { if (await copy(command({ ...S.defaults, ...readForm() }))) toast('Copied. Paste it in a terminal.'); } },
   ]));
 
@@ -2045,13 +2085,13 @@
   const TO_TRY = {
     'Look something up': () => ({ goal: 'Find the three best-reviewed pour-over kettles under $100, and say which one to buy and why.', readOnly: true }),
     'Get something done': () => ({ goal: 'On https://demo.playwright.dev/todomvc, add three to-dos: milk, eggs and bread. Then tick off eggs.' }),
-    'Fill a list': () => ({ goal: 'Find 10 pour-over kettles under $100, from at least three shops.', into: 'Kettles', fields: 'name, price, shop, link', readOnly: true }),
+    'Fill a list': () => ({ goal: 'Find 10 pour-over kettles under $100, from at least three shops.', into: 'Kettles', fields: 'name, price, shop, link', required: 'name, price', readOnly: true }),
     'Keep an eye on something': () => ({ goal: 'Read the title of the first story on https://news.ycombinator.com.', every: '6h', fill: 'title', readOnly: true }),
   };
   $('examples').append(...Object.entries(TO_TRY).map(([text, given]) => h('button', { type: 'button', class: 'example', text, onclick: async () => {
-    const { goal, fields, ...options } = given();
+    const { goal, fields, required, ...options } = given();
     // (The list that an example collects into is there from then on, once.)
-    if (options.into) try { options.into = S.lists.find(({ id, name }) => id && name === options.into)?.id ?? (await call('POST', '/lists/new', { name: options.into, fields })).id; await refresh(); } catch (err) { sorry(err); return; }
+    if (options.into) try { options.into = S.lists.find(({ id, name }) => id && name === options.into)?.id ?? (await call('POST', '/lists/new', { name: options.into, fields, required })).id; await refresh(); } catch (err) { sorry(err); return; }
     again(goal, { ...S.defaults, ...asWhom(), ...options });
   } })));
 
@@ -2074,8 +2114,9 @@
     const [, column] = (!each && /\{\{([^{}]+)\}\}/.exec(goal)) || [];
     const wrong = isEmptyList(readForm()) ? `Put something in ${nameOf(each)} first: have the browser fill it, or import data.`
       : !goal ? `Say what it should ${into && !each ? 'find' : 'do'}.`
-      : each && fill && fill.split(',').every(isFull) ? `${fill} is there already in every record: fill in a field of another name.`
-      : column && S.lists.some(list => list.fields.some(name => plainly(name) === plainly(column))) ? `The goal names {{${column}}}, and there is no list to take it from: choose one with “Go through a list”.` : '';
+      : each && fill && fill.split(',').every(isFull) ? `${fill} is there already in every record: save it in a field of another name.`
+      : each && table.of > 0 && table.rows === 0 && listOf(each)?.incomplete && !listOf(each).count && !theJob(readForm()) ? `Every record of ${nameOf(each)} is incomplete: find what is missing first.`
+      : column && S.lists.some(list => list.fields.some(name => plainly(name) === plainly(column))) ? `The goal names {{${column}}}, and there is no list to take it from. Open the list, and say there what to do for each.` : '';
     complain(wrong);
     if (!goal && !isEmptyList(readForm())) $('goal').focus();
     return !wrong;
@@ -2105,7 +2146,7 @@
     canStart(false);
     const [place, box] = [boxAt, written()];
     try {
-      if (await begin({ goal: $('goal').value, ...readForm(), limit: way.limit, retry: way.retry, again: way.again })) wasStarted(place, box);
+      if (await begin({ goal: $('goal').value, ...readForm(), limit: way.limit, retry: way.retry, again: way.again })) { offers?.remove(); wasStarted(place, box); }
     } catch (err) { complain(err.message); }
     canStart(!S.running);
   }
@@ -2193,18 +2234,17 @@
     $('moreLists').hidden = all.length <= LISTS_FIRST;
     $('moreLists').textContent = allLists ? 'Show fewer' : `Show all ${all.length}`;
     const filledBy = (id) => (id ? left(`into:${id}`).goal.trim() : '');
-    redraw($('lists'), [some, some.map(({ id }) => filledBy(id)), S.options, S.running, new Date().toDateString()], () => (!all.length ? [h('li', { class: 'empty', text: 'Nothing here yet. Make a list for a goal to fill, or import one that you have: contacts, products, links.' })] : some.map(list => {
+    redraw($('lists'), [some, some.map(({ id }) => filledBy(id)), S.options, S.running, new Date().toDateString()], () => (!all.length ? [h('li', { class: 'empty' }, 'Nothing here yet. Make a list for a goal to fill, or ', h('button', { type: 'button', class: 'link', title: 'A CSV file, from Numbers, Excel or anywhere else', onclick: () => chooseImport({ then: openList }) }, 'import one that you have'), ': contacts, products, links.')] : some.map(list => {
       const live = S.running && S.options.form.into === list.id;
       const goal = list.run ? S.runs.find(run => run.name === list.run)?.goal : filledBy(list.id);
       return h('li', { class: 'run-row file-row' }, live ? liveFace() : icon('table'),
         h('a', { class: 'what', href: `#list/${encodeURIComponent(list.id ?? list.file)}` }, h('span', { class: 'g', text: list.name }), h('span', { class: 'm', text: goal ? `${list.run ? 'Found by ' : ''}${quoted(goal)}` : list.fields.map(asWords).join(', '), title: list.fields.map(asWords).join(', ') })),
-        h('span', { class: 'much' }, h('span', { text: list.count == null ? '' : count(list.count, 'record') }), live && h('small', { text: 'being filled now' })),
+        h('span', { class: 'much' }, h('span', { text: list.count == null ? '' : count(list.count, 'record') }), (live || list.incomplete > 0) && h('small', { text: [list.incomplete > 0 && `${lots(list.incomplete)} incomplete`, live && 'being filled now'].filter(Boolean).join(', ') })),
         h('span', { class: 'much' }, h('span', { text: when(list.at) })));
     })));
   }
   $('moreLists').addEventListener('click', () => { allLists = !allLists; drawLists(); });
   $('makeList').addEventListener('click', () => newList(openList));
-  $('importNew').addEventListener('click', () => chooseImport({ then: openList }));
 
   function drawGoals() {
     const goals = S.jobs.map(job => ({ job, file: S.files.find(file => file.id === `${job.name}/table.csv`) ?? { id: `${job.name}/table.csv`, job: job.name, at: 0 } })).sort((a, b) => b.file.at - a.file.at);
@@ -2227,25 +2267,131 @@
   const refresh = async () => { S.lists = (await call('GET', `/state?from=${next}`)).lists; };
   const openList = (id) => { listAt = 0; location.hash = `#list/${encodeURIComponent(id)}`; route(); if (!listOf(id)?.count) $('goal').focus(); };
   const changeList = async (id, what, how) => { const said = await call('POST', '/lists/change', { id, what, ...how }); await refresh(); looksAt.key = null; drawList(); drawForm(); return said; };
-  let withNew = null;      // what is done with the list that is being made
+
+  // A new list, or the fields of one that is there: a row for each, with whether every record needs it, and always an
+  // empty one at the end for another.
+  let fieldsOf = null;     // the id of the list, or null for a new one
+  let withNew = null;      // what is done with a new one
+  let takenOut = [];       // the fields of a list that are to go
+  const fieldRows = () => [...$('fieldRows').children];
+  const nameIn = (row) => row.querySelector('.input').value.trim();
+  function addFieldRow({ was, name = '', required = false } = {}, before = null) {
+    const box = h('input', { class: 'input', 'aria-label': 'Name of the field', spellcheck: 'false', autocomplete: 'off', autocapitalize: 'off', placeholder: $('fieldRows').children.length ? 'Another field' : 'Such as name, email, phone' });
+    const needed = h('input', { type: 'checkbox', 'aria-label': 'Every record needs it', title: 'Every record needs it' });
+    const row = h('li', {}, box, needed, h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Take it out', title: 'Take it out', onclick: () => takeFieldOut(row) }, icon('x')));
+    box.value = name;
+    needed.checked = required;
+    if (was !== undefined) row.dataset.was = was;
+    $('fieldRows').insertBefore(row, before);
+    return row;
+  }
+  function roomForAnother() { const last = fieldRows().at(-1); if (!last || nameIn(last)) addFieldRow(); }
+  function takeFieldOut(row) {
+    if (row.dataset.was !== undefined) takenOut.push(row.dataset.was);
+    const next = row.nextSibling || row.previousSibling;
+    row.remove();
+    roomForAnother();
+    (next?.isConnected ? next : fieldRows().at(-1)).querySelector('.input').focus();
+  }
+  // Names with commas between, or in lines, are a field each.
+  function splitField(row, texts) {
+    const names = texts.map(text => text.trim()).filter(Boolean);
+    row.querySelector('.input').value = names.shift() ?? '';
+    for (const name of names) row = addFieldRow({ name }, row.nextSibling);
+    roomForAnother();
+    (nameIn(row) ? row.nextSibling : row).querySelector('.input').focus();
+  }
+  $('fieldRows').addEventListener('input', (e) => {
+    const row = e.target.closest('li');
+    if (e.target.matches('.input') && /^\s/.test(e.target.value)) e.target.value = e.target.value.trimStart();   // (the space after a comma)
+    if (e.target.value.includes(',') && row.dataset.was === undefined) splitField(row, e.target.value.split(','));
+    else roomForAnother();
+    sayFields('');
+  });
+  $('fieldRows').addEventListener('paste', (e) => {
+    const text = e.clipboardData.getData('text');
+    if (!/[\n\t]/.test(text.trim()) || nameIn(e.target.closest('li'))) return;
+    e.preventDefault();
+    splitField(e.target.closest('li'), text.split(/[\n\t,]/));
+  });
+  $('fieldRows').addEventListener('keydown', (e) => {
+    const row = e.target.closest('li');
+    if (!e.target.matches('.input') || e.isComposing) return;
+    if (e.key === 'Enter') {   // (Of one that was there, all that is changed is its name.)
+      e.preventDefault();
+      if (row.nextSibling && row.dataset.was === undefined) row.nextSibling.querySelector('.input').focus(); else saveFields();
+    } else if (e.key === 'Backspace' && !e.target.value && row.previousSibling) {
+      e.preventDefault();
+      const before = row.previousSibling;
+      if (row.nextSibling) takeFieldOut(row);
+      before.querySelector('.input').focus();
+    }
+  });
+  const sayFields = (text) => { $('fieldsError').textContent = sentence(text); $('fieldsError').hidden = !text; };
+  function showFields(list, all, extras) {
+    fieldsOf = list?.id ?? null;
+    takenOut = [];
+    $('fieldsTitle').textContent = list ? `Fields of ${list.name}` : 'New list';
+    $('newNameField').hidden = $('fieldsImport').hidden = Boolean(list);
+    $('fieldsSave').textContent = list ? 'Save' : 'Make the list';
+    $('newName').value = '';
+    $('fieldRows').replaceChildren();
+    for (const field of all) addFieldRow(field);
+    roomForAnother();
+    $('extras').checked = extras;
+    sayFields('');
+    $('fields').showModal();
+  }
   function newList(then) {
     withNew = then;
-    $('newListName').value = $('newListFields').value = '';
-    $('newListError').hidden = true;
-    $('newList').showModal();
-    $('newListName').focus();
+    showFields(null, [{ name: 'name' }], true);
+    $('newName').focus();
   }
-  $('newListMake').addEventListener('click', async () => {
+  // (With `at` it opens at that field, and with none where another can be added.)
+  function editFields(list, { fields, required }, at) {
+    showFields(list, fields.map(name => ({ was: name, name, required: required.includes(name) })), left(`into:${list.id}`).form.extras);
+    const box = (fieldRows().find(row => row.dataset.was === at) ?? fieldRows().at(-1)).querySelector('.input');
+    box.focus();
+    box.select();
+  }
+  // A goal that is written and was not started yet has the new names of the fields as well, as the saved ones do.
+  function takeNames(id, rows) {
+    const names = new Map(rows.filter(({ was, name }) => was !== null && was !== name).map(({ was, name }) => [plainly(was), name]));
+    const called = (name) => names.get(plainly(name)) ?? name;
+    const places = [`each:${id}`, ...S.jobs.filter(({ form }) => form.each && listOf(form.each)?.id === id).map(({ name }) => `job:${name}`)].filter(place => boxes[place]);
+    if (!names.size || !places.length) return;
+    for (const place of places) {
+      const { goal, form } = left(place);
+      leave(place, whole({ goal: partsOf(goal).map(({ text, name }) => (name === null ? text : `{{${called(name)}}}`)).join(''), form: { ...form, fill: namesOf(form.fill).map(called).join(', ') } }));
+    }
+    placeBox();
+  }
+  async function saveFields() {
+    const rows = fieldRows().map(row => ({ was: row.dataset.was ?? null, name: nameIn(row), required: row.querySelector('[type="checkbox"]').checked })).filter(({ was, name }) => was !== null || name);
+    $('fieldsSave').disabled = true;
     try {
-      const { id } = await call('POST', '/lists/new', { name: $('newListName').value, fields: $('newListFields').value });
-      await refresh();
-      $('newList').close();
-      withNew(id);
-    } catch (err) { $('newListError').textContent = sentence(err.message); $('newListError').hidden = false; }
-  });
-  $('newListName').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('newListFields').focus(); });
-  $('newListFields').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('newListMake').click(); });
-  $('newListCancel').addEventListener('click', () => $('newList').close());
+      let id = fieldsOf;
+      const gone = takenOut;
+      if (id) await changeList(id, 'fields', { rows, drop: gone });
+      else {
+        ({ id } = await call('POST', '/lists/new', { name: $('newName').value, fields: rows.map(({ name }) => name), required: rows.filter(({ required }) => required).map(({ name }) => name) }));
+        await refresh();
+      }
+      if (fieldsOf) takeNames(id, rows);
+      // (What else it is to keep is said with the goal that fills the list.)
+      const box = left(`into:${id}`);
+      if (box.form.extras !== $('extras').checked) { leave(`into:${id}`, whole({ ...box, form: { ...box.form, extras: $('extras').checked } })); placeBox(); }
+      $('fields').close();
+      if (!fieldsOf) withNew(id);
+      else if (gone.length) toast(`${gone.map(asWords).join(', ')} ${gone.length > 1 ? 'are' : 'is'} out, with what was in ${gone.length > 1 ? 'them' : 'it'}.`, () => gone.reduceRight((done, field) => done.then(() => changeList(id, 'restoreField', { field })), Promise.resolve()).catch(sorry));
+    } catch (err) { sayFields(err.message); }
+    $('fieldsSave').disabled = false;
+  }
+  $('newName').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); fieldRows().at(-1).querySelector('.input').focus(); } });
+  $('newName').addEventListener('input', () => sayFields(''));
+  $('fieldsSave').addEventListener('click', saveFields);
+  $('fieldsCancel').addEventListener('click', () => $('fields').close());
+  $('fieldsImport').addEventListener('click', () => { $('fields').close(); chooseImport({ then: withNew }); });
   // One text that is asked for: a name.
   let saveName = null;
   function askName(title, text, save) {
@@ -2261,15 +2407,14 @@
   });
   $('askNameText').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('askNameSave').click(); });
   $('askNameCancel').addEventListener('click', () => $('askName').close());
-  const addFieldTo = (id) => askName('Add a field', '', (field) => changeList(id, 'addField', { field }));
 
   // Data comes from a file that is chosen here or dropped on the page, of which the page is told what is in it.
   async function importInto(body) {
     const said = await call('POST', '/lists/import', body);
     await refresh();
     looksAt.key = null;
-    const { added, updated, unchanged, left } = said;
-    if (body.text != null || left) toast(`${[`${count(added, 'record')} added`, updated > 0 && `${lots(updated)} updated`, unchanged > 0 && `${lots(unchanged)} there already`].filter(Boolean).join(', ')}.${left ? ` ${count(left, 'line')} did not add up, and ${left > 1 ? 'are' : 'is'} shown above the records.` : ''}`);
+    const { added, updated, unchanged, left, incomplete } = said;
+    if (body.text != null || left) toast(`${[`${count(added, 'record')} added`, incomplete && `${lots(incomplete)} of them incomplete`, updated > 0 && `${lots(updated)} updated`, unchanged > 0 && `${lots(unchanged)} there already`].filter(Boolean).join(', ')}.${left ? ` ${count(left, 'line')} did not add up, and ${left > 1 ? 'are' : 'is'} shown above the records.` : ''}`);
     return said;
   }
   let importing = {};      // { into, then }: the list it goes into, if it is to be no new one, and what comes after
@@ -2284,16 +2429,23 @@
   }
   $('importFile').addEventListener('change', (e) => { const files = [...e.target.files]; e.target.value = ''; if (files.length) importFiles(files, importing); });
   async function exportList(id) {
-    const { name, text } = await call('GET', `/lists/export?id=${encodeURIComponent(id)}`);
+    const { name, text, left } = await call('GET', `/lists/export?id=${encodeURIComponent(id)}`);
     const url = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
     h('a', { href: url, download: `${name.replace(/[/\\:]+/g, '-')}.csv` }).click();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
+    if (left) toast(`${count(left, 'incomplete record')} ${left > 1 ? 'are' : 'is'} not in it.`);
   }
 
   // ——— One list ————————————————————————————————————————————————————
   const RECORDS_FIRST = 300;
-  let looksAt = {};        // the list on show: { key, id, most, what }
+  let looksAt = {};        // the list on show: { key, id, most, tab, also, what }
   let editing = null;      // the field of a record that is being typed in
+  // What there is instead of a list, when it cannot be shown.
+  function noList(from, make) {
+    $('listBar').hidden = true;
+    redraw($('listHead'), from, make);
+    for (const box of [$('listNotes'), $('listGoals'), $('listInside')]) { box.replaceChildren(); madeFrom.delete(box); }
+  }
   function drawList() {
     const { view, name } = where();
     if (view !== 'list') { editing = null; return; }
@@ -2302,85 +2454,107 @@
       if (looksAt.making === name) return;
       looksAt = { making: name };
       importInto({ file: name }).then(({ id }) => location.replace(`#list/${encodeURIComponent(id)}`), (err) => {
-        redraw($('listHead'), [name, err.message], () => [h('h2', { text: list.name }), h('p', { class: 'err summary', text: sentence(err.message) }), h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => reveal({ id: name }) }, icon('folder'), 'Show it in the Finder'))]);
-        $('listBar').hidden = true;
-        $('listInside').replaceChildren();
-        madeFrom.delete($('listInside'));
+        noList([name, err.message], () => [h('h2', { text: list.name }), h('p', { class: 'err', text: sentence(err.message) }), h('button', { class: 'btn sm', onclick: () => reveal({ id: name }) }, icon('folder'), 'Show it in the Finder')]);
       });
       return;
     }
-    if (!list) {
-      $('listBar').hidden = true;
-      $('list').classList.remove('filled');
-      redraw($('listHead'), [name, 'gone'], () => [h('p', { class: 'empty', text: 'That list is no longer there.' }), h('div', { class: 'actions' }, h('a', { class: 'btn', href: '#lists' }, 'Your lists'))]);
-      $('listInside').replaceChildren();
-      madeFrom.delete($('listInside'));
-      return;
-    }
-    if (looksAt.id !== list.id) { looksAt = { id: list.id, most: RECORDS_FIRST }; $('listFind').value = ''; }
+    if (!list) { noList([name, 'gone'], () => [h('p', { class: 'empty', text: 'That list is no longer there.' }), h('a', { class: 'btn sm', href: '#lists' }, 'Your lists')]); return; }
+    const open = list.incomplete ?? 0;
+    if (looksAt.id !== list.id) { looksAt = { id: list.id, most: RECORDS_FIRST, tab: list.count || !open ? 'complete' : 'incomplete', also: [] }; $('listFind').value = ''; }
+    // (One that is typed in stays in sight, also when it has become the other kind.)
+    if (looksAt.tab === 'incomplete' && !open && !looksAt.also.length) looksAt.tab = 'complete';
     const find = $('listFind').value.trim();
-    const key = [list.at, list.count, list.name, looksAt.most, find].join();
+    const key = [list.at, list.count, open, list.name, looksAt.most, looksAt.tab, looksAt.also, find].join();
     if (looksAt.key !== key) {
       looksAt.key = key;
       const mine = looksAt;
-      call('GET', `/list?id=${list.id}&most=${mine.most}&find=${encodeURIComponent(find)}`).then((what) => { if (looksAt === mine && mine.key === key) { mine.what = what; drawList(); } }, () => { mine.key = null; });
+      call('GET', `/list?id=${list.id}&most=${mine.most}&find=${encodeURIComponent(find)}&incomplete=${mine.tab === 'incomplete' ? 1 : ''}&also=${mine.also}`).then((what) => { if (looksAt === mine && mine.key === key) { mine.what = what; drawList(); } }, () => { mine.key = null; });
     }
-    const { what } = looksAt;
+    const { what, tab } = looksAt;
     if (!what) return;
-    const goals = S.jobs.filter(({ form }) => form.each === list.id || form.into === list.id);
     const live = S.running && (S.options.form.into === list.id || S.options.form.each === list.id);
-    redraw($('listHead'), [list, what, goals, live, S.question, new Date().toDateString()], () => listView(list, what, goals, live));
-    $('list').classList.toggle('filled', what.count > 0);
-    $('listBar').hidden = !what.count;
-    $('listFound').textContent = find ? `${lots(what.found)} of ${count(what.count, 'record')}` : '';
-    if (!editing) drawRecords(what, find);
+    redraw($('listHead'), [list, what.key, what.fields, what.count, what.incomplete, new Date().toDateString()], () => headOf(list, what));
+    redraw($('listNotes'), [list.id, what.left, live, S.question], () => notesOf(list, what, live));
+    const goals = S.jobs.filter(({ form }) => form.each === list.id || form.into === list.id);
+    redraw($('listGoals'), goals, () => goals.map(job => h('a', { class: 'file', href: addressOfFile(job.name), title: 'A saved goal that works with this list' }, icon(job.form.every ? 'clock' : 'play'), h('span', { text: job.name }), h('small', { text: job.stands }))));
+    $('listBar').hidden = false;
+    $('listTabs').hidden = !what.incomplete && tab === 'complete';
+    tabs.value = tab;
+    for (const button of $('listTabs').children) { const n = what[button.dataset.value === 'complete' ? 'count' : 'incomplete']; button.textContent = `${sentence(button.dataset.value)} ${lots(n)}`; }
+    $('listFind').hidden = !what.count && !what.incomplete;
+    $('listFound').textContent = find ? `${lots(what.found)} found` : '';
+    $('findMissing').hidden = tab === 'complete' || !toFind(what).these.length;
+    $('findMissing').disabled = S.running;
+    if (!editing) drawRecords(what, find, tab);
   }
-  $('listFind').addEventListener('input', () => { looksAt.most = RECORDS_FIRST; drawList(); });
-  $('addField').addEventListener('click', () => addFieldTo(looksAt.id));
+  const tabs = choice($('listTabs'), () => { Object.assign(looksAt, { tab: tabs.value, also: [], most: RECORDS_FIRST }); drawList(); });
+  $('listFind').addEventListener('input', () => { Object.assign(looksAt, { also: [], most: RECORDS_FIRST }); drawList(); });
+  $('editFields').addEventListener('click', () => editFields(listOf(looksAt.id), looksAt.what));
+  // (A new one lacks whatever every record needs, until that is typed in.)
   $('addRecord').addEventListener('click', async () => {
-    const { what } = looksAt;
+    const { what: { required, count: n, incomplete } } = looksAt;
     $('listFind').value = '';
-    looksAt.most = Math.max(looksAt.most, what.count + 1);
-    looksAt.open = (await changeList(looksAt.id, 'addRecord').catch(sorry))?.n;
+    const { n: added } = await changeList(looksAt.id, 'addRecord').catch(sorry) ?? {};
+    if (!added) return;
+    Object.assign(looksAt, { key: null, tab: required.length ? 'incomplete' : 'complete', also: [added], most: Math.max(looksAt.most, n + incomplete + 1), open: added });
+    drawList();
+  });
+  // What incomplete records lack is looked up for each of them, and comes into the same records. They go by a field that
+  // they all have, or else by the one that the fewest lack: what a run is given it cannot also be there to find.
+  function toFind({ fields, key, lacking }) {
+    const by = [key, ...fields].find(field => field && !lacking.includes(field)) ?? lacking.at(-1);
+    return { by, these: lacking.filter(field => field !== by) };
+  }
+  $('findMissing').addEventListener('click', () => {
+    const { by, these } = toFind(looksAt.what);
+    const names = these.map(asWords);
+    again(`Find the ${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]} of {{${by}}}.`, { ...S.defaults, ...asWhom(), each: looksAt.id, fill: these.join(', '), readOnly: true });
   });
 
-  function listView(list, { fields, key, left, count: n }, goals, live) {
+  function headOf(list, { key, fields, count: n, incomplete }) {
     const { id } = list;
+    const keyMenu = (at) => openMenu(at, [
+      h('p', { text: 'Tell records apart by' }),
+      ...fields.map(field => ({ text: asWords(field), on: field === key, pick: () => changeList(id, 'key', { field }).catch(sorry) })),
+      { text: 'Nothing', hint: 'Whatever is found is a record of its own, also when it is there already', on: !key, pick: () => changeList(id, 'key', { field: '' }).catch(sorry) },
+    ]);
+    const more = (at) => openMenu(at, [
+      { text: 'Import data…', hint: 'A CSV file, from Numbers, Excel or anywhere else', pick: () => chooseImport({ into: id }) },
+      { text: 'Give it another name…', pick: () => askName('Name of the list', list.name, (name) => changeList(id, 'name', { name })) },
+      { text: 'Tell records apart by…', hint: key ? `By ${asWords(key)} now: one that is found again is updated, and not added twice` : 'By nothing now: whatever is found is a record of its own', pick: () => keyMenu(at) },
+      n > 0 && { text: 'Give each record a code or a link…', hint: 'A line of another list for each, and nobody gets two', pick: () => handOut(id) },
+      { text: 'Take the list away', hint: 'You can have it back right after', pick: () => changeList(id, 'remove').then(() => { location.hash = '#lists'; toast(`${list.name} is gone.`, () => changeList(id, 'restore').then(() => openList(id), sorry)); }, sorry) },
+    ].filter(Boolean));
     return [
-      h('div', { class: 'outcome' }, h('div', { class: 'grow' }, h('h2', { text: list.name }), h('span', { class: 'stats', text: `${count(n, 'record')} · ${count(fields.length, 'field')} · updated ${when(list.at).replace(/^(Today|Yesterday)/, word => word.toLowerCase())}` })),
-        h('div', { class: 'tools' },
-          h('button', { class: 'btn ghost', title: 'A CSV file, from Numbers, Excel or anywhere else', onclick: () => chooseImport({ into: id }) }, icon('download'), 'Import'),
-          n > 0 && h('button', { class: 'btn ghost', title: 'As a CSV file, for Numbers, Excel or anything else', onclick: () => exportList(id).catch(sorry) }, icon('upload'), 'Export'),
-          h('button', { class: 'btn ghost', 'aria-label': 'More', 'aria-haspopup': 'menu', onclick: (e) => openMenu(e.currentTarget, [
-            { text: 'Give it another name…', pick: () => askName('Name of the list', list.name, (name) => changeList(id, 'name', { name })) },
-            { text: 'Tell records apart by…', hint: key ? `By ${asWords(key)} now: one that is found again is updated, and not added twice` : 'By nothing now: whatever is found is a record of its own', pick: () => openMenu($('listHead').querySelector('.tools > :last-child > svg'), [
-              h('p', { text: 'Tell records apart by' }),
-              ...fields.map(field => ({ text: asWords(field), on: field === key, pick: () => changeList(id, 'key', { field }).catch(sorry) })),
-              { text: 'Nothing', hint: 'Whatever is found is a record of its own, also when it is there already', on: !key, pick: () => changeList(id, 'key', { field: '' }).catch(sorry) },
-            ]) },
-            n > 0 && { text: 'Give each record a code or a link…', hint: 'A line of another list for each, and nobody gets two', pick: () => handOut(id) },
-            { text: 'Take the list away', hint: 'You can have it back right after', pick: () => changeList(id, 'remove').then(() => { location.hash = '#lists'; toast(`${list.name} is gone.`, () => changeList(id, 'restore').then(() => openList(id), sorry)); }, sorry) },
-          ].filter(Boolean)) }, icon('more')))),
-      live && h('p', { class: 'summary' }, `${S.question ? 'The run that works on it waits for your answer' : 'A run is working on it now'}. `, toTheRun()),
-      left.length > 0 && h('details', { class: 'more' }, h('summary', { text: `${count(left.length, 'line')} of what was imported did not add up, and ${left.length > 1 ? 'are' : 'is'} not in the list` }), h('pre', { class: 'block', text: left.map(({ line, text }) => `line ${line}:  ${text}`).join('\n') }), h('button', { type: 'button', class: 'link', onclick: () => changeList(id, 'settle').catch(sorry) }, 'I have seen to them')),
-      goals.length > 0 && h('dl', { class: 'kv' }, h('dt', { text: 'Goals' }), h('dd', {}, h('div', { class: 'files' }, goals.map(job => h('a', { class: 'file', href: addressOfFile(job.name) }, icon(job.form.every ? 'clock' : 'play'), h('span', { text: job.name }), h('small', { text: job.stands })))))),
+      h('h2', { text: list.name }),
+      h('span', { class: 'stats', text: [count(n, 'record'), incomplete > 0 && `${lots(incomplete)} incomplete`, `updated ${when(list.at).replace(/^(Today|Yesterday)/, word => word.toLowerCase())}`].filter(Boolean).join(' · ') }),
+      h('span', { class: 'grow' }),
+      n > 0 && h('button', { class: 'btn sm', title: 'As a CSV file, for Numbers, Excel or anything else', onclick: () => exportList(id).catch(sorry) }, icon('upload'), 'Export'),
+      h('button', { class: 'btn sm', 'aria-label': 'More', title: 'More', 'aria-haspopup': 'menu', onclick: (e) => more(e.currentTarget) }, icon('more')),
     ];
   }
+  const notesOf = ({ id }, { left }, live) => [
+    live && h('p', {}, `${S.question ? 'The run that works on it waits for your answer' : 'A run is working on it now'}. `, toTheRun()),
+    left.length > 0 && h('details', { class: 'more' }, h('summary', { text: `${count(left.length, 'line')} of what was imported did not add up, and ${left.length > 1 ? 'are' : 'is'} not in the list` }), h('pre', { class: 'block', text: left.map(({ line, text }) => `line ${line}:  ${text}`).join('\n') }), h('button', { type: 'button', class: 'link', onclick: () => changeList(id, 'settle').catch(sorry) }, 'I have seen to them')),
+  ];
 
-  function drawRecords({ id, fields, records, empty, found, count: n }, find) {
+  // Its records, under its fields, which are there from the start.
+  function drawRecords({ id, fields, required, records, found }, find, tab) {
     const box = $('listInside');
     const old = box.querySelector('.rows');
     const [left, top] = box.dataset.id === id && old ? [old.scrollLeft, old.scrollTop] : [0, 0];
     box.dataset.id = id;
     const beside = records.some(({ more }) => Object.keys(more).length);
-    const drawn = redraw(box, [id, fields, records, empty, found, n], () => [
-      !records.length ? h('p', { class: 'empty' }, find ? `No record has ${quoted(find)} in it.` : ['Nothing in it yet. Say what to find and press Start, import what you have, or ', h('button', { type: 'button', class: 'link', onclick: () => $('addRecord').click() }, 'add a record yourself'), '.'])
-        : h('div', { class: 'rows list-rows', tabindex: '0' }, h('table', {},
-          h('thead', {}, h('tr', {}, h('th'), fields.map(field => h('th', {}, h('button', { type: 'button', 'aria-haspopup': 'menu', onclick: (e) => fieldMenu(e.currentTarget, id, field) }, asWords(field), icon('down')), empty[field] > 0 && h('small', { text: `${lots(empty[field])} empty` }))), beside && h('th', { text: 'More' }))),
-          h('tbody', {}, records.map(record => h('tr', { 'data-n': record.n },
-            h('td', { class: 'n' }, h('button', { type: 'button', title: 'What can be done with this record', 'aria-haspopup': 'menu', text: record.n, onclick: (e) => recordMenu(e.currentTarget, id, record) })),
-            fields.map(field => cellOf(id, record, field)),
-            beside && h('td', { class: 'beside' }, h('span', { class: 'chips' }, Object.entries(record.more).map(([name, text]) => h('button', { type: 'button', class: 'tag', title: text, 'aria-haspopup': 'menu', onclick: (e) => besideMenu(e.currentTarget, id, record, name) }, `${asWords(name)}: ${short(text, 60)}`))))))))),
+    const change = (at) => editFields(listOf(id), looksAt.what, at);
+    const nothing = () => (find ? `No ${tab === 'incomplete' ? 'incomplete ' : looksAt.what.incomplete ? 'complete ' : ''}record has ${quoted(find)} in it.` : looksAt.what.incomplete ? 'None is complete yet.'
+      : ['Nothing in it yet. Say what to find and press Start, ', h('button', { type: 'button', class: 'link', title: 'A CSV file, from Numbers, Excel or anywhere else', onclick: () => chooseImport({ into: id }) }, 'import what you have'), ', or ', h('button', { type: 'button', class: 'link', onclick: () => $('addRecord').click() }, 'add a record yourself'), '.']);
+    const drawn = redraw(box, [id, fields, required, records, found, find, tab], () => [
+      h('div', { class: 'rows list-rows', tabindex: '0' }, h('table', {},
+        h('thead', {}, h('tr', {}, h('th'), fields.map(field => h('th', {}, h('button', { type: 'button', title: required.includes(field) ? 'Every record needs it. Click to change the fields.' : 'Change the fields', onclick: () => change(field) }, asWords(field), required.includes(field) && h('span', { class: 'needs', text: ' *' })))), beside && h('th', { text: 'More' }))),
+        h('tbody', {}, !records.length ? h('tr', {}, h('td', { class: 'none', colspan: fields.length + 1 }, h('p', {}, nothing()))) : records.map(record => h('tr', { 'data-n': record.n },
+          h('td', { class: 'n' }, h('button', { type: 'button', title: 'What can be done with this record', 'aria-haspopup': 'menu', text: record.n, onclick: (e) => recordMenu(e.currentTarget, id, record) })),
+          fields.map(field => cellOf(id, record, field)),
+          beside && h('td', { class: 'beside' }, h('span', { class: 'chips' }, Object.entries(record.more).map(([name, text]) => h('button', { type: 'button', class: 'tag', title: text, 'aria-haspopup': 'menu', onclick: (e) => besideMenu(e.currentTarget, id, record, name) }, `${asWords(name)}: ${short(text, 60)}`))))))))),
       found > records.length && h('div', { class: 'more-row' }, h('button', { class: 'btn ghost sm', onclick: () => { looksAt.most += RECORDS_FIRST; drawList(); } }, `Show ${lots(Math.min(RECORDS_FIRST, found - records.length))} more of ${count(found, 'record')}`)),
     ]);
     if (drawn) box.querySelector('.rows')?.scrollTo(left, top);
@@ -2388,9 +2562,11 @@
     const cell = looksAt.open && box.querySelector(`[data-n="${looksAt.open}"] td[tabindex]`);
     if (cell) { looksAt.open = null; cell.scrollIntoView({ block: 'nearest' }); cell.click(); }
   }
-  function cellOf(id, { n, values }, field) {
+  function cellOf(id, { n, values, lacks }, field) {
     const now = values[field] ?? '';
-    const cell = h('td', { tabindex: '0', 'aria-label': `${asWords(field)}: ${now || 'empty'}`, onclick: () => edit(), onkeydown: (e) => { if (e.key === 'Enter' && e.target === cell) { e.preventDefault(); edit(); } } }, h('div', { text: now }));
+    const missing = lacks?.includes(field);
+    const shows = (text) => h('div', { text: text || (missing ? 'missing' : '') });
+    const cell = h('td', { tabindex: '0', class: missing ? 'missing' : null, title: missing && now ? 'This only says that there is none' : null, 'aria-label': `${asWords(field)}: ${now || (missing ? 'missing' : 'empty')}`, onclick: () => edit(), onkeydown: (e) => { if (e.key === 'Enter' && e.target === cell) { e.preventDefault(); edit(); } } }, shows(now));
     function edit() {
       if (editing === cell || !getSelection().isCollapsed) return;
       editing = cell;
@@ -2402,12 +2578,13 @@
         const text = box.value.trim();
         const go = step && [...document.querySelectorAll('.list-rows td[tabindex]')];
         const to = go ? go[go.indexOf(cell) + step] : cell;
-        cell.replaceChildren(h('div', { text: save ? text : now }));
+        cell.replaceChildren(shows(save ? text : now));
         editing = null;
         if (step) to?.click(); else if (document.activeElement === document.body) cell.focus();
         if (save && text !== now) {
           values[field] = text;
-          cell.replaceWith(cellOf(id, { n, values }, field));
+          cell.replaceWith(cellOf(id, { n, values, lacks: text ? lacks?.filter(other => other !== field) : lacks }, field));
+          if (looksAt.id === id && !looksAt.also.includes(n)) looksAt.also.push(n);
           try { await call('POST', '/lists/change', { id, what: 'set', n, field, text }); await refresh(); } catch (err) { sorry(err); looksAt.key = null; }
         }
         drawList();
@@ -2427,11 +2604,6 @@
     }
     return cell;
   }
-  const fieldMenu = (at, id, field) => openMenu(at, [
-    { text: 'Give it another name…', pick: () => askName('Name of the field', field, (to) => changeList(id, 'renameField', { field, to })) },
-    { text: 'Tell records apart by it', hint: 'One that is found again with the same is updated, and not added twice', on: looksAt.what.key === field, pick: () => changeList(id, 'key', { field }).catch(sorry) },
-    { text: 'Take the field out', hint: 'With what is in it, in every record', pick: () => changeList(id, 'dropField', { field }).then(() => toast(`${asWords(field)} is out.`, () => changeList(id, 'restoreField', { field }).catch(sorry)), sorry) },
-  ]);
   const recordMenu = (at, id, { n, page }) => openMenu(at, [
     /^https?:\/\//.test(page) && { text: 'Open the page it is from', hint: place(page), pick: () => window.open(page, '_blank', 'noopener,noreferrer') },
     { text: 'Take this record out', pick: () => changeList(id, 'out', { records: [n] }).then(() => toast('The record is out.', () => changeList(id, 'back', { records: [n] }).catch(sorry)), sorry) },
@@ -2485,7 +2657,7 @@
     const lines = [
       job && line('Goal', job.form.each ? asRead(job.goal) : job.goal, h('div', { class: 'chips' }, tagsOf({ ...job.form, each: '', into: '' }))),
       job?.form.each && line('For each of', linkTo(job.form.each)),
-      job?.form.into && line('Collects into', linkTo(job.form.into)),
+      job?.form.into && line('Saves to', linkTo(job.form.into)),
       from && line('From', h('a', { class: 'link', href: addressOf(from.name), text: from.goal || from.name })),
     ];
     return [
@@ -2502,11 +2674,20 @@
   const toTheRun = () => h('a', { class: 'link', href: '#run', text: S.question ? 'Answer it' : 'Watch it' });
   // What can be done with it: what comes next is first. What it found for the records of a list is in that
   // list; of a goal that goes through a table it can be made into one.
-  const fileButtons = (file, job) => [
-    job && !isFor(file) && jobButtons(job, 'btn primary'),
-    job?.form.each && !listOf(job.form.each)?.id && hasRows(file) && h('button', { class: 'btn', disabled: isLive(file), title: 'Its records with what was found for them, as a list of yours', onclick: once(async () => openList((await importInto({ file: file.id })).id)) }, icon('table'), 'Keep it as a list'),
-    h('button', { class: 'btn ghost', onclick: () => reveal({ id: file.id }) }, icon('folder'), 'Show in the Finder'),
-  ];
+  function fileButtons(file, job) {
+    const list = job && !isFor(file) && (job.form.into || job.form.fill) && listOf(job.form.into || job.form.each);
+    const isOver = list?.id && job.tried > 0 && !job.due && !job.toCheck;
+    const look = list?.id && h('a', { class: isOver ? 'btn primary' : 'btn', href: addressOfFile(list.id) }, icon('table'), `Look at ${list.name}`);
+    return [
+      isOver && look,
+      job && !isFor(file) && jobButtons(job, isOver ? 'btn' : 'btn primary'),
+      !isOver && job?.tried > 0 && look,
+      job?.form.each && !listOf(job.form.each)?.id && hasRows(file) && h('button', { class: 'btn', disabled: isLive(file), title: 'Its records with what was found for them, as a list of yours', onclick: once(async () => openList((await importInto({ file: file.id })).id)) }, icon('table'), 'Keep it as a list'),
+      moreButton([{ text: 'Show it in the Finder', pick: () => reveal({ id: file.id }) }]),
+    ];
+  }
+  // What is seldom wanted is in a menu after the buttons.
+  const moreButton = (items) => items.some(Boolean) && h('button', { type: 'button', class: 'btn ghost', 'aria-label': 'More', title: 'More', 'aria-haspopup': 'menu', onclick: (e) => openMenu(e.currentTarget, items.filter(Boolean)) }, icon('more'));
 
   // The rows of a table, or a text. The rows that were just run come first, with all of their
   // texts: they are to be read before the others are run. When the table has changed, the rows that
@@ -2524,7 +2705,7 @@
       const which = resultOf(job)?.ran.which || [];
       const just = which.length <= JUST_SHOWN && what.count > which.length ? rows.filter(({ n }) => which.includes(n)) : [];
       return [
-        just.length > 0 && [h('h3', { text: 'Just done' }), sheet(file, what, just, true), h('div', { class: 'actions' }, jobButtons(job, 'btn primary')), h('h3', { text: `All ${lots(what.count)}` })],
+        just.length > 0 && [h('h3', { text: 'Just done' }), sheet(file, what, just, true), job.due > 0 && h('div', { class: 'actions' }, jobButtons(job, 'btn primary')), h('h3', { text: `All ${lots(what.count)}` })],
         sheet(file, what, rows),
         what.count > rows.length && h('div', { class: 'more-row' }, h('button', { class: 'btn ghost sm', onclick: () => { most += ROWS_FIRST; drawFile(); } }, `Show ${lots(Math.min(ROWS_FIRST, what.count - rows.length))} more of ${count(what.count, 'record')}`)),
       ];
@@ -2639,20 +2820,18 @@
 
   // ——— What a run or a job is, and how it stands ————————————————————
   const tag = (text, title, cls = '') => h('span', { class: `tag ${cls}`, text, title });
-  const asUsual = (text, title) => tag(text, title, 'usual');
-  // What is not as usual about a run or a job, in a few words each; with `all`, what is usual as well.
-  const tagsOf = (f, all) => [
+  // What is not as usual about a run or a job, in a few words each.
+  const tagsOf = (f) => [
     f.every && tag(sentence(everyWords(f.every))),
     f.each && tag(`For each of ${nameOf(f.each)}`),
-    f.into && tag(`Collects into ${nameOf(f.into)}`),
-    f.readOnly ? tag('Only looks', 'It is told to change nothing on any site') : f.autoApprove ? tag('Goes ahead without asking', null, 'caution') : all && asUsual('Asks first'),
-    f.signedIn ? tag(whose(f), 'It acts as you on the sites that are signed in there') : all && asUsual(whose(f), 'Nothing is signed in there'),
-    all && asUsual(f.images ? 'Sees screenshots' : 'Text only'),
-    f.stepAside === false ? tag('Stays in front') : all && asUsual('Steps aside', 'It waits while you use the Mac. Beside this page its browser stays where it is, and otherwise it is minimized meanwhile'),
+    f.into && tag(`Saves to ${nameOf(f.into)}`),
+    f.readOnly ? tag('Only looks', 'It is told to change nothing on any site') : f.autoApprove && tag('Goes ahead without asking', null, 'caution'),
+    f.signedIn && tag(whose(f), 'It acts as you on the sites that are signed in there'),
+    f.stepAside === false && tag('Stays in front'),
     f.pauseOnUserInput === false && tag('Does not wait for you', 'It uses the mouse and keyboard even while you do', 'caution'),
-    f.model && (all ? asUsual : tag)(f.model),
-    !all && f.maxTurns && tag(count(Number(f.maxTurns), 'step')),
-    !all && f.minutes && tag(count(Number(f.minutes), 'minute')),
+    f.model && tag(f.model),
+    f.maxTurns && tag(count(Number(f.maxTurns), 'step')),
+    f.minutes && tag(count(Number(f.minutes), 'minute')),
   ];
   function openSaveJob() {
     if (!complete()) return;
@@ -2750,15 +2929,21 @@
   // Put a goal in the box where it belongs: an earlier one to run again, or to carry on with in its folder, or a
   // job's. What somebody had typed there can be had back.
   function again(goal, options, folder = '') {
-    const list = !jobNamed(folder) && !(options.into && options.each) && listOf(options.into || options.each)?.id;
-    const place = jobNamed(folder) ? `job:${folder}` : list ? `${options.into ? 'into' : 'each'}:${list}` : 'home';
+    const isJob = Boolean(jobNamed(folder));
+    const list = !isJob && listOf(options.each || options.into)?.id;
+    const kind = options.each ? 'each' : 'into';
+    const place = isJob ? `job:${folder}` : list ? `${kind}:${list}` : 'home';
     const was = left(place);
-    leave(place, whole({ goal, form: { ...options, folder } }));
-    if (list) uses[list] = place.slice(0, 4);
-    location.hash = jobNamed(folder) ? addressOfFile(idOf(folder)) : list ? `#list/${list}` : '';
+    // (A list that is gone holds nothing any more.)
+    const into = isJob ? options.into : listOf(options.into)?.id ?? '';
+    // (Whether a list also keeps what has no field is said with its fields, and not with a goal for it.)
+    const extras = list && kind === 'into' ? was.form.extras : options.extras;
+    leave(place, whole({ goal, form: { ...options, into, extras, folder } }));
+    if (list) uses[list] = kind;
+    location.hash = isJob ? addressOfFile(idOf(folder)) : list ? `#list/${list}` : '';
     route();
     $('goal').focus();
-    if (!place.startsWith('job:') && was.goal.trim() && plainly(was.goal) !== plainly(goal)) offerBack('It took the place of what was in the box.', place, was);
+    if (!isJob && was.goal.trim() && plainly(was.goal) !== plainly(goal)) offerBack(REPLACED, { [place]: was });
   }
 
   function drawRuns() {
@@ -2976,7 +3161,7 @@
       redraw($('runTold'), [run.told, S.unread, keptFor()], () => toldView(run.told, S.unread));
       const o = S.options;
       redraw($('runChips'), o, () => [
-        o.job && tag(o.job), o.row && tag(rowOfJob()), o.continued && tag('Continues an earlier run'), tagsOf({ ...o.form, model: o.model }, true),
+        o.job && tag(o.job), o.row && tag(rowOfJob()), o.continued && tag('Continues an earlier run'), tagsOf(o.form),
       ]);
       $('runFinish').textContent = S.finishLine || 'Not set yet. The model says what “finished” will mean before it starts.';
       // What it is doing right now.
@@ -3188,8 +3373,7 @@
     const [table, job] = itsJob?.form.each ? [itsJob] : [null, itsJob];   // one row of a table, or a goal that was saved
     const facts = [
       r.when, r.turns != null && count(r.turns, 'step'), r.took > 0 && lasted(r.took),
-      r.tokens && `${(r.tokens.in + r.tokens.out).toLocaleString('en-US')} tokens${r.tokens.cached ? ` (${tokens(r.tokens.cached)} from the cache)` : ''}`,
-      r.cost != null && dollars(r.cost),
+      r.tokens && `${tokens(r.tokens.in + r.tokens.out)} tokens`, r.cost != null && dollars(r.cost),
     ];
     const versions = r.finishLines || [];
     const files = (r.files || []).filter(({ name }) => !IS_PICTURE.test(name));   // (those are shown under it)
@@ -3209,7 +3393,7 @@
         versions.length > 1 && h('small', { text: `It was first: ${versions[0].line} Changed because: ${versions.at(-1).why || 'no reason was given'}` })),
       ...Object.entries(r.filled || {}).map(([name, text]) => line(name, { text: text || '(empty)' })),
       table && line('One of', {}, linkTo(table.name)),
-      into && line('List', {}, inList ? linkTo(into.list) : into.name, `: ${count(into.added, 'record')} added${into.updated ? `, ${lots(into.updated)} updated` : ''}`),
+      into && line('List', {}, inList ? linkTo(into.list) : into.name, `: ${[`${count(into.added, 'record')} added`, into.updated > 0 && `${lots(into.updated)} updated`, into.incomplete > 0 && `${lots(into.incomplete)} incomplete`].filter(Boolean).join(', ')}`),
       files.length > 0 && line('Files', {}, files.length
         ? h('div', { class: 'files' },
           files.slice(0, FILES_SHOWN).map(({ name }) => {
@@ -3222,20 +3406,30 @@
         : ''),
     ];
     return [
-      h('div', { class: 'outcome' }, face(how.face), h('div', {}, h('h2', { text: how.title }), h('span', { class: 'stats', text: facts.filter(Boolean).join(' · ') }))),
+      h('div', { class: 'outcome' }, face(how.face), h('div', {}, h('h2', { text: how.title }), h('span', { class: 'stats', title: r.tokens?.cached ? `${lots(r.tokens.cached)} of the tokens came from the cache` : null, text: facts.filter(Boolean).join(' · ') }))),
       r.summary && h('div', { class: 'summary' }, prose(sentence(r.summary))),
       job ? standing(job) : r.proof != null && said(r.proof),
       h('dl', { class: 'kv' }, lines.filter(Boolean).flat()),
-      h('div', { class: 'actions' },
-        job && jobButtons(job, 'btn primary'),
-        table && h('a', { class: 'btn primary', href: addressOfFile(table.name) }, icon('order'), `Back to ${table.name}`),
-        !itsJob && r.goal && !well && can && h('button', { class: 'btn primary', disabled: S.running, title: 'The same goal once more, in the same way', onclick: once(() => sameAgain(r)) }, icon('play'), 'Try again'),
-        !itsJob && (inList || main) && h('a', { class: well || !can ? 'btn primary' : 'btn', href: addressOfFile(inList ? into.list : main.id) }, icon('table'), `Look at ${nameOf(inList ? into.list : main.id)}`),
-        !itsJob && r.goal && well && can && h('button', { class: 'btn', disabled: S.running, title: 'The same goal once more, in the same way', onclick: once(() => sameAgain(r)) }, icon('play'), 'Run it again'),
-        !itsJob && r.goal && h('button', { class: 'btn', title: 'Put it in the box, to change it or to start it', onclick: () => again(goalAgain(r), formAgain(r)) }, can ? 'Change the goal' : 'Use the goal again'),
-        !itsJob && r.folder && r.goal && h('button', { class: 'btn ghost', title: 'Carry on in the same folder, from the files it holds', onclick: () => again(goalAgain(r), formAgain(r), r.folder) }, icon('again'), 'Continue it'),
-        r.folder && h('button', { class: 'btn ghost', onclick: () => reveal({ folder: r.folder }) }, icon('folder'), 'Show in the Finder')),
+      h('div', { class: 'actions' }, job && jobButtons(job, 'btn primary'), table && h('a', { class: 'btn primary', href: addressOfFile(table.name) }, icon('order'), `Back to ${table.name}`), whatNext()),
     ];
+    // What comes next is first, then what may, and the rest is in a menu. What came of a saved goal is with that.
+    function whatNext() {
+      const show = { text: 'Show its folder in the Finder', hint: 'With all that it saved', pick: () => reveal({ folder: r.folder }) };
+      if (itsJob || !r.goal) return moreButton([r.folder && show]);
+      const goes = { disabled: S.running, title: 'The same goal once more, in the same way', onclick: once(() => sameAgain(r)) };
+      const look = (inList || main) && { href: addressOfFile(inList ? into.list : main.id), name: nameOf(inList ? into.list : main.id) };
+      return [
+        well && look && h('a', { class: 'btn primary', href: look.href }, icon('table'), `Look at ${look.name}`),
+        !well && can && h('button', { class: 'btn primary', ...goes }, icon('play'), 'Try again'),
+        h('button', { class: (well && look) || (!well && can) ? 'btn' : 'btn primary', title: 'Put it in the box, to change it or to start it', onclick: () => again(goalAgain(r), formAgain(r)) }, can ? 'Change the goal' : 'Use the goal again'),
+        moreButton([
+          well && can && { text: 'Run it again', hint: S.running ? 'Once the one that is going is over' : goes.title, pick: () => { if (!S.running) sameAgain(r).catch(sorry); } },
+          !well && look && { text: `Look at ${look.name}`, hint: 'What it saved until then', pick: () => { location.hash = look.href; } },
+          r.folder && { text: 'Continue it', hint: 'In the same folder, from the files it holds', pick: () => again(goalAgain(r), formAgain(r), r.folder) },
+          r.folder && show,
+        ]),
+      ];
+    }
   }
 
   // Its options again. (Of an earlier run only its list is known.)

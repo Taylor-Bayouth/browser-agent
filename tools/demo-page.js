@@ -18,8 +18,9 @@
 // A goal that has a table, or something to write down, is done at a pretend shop,
 // whose prices are not the same each time it looks, and which saves a mug only as a
 // draft: there is a list, Products, to try it with, and codes.txt in that folder has a
-// line for each record. A goal that collects into a list finds people for it. With
-// "write" in the goal it goes nowhere, and only writes a text. Anything else is about
+// line for each record. A goal that collects into a list finds people for it. Three of
+// them show no e-mail address, which Contacts requires, and one of those has it on a page
+// of her own. With "write" in the goal it goes nowhere, and only writes a text. Anything else is about
 // Hacker News.
 //
 // Words in the goal change what the pretend run does:
@@ -73,7 +74,7 @@ function shopping(goal, { values = {}, readOnly }) {
   const [notmet, writes] = [wants('notmet'), wants('write')];
   const changes = !readOnly && !writes;
   const price = `$${40 + what.length * 7 - (++looks % 4 === 0 ? 5 : 0)}`;
-  const found = (name) => (notmet ? '' : /price|cost/i.test(name) ? price : /text/i.test(name) ? textAbout(what, wants('short')) : 'yes');
+  const found = (name) => (notmet ? '' : /price|cost/i.test(name) ? price : /text/i.test(name) ? textAbout(what, wants('short')) : /mail/i.test(name) ? mailOf(what) : /phone/i.test(name) ? '+1 555 0177' : 'yes');
   return [
     ...(writes ? [] : [
       { calls: [['navigate', { memo: `Looking for ${what}.`, url: 'https://shop.example/' }]] },
@@ -88,19 +89,23 @@ function shopping(goal, { values = {}, readOnly }) {
   ];
 }
 
-// For a goal that collects into a list: three pages of records, by the fields that the tool has.
+// For a goal that collects into a list: three pages of records, by the fields that the tool has. Three of the people
+// have no mail address there. Where every record needs one, that of the first of them is on a page of her own.
 const PEOPLE = ['Ada Moreno', 'Ben Okafor', 'Chloe Lind', 'Dev Patel', 'Elif Demir', 'Femi Adeyemi', 'Grace Kim', 'Hugo Blanc', 'Ines Costa'];
+const SHY = [2, 6, 7];
+const mailOf = (name) => `${name.trim().replace(/\s+/, '@').replace(/\s+/g, '')}.example`.toLowerCase();
 function collecting(goal) {
   const wants = (word) => new RegExp(`\\b${word}\\b`, 'i').test(goal);
   const found = (field, i) => {
-    const [first, last] = PEOPLE[i].split(' ');
-    return /mail/i.test(field) ? `${first}@${last}.example`.toLowerCase() : /phone/i.test(field) ? `+1 555 01${10 + i}` : /price|cost/i.test(field) ? `$${39 + i * 7}` : /link|url|site/i.test(field) ? `https://shop.example/${i + 1}`
+    return /mail/i.test(field) ? (SHY.includes(i) ? '' : mailOf(PEOPLE[i])) : /phone/i.test(field) ? `+1 555 01${10 + i}` : /price|cost/i.test(field) ? `$${39 + i * 7}` : /link|url|site/i.test(field) ? `https://shop.example/${i + 1}`
       : /shop|company/i.test(field) ? ['Northwind', 'Shop Example', 'Kettle & Co'][i % 3] : /name|contact/i.test(field) ? PEOPLE[i] : '';
   };
   const save = (from) => ({ saves: ({ more, ...fields }) => [0, 1, 2].map(k => ({ ...Object.fromEntries(Object.keys(fields).map(key => [key, found(key, from + k)]).filter(([, text]) => text)), ...(more && k !== 1 && { more: { extension: String(210 + from + k) } }) })) });
   const replies = [
     { calls: [['set_finish_line', { finished_when: 'The list holds nine more records, from three pages.' }]] },
     ...[0, 3, 6].flatMap(from => [{ calls: [['navigate', { memo: `Page ${from / 3 + 1} lists three of them.`, url: `https://shop.example/team/${from / 3 + 1}` }]] }, save(from)]),
+    { completes: PEOPLE[SHY[0]], calls: [['navigate', { memo: 'One of them has a page of her own, which may have the address that is missing.', url: 'https://lind.example/' }]] },
+    { completes: PEOPLE[SHY[0]] },
     { calls: [['done', { success: true, summary: 'Saved nine records, three from each page. One in three shows no extension.' }]] },
   ];
   // (Once it has saved the first three.)
@@ -229,9 +234,13 @@ function pretendRun(speed = SPEED, also = '') {
     try { opts.onBrowser?.(browser); } catch { /* the page's concern */ }
     let turn = 0;
     let sent = 5200;
-    const complete = async ({ tools }) => {
+    const complete = async ({ messages, tools }) => {
       await pause(900, speed);
+      // (Whether somebody is incomplete, and under which number, is in the answers so far.)
+      const lacks = (name) => new RegExp(`(\\d+) \\(${name}\\) lacks ([^;.]*mail[^;.,]*)`).exec(JSON.stringify(messages.filter(({ role }) => role === 'tool')));
+      while (replies[turn]?.completes && !lacks(replies[turn].completes)) replies.splice(turn, 1);
       const reply = replies[Math.min(turn, replies.length - 1)];
+      if (reply.completes && !reply.calls) { const [, n, field] = lacks(reply.completes); reply.calls = [['save_records', { records: [{ record: Number(n), [field]: mailOf(reply.completes) }] }]]; }
       state.reply = reply;
       turn++;
       if (reply.ends) reply.calls = [['done', reply.ends(Object.keys(tools.find(tool => tool.function.name === 'done').function.parameters.properties.values?.properties || {}))]];
@@ -285,7 +294,7 @@ async function seedJobs(runsDir) {
 
 // And a list of people, some with more than its fields have a place for.
 async function seedLists(runsDir) {
-  const { id } = createLists(runsDir).create({ name: 'Contacts', fields: ['name', 'email', 'phone', 'company'] });
+  const { id } = createLists(runsDir).create({ name: 'Contacts', fields: ['name', 'email', 'phone', 'company'], required: ['name', 'email'] });
   createLists(runsDir).add(id, [{ values: { name: 'Zoe Hart', email: 'zoe@hart.example', phone: '+1 555 0190' }, more: { extension: '12', 'opening hours': 'Mon to Fri, 9 to 5' }, page: 'https://hart.example/team' }, { values: { name: 'Yusuf Kaya', email: 'yusuf@kaya.example', company: 'Kaya Ltd' } }]);
   await pretendRun(0)('Find the people who run the shops in my area, and how to reach them.', { dir: runner.newRunDir('Find the people who run the shops in my area', runsDir), runsDir, into: id, extras: true, log: () => {} });
 }
